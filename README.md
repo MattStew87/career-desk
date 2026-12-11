@@ -42,9 +42,10 @@ locations, a repeat listing check, and cross-host isolation. A failed generated
 source can be regenerated under the same checks. Old versions and test evidence
 remain in the private `data/evidence/generated-readers/` directory.
 
-Generation has a 65-second deadline, at most three failed automatic attempts, and
-at least a day between attempts. Attempt reservations survive interruption. Company
-board discovery also stops after three unresolved checks. Sources shows failures
+Generation has a 65-second deadline. A completed check that finds no usable board
+or cannot validate job details stops immediately. Only temporary failures get up
+to three attempts, at least a day apart. Attempt reservations survive interruption. Company
+board discovery stops after the first definitive missing or unsupported result. Sources shows failures
 and stopped checks for later review; no public board is a valid unresolved outcome.
 Pauses, application-only batches, and disabled sources remain authoritative.
 

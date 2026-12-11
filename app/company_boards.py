@@ -50,7 +50,7 @@ def record(store,company,state,attempted=(),sources=(),reason=''):
         old=checks.get(company.casefold(),{})
         attempts=old.get('attempts',0)+1
         delay=min(7*86400,21600*2**min(attempts-1,5)) if state=='retry' else (30*86400 if state in ('ambiguous','not_found','needs_adapter') else 7*86400)
-        checks[company.casefold()]={'state':state,'checked_at':now(),'next_check':now()+delay,'attempts':attempts,'auto_stopped':attempts>=3 and state in ('ambiguous','not_found','needs_adapter','retry'),'checked_urls':list(attempted),'sources':list(sources),'reason':reason}
+        checks[company.casefold()]={'state':state,'checked_at':now(),'next_check':now()+delay,'attempts':attempts,'auto_stopped':state in ('ambiguous','not_found','needs_adapter') or (attempts>=3 and state=='retry'),'checked_urls':list(attempted),'sources':list(sources),'reason':reason}
         c.execute("INSERT INTO setting(key,value) VALUES('company_board_checks',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(dump(checks),))
     return checks[company.casefold()]
 
@@ -61,7 +61,7 @@ def schedule(store):
     for row in names(store):
         name=row['name'].strip()
         prior=checked.get(name.casefold(),{})
-        if prior.get('auto_stopped'):continue
+        if prior.get('auto_stopped') or prior.get('state') in ('ambiguous','not_found','needs_adapter'):continue
         if prior.get('next_check',0)>now():
             latest=store.one('SELECT max(created_at) stamp FROM job WHERE lower(company)=lower(?)',(name,))
             if prior.get('state') in ('found','existing','excluded') or not latest or (latest['stamp'] or 0)<=prior.get('checked_at',0):continue
@@ -71,6 +71,8 @@ def schedule(store):
 async def discover(store,company,*,maintenance=False):
     """maintenance is an explicit one-off source-only audit, never set by the worker."""
     if not maintenance and paused(store):return
+    prior=store.get('company_board_checks',{}).get(company.casefold(),{})
+    if not maintenance and (prior.get('auto_stopped') or prior.get('state') in ('ambiguous','not_found','needs_adapter')):return prior
     controls={k:store.get(k) for k in ('preferences','application_drain')}
     attempted=[]
     try:

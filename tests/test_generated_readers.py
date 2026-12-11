@@ -39,16 +39,16 @@ def test_generated_code_cannot_be_modified_or_follow_external_links():
   with pytest.raises(ValueError):gr.execute(changed,LISTING,BOARD)
 
 @pytest.mark.asyncio
-async def test_bad_location_is_recorded_and_attempts_stop_at_three(store,monkeypatch):
+async def test_bad_location_stops_after_first_attempt(store,monkeypatch):
  async def missing(url,**kw):return url,LISTING if url==BOARD else posting(location='')
  monkeypatch.setattr(gr,'read',missing)
  controls={k:store.get(k) for k in ('preferences','application_drain')}
- for attempt in range(3):
+ for attempt in range(1):
   assert await gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True) is None
   row=store.one("SELECT key,value FROM setting WHERE key LIKE 'reader_attempt:%'")
   status=json.loads(row['value']);assert status['attempts']==attempt+1
   if attempt<2:status['next_attempt']=0;store.set(row['key'],status)
- assert status['state']=='exhausted'
+ assert status['state']=='unavailable'
  evidence=json.loads((store.root/status['artifact']).read_text());assert 'location' in evidence['error']
  probe=AsyncMock();monkeypatch.setattr(gr,'build',probe)
  assert await gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True) is None
@@ -84,10 +84,10 @@ def test_all_offices_and_remote_restrictions_are_preserved():
  assert job['location']=='Remote · Boston, MA · Washington, DC · Applicants: United States · Applicants: Canada'
 
 
-def test_company_checks_stop_after_three_unresolved_attempts(store):
+def test_company_checks_stop_after_first_unresolved_attempt(store):
  from app import company_boards as cb
  store.set('preferences',{'paused':False});store.upsert_job({'company':'Example'})
- for i in range(3):cb.record(store,'Example','needs_adapter',reason='No complete public board')
+ for i in range(1):cb.record(store,'Example','needs_adapter',reason='No complete public board')
  prior=store.get('company_board_checks');prior['example']['next_check']=0;store.set('company_board_checks',prior)
  cb.schedule(store)
  assert not store.rows("SELECT * FROM run WHERE kind='company_board'")
@@ -119,3 +119,14 @@ async def test_exhausted_reader_is_not_scraped_again(store,monkeypatch):
  assert await discovery.scan(store)==0
  probe.assert_not_called()
  assert store.one('SELECT enabled FROM source')['enabled']==1
+
+
+@pytest.mark.asyncio
+async def test_old_missing_result_blocks_already_queued_checks(store,monkeypatch):
+ from app import company_boards as cb
+ store.set('preferences',{'paused':False})
+ store.set('company_board_checks',{'example':{'state':'not_found','auto_stopped':False,'attempts':1}})
+ probe=AsyncMock();monkeypatch.setattr(cb,'_discover',probe)
+ result=await cb.discover(store,'Example')
+ assert result['state']=='not_found'
+ probe.assert_not_called()

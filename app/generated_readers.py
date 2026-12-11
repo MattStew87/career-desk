@@ -125,7 +125,8 @@ def attempt_key(company,url):
 
 def stopped(store,source):
     program=validate(json.loads(source['locator']))
-    return store.get(attempt_key(source['name'],program['board']),{}).get('attempts',0)>=3
+    status=store.get(attempt_key(source['name'],program['board']),{})
+    return status.get('state')=='unavailable' or status.get('attempts',0)>=3
 
 
 async def maintain(store,company,url,*,controls,maintenance=False,source_id=None):
@@ -133,7 +134,7 @@ async def maintain(store,company,url,*,controls,maintenance=False,source_id=None
     from .company_boards import paused
     key=attempt_key(company,url)
     previous=store.get(key,{})
-    if previous.get('attempts',0)>=3 or previous.get('next_attempt',0)>now():return None
+    if previous.get('state')=='unavailable' or previous.get('attempts',0)>=3 or previous.get('next_attempt',0)>now():return None
     attempts=previous.get('attempts',0)+1
     if not maintenance and paused(store):return None
     stamp=now();folder=store.root/'evidence'/'generated-readers';folder.mkdir(exist_ok=True,mode=0o700)
@@ -172,5 +173,5 @@ async def maintain(store,company,url,*,controls,maintenance=False,source_id=None
         raise
     except Exception as e:
         artifact.write_text(dump({'company':company,'board':url,'state':'failed','diagnostics':diagnostics,'error':str(e)[:500] if isinstance(e,ValueError) else type(e).__name__+': reader validation incomplete'}))
-        store.set(key,{'company':company,'board':url,'reason':str(e)[:500] if isinstance(e,ValueError) else type(e).__name__+': reader validation incomplete','state':'exhausted' if attempts>=3 else 'failed','attempts':attempts,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))})
+        store.set(key,{'company':company,'board':url,'reason':str(e)[:500] if isinstance(e,ValueError) else type(e).__name__+': reader validation incomplete','state':'unavailable' if isinstance(e,ValueError) else ('exhausted' if attempts>=3 else 'failed'),'attempts':attempts,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))})
         return None
