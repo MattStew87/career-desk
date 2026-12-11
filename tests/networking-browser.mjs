@@ -1,0 +1,136 @@
+import {chromium,expect} from '@playwright/test';
+import {spawn,execFileSync} from 'node:child_process';
+import {mkdir} from 'node:fs/promises';
+import path from 'node:path';
+const root=process.cwd(),directory=path.join(root,'.test-output','networking-ui-'+Date.now()),port=18766;
+await mkdir(directory,{recursive:true});
+const server=spawn(path.join(root,'.venv/bin/python'),['-B','-c',`
+import sys,uvicorn
+from pathlib import Path
+from app.api import create_app
+from app import networking as n
+from app.store import now
+app=create_app(Path(sys.argv[1]),run_worker=False,bootstrap=False)
+s=app.state.store;s.set('networking_installed',True)
+s.set('preferences',{'paused':True,'provider':'codex_only','model_codex':'gpt-6.1-sol'})
+s.set('research_browser_mode','research')
+s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('booking','thread','Recruiter <r@example.com>','Booking confirmed','Call details',now(),None,'interview','{}',1))
+s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('invite','thread2','Recruiter <r@example.com>','Calendar invitation','Calendar details',now(),None,'interview','{}',1))
+s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('instructions','thread3','Coordinator <c@example.com>','Call instructions','Bring your questions',now(),None,'interview','{}',1))
+s.task('interview','Attend the call','Meeting',details={'message_id':'booking','message_ids':['booking','invite','instructions','booking']})
+uncertain,_=s.upsert_job({'company':'Unconfirmed Example','title':'Engineer','status':'uncertain','submission_state':'pending'})
+s.task('submission_uncertain','Submission not confirmed','Awaiting evidence',uncertain,priority=1)
+for site in ('linkedin','indeed'):s.execute("INSERT INTO research_connection(site,state,last_checked) VALUES(?,'connected',?)",(site,now()))
+jid,_=s.upsert_job({'company':'Example Company','title':'AI Engineer','status':'matched'})
+s.update_job(jid,fit={'decision':'match','score':90,'networking':{'score':85,'essential_gap':False}})
+n.ensure(s,jid)
+p={'name':'Ada Example','role':'AI Team Lead','company':'Example Company','url':'https://www.linkedin.com/in/ada-example','priority':1,'reason':'Leads the relevant AI team','angle':'Discuss integration work','sources':[{'url':'https://example.org/team','quote':'Leads AI integration work across the relevant product team. '*45,'checked_at':now()}]}
+n.complete(s,s.one('SELECT * FROM research_run'),[p])
+other,_=s.upsert_job({'company':'Other Company','title':'Data Engineer','status':'matched'})
+s.update_job(other,fit={'decision':'match','score':90,'networking':{'score':85}})
+n.add_person(s,{'name':'Other Contact','role':'Engineer','company':'Other Company','url':'https://example.org/other'},job_id=other)
+for i in range(35):n.add_person(s,{'name':'List Contact '+str(i),'role':'Engineer','company':'Other Company','url':'https://example.org/person/'+str(i)},job_id=other)
+n.hold_for_contact(s,other)
+async def decide(purpose,*args,**kwargs):
+ assert purpose=='networking_draft'
+ return {'text':'Hi Ada, I would enjoy hearing about your AI integration work.'}
+app.state.ai.decide=decide
+uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
+`,directory,String(port)],{cwd:root,stdio:['ignore','ignore','pipe']});
+let err='';server.stderr.on('data',b=>err+=b);
+let browser;
+try{
+ for(let i=0;i<80;i++){try{if((await fetch(`http://127.0.0.1:${port}/api/health`)).ok)break}catch{}await new Promise(r=>setTimeout(r,100))}
+ browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
+ const page=await browser.newPage({viewport:{width:1440,height:1000}});await page.emulateMedia({reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(`http://127.0.0.1:${port}`);await page.getByLabel('Dashboard password').fill('networking-test-password');await page.getByLabel('Confirm password').fill('networking-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
+ await page.goto(`http://127.0.0.1:${port}/#settings/networking`);
+ await expect(page.getByLabel('Contacts per job',{exact:true})).toHaveValue('5');
+ await expect(page.getByLabel('Research pages per job',{exact:true})).toHaveValue('40');
+ await expect(page.getByLabel(/Model calls per/)).toHaveCount(0);
+ await expect(page.getByLabel('General runs per day')).toHaveCount(0);
+ await page.goto(`http://127.0.0.1:${port}/#settings/preferences`);
+ await expect(page.getByLabel('Also consider hybrid and on-site roles in Boston, MA')).not.toBeChecked();
+ await page.getByLabel('Also consider hybrid and on-site roles in Boston, MA').check();
+ await page.getByLabel('Also consider hybrid and on-site roles in Washington, DC').check();
+ await page.getByRole('button',{name:'Save preferences',exact:true}).click();
+ await page.reload();
+ await expect(page.getByLabel('Also consider hybrid and on-site roles in Washington, DC')).toBeChecked();
+ await page.getByRole('link',{name:'People',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'People',exact:true})).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'Add job',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Add person',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:/Ada Example/}).click();
+ await expect(page.getByRole('heading',{name:'Ada Example'})).toBeVisible();
+ // The contact must scroll immediately while the long people list stays put.
+ const contactPanel=page.getByRole('region',{name:'Contact: Ada Example'});
+ await contactPanel.getByText('Add a note (optional)',{exact:true}).click();
+ await contactPanel.getByText('Research sources',{exact:true}).click();
+ for(const [width,height] of [[1920,1080],[2560,1440],[1440,650]]){
+  await page.setViewportSize({width,height});
+  await contactPanel.evaluate(el=>{el.scrollTop=0});
+  await expect.poll(()=>contactPanel.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight)).toBe(true);
+  const list=page.getByRole('region',{name:'People list'});
+  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  await list.evaluate(el=>{el.scrollTop=0});
+  const outer=await page.evaluate(()=>scrollY),box=await contactPanel.boundingBox();
+  expect(await contactPanel.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  await page.mouse.move(box.x+box.width/2,box.y+80);await page.mouse.wheel(0,450);
+  await expect.poll(()=>contactPanel.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(()=>scrollY)).toBe(outer);
+  expect(await list.evaluate(el=>el.scrollTop)).toBe(0);
+  await contactPanel.evaluate(el=>{el.scrollTop=el.scrollHeight});await page.mouse.wheel(0,500);
+  await page.waitForTimeout(150);
+  expect(await page.evaluate(()=>scrollY)).toBe(outer);
+ }
+ await page.setViewportSize({width:1440,height:1000});
+ await contactPanel.evaluate(el=>{el.scrollTop=0});
+ await contactPanel.getByText('Add a note (optional)',{exact:true}).click();
+ await contactPanel.getByText('Research sources',{exact:true}).click();
+ await page.getByLabel('Conversation status',{exact:true}).last().selectOption('referral');
+ await contactPanel.getByText('Add a note (optional)',{exact:true}).click();
+ await page.getByLabel('Contact note',{exact:true}).fill('Ada offered a referral. Follow up Thursday.');
+ await page.getByRole('button',{name:'Save note',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Save note',exact:true})).toBeDisabled();
+ await expect(page.getByText('Notes & referral',{exact:true})).toHaveCount(0);
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada/);
+ await page.getByRole('button',{name:'Example Company · AI Engineer',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Networking hold'})).toBeVisible();
+ await expect(page.locator('.networking-job')).toContainText('Priority 1');
+ const contactLink=page.locator('.networking-job').getByRole('link',{name:/Ada Example/});
+ await expect(contactLink).toHaveAttribute('href',/#people\/job\/.+\/.+/);
+ await contactLink.click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await expect(page.locator('.people-job-focus')).toContainText('Example Company · AI Engineer');
+ await expect(page.getByRole('region',{name:'People list'}).getByRole('button')).toHaveCount(1);
+ await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada/);
+ await page.reload();
+ await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
+ await expect(page.getByLabel('Contact note',{exact:true})).toHaveValue('Ada offered a referral. Follow up Thursday.');
+ await expect(page.getByLabel('Conversation status',{exact:true})).toHaveValue('referral');
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada/);
+ await page.screenshot({path:path.join(directory,'contact-desktop.png'),fullPage:true});
+ await page.setViewportSize({width:390,height:844});
+ await page.screenshot({path:path.join(directory,'contact-mobile.png'),fullPage:true});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.setViewportSize({width:1440,height:1000});
+ await page.getByRole('button',{name:'Example Company · AI Engineer',exact:true}).click();
+ await page.getByRole('button',{name:'Continue application',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Networking hold released'})).toBeVisible();
+ await page.getByRole('button',{name:'Close',exact:true}).last().click();
+ await page.getByRole('link',{name:'People',exact:true}).click();
+ await expect(page.locator('.people-job-focus')).toHaveCount(0);
+ await expect(page.getByRole('region',{name:'People list'}).getByRole('button').filter({hasText:'Ada Example'})).toBeVisible();
+ await expect(page.getByRole('tab',{name:'General networking',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Resume applications',exact:true})).toBeVisible();
+ await page.screenshot({path:path.join(directory,'people-desktop.png'),fullPage:true});
+ await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);await page.screenshot({path:path.join(directory,'people-mobile.png'),fullPage:true});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.setViewportSize({width:1440,height:1000});
+ await page.getByRole('link',{name:'Messages',exact:true}).click();
+ await page.getByRole('button',{name:'Booking confirmed',exact:true}).click();
+ await expect(page.getByText('Call details',{exact:true})).toBeVisible();
+ await expect(page.getByText(/Imported from your connected Gmail account/)).toBeVisible();
+ expect(errors).toEqual([]);console.log(JSON.stringify({result:'passed',directory,checks:['job-only contacts','manual referral does not release hold','copy-only draft','explicit job release','paused application state preserved','mobile layout']}));
+}finally{await browser?.close();server.kill('SIGTERM')}

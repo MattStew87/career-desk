@@ -1,0 +1,160 @@
+from unittest.mock import AsyncMock
+from fastapi.testclient import TestClient
+import pytest
+from app.api import create_app
+from app import networking as n
+
+@pytest.fixture
+def client(tmp_path):
+ app=create_app(tmp_path,run_worker=False,bootstrap=False)
+ app.state.store.set('networking_installed',True)
+ with TestClient(app) as c:
+  assert c.get('/api/research').status_code==401
+  response=c.post('/api/auth/register',json={'password':'networking-test-secret'})
+  c.headers['X-Career-CSRF']=response.json()['csrf'];yield c
+
+def test_people_and_local_progress_never_release_application(client):
+ s=client.app.state.store
+ jid,_=s.upsert_job({'company':'Example','title':'AI Engineer','status':'matched'})
+ s.update_job(jid,fit={'decision':'match','score':90,'networking':{'score':85,'essential_gap':False}});n.ensure(s,jid)
+ response=client.post('/api/people',json={'name':'Ada','url':'https://www.linkedin.com/in/ada','job_id':jid})
+ assert response.status_code==200
+ pid=response.json()['id']
+ assert client.patch('/api/people/'+pid,json={'status':'referral','notes':'Talked today'}).status_code==200
+ assert not n.ensure(s,jid)
+ assert len(client.get('/api/people?group=jobs').json())==1
+ assert client.get('/api/people?group=general').status_code==400
+ assert client.post('/api/research/general/run').status_code in (404,405)
+ assert client.post('/api/people/'+pid+'/referral',json={'job_id':jid,'text':'Ada confirmed referral submission'}).status_code==200
+ assert not n.ensure(s,jid)
+ assert client.post('/api/jobs/'+jid+'/networking/release').status_code==200
+ assert n.ensure(s,jid)
+ assert client.patch('/api/people/'+pid,json={'send':True}).status_code==400
+
+def test_research_settings_keep_application_pause(client):
+ s=client.app.state.store;s.set('preferences',{'paused':True})
+ assert client.put('/api/research/settings',json={'job_people':3}).status_code==200
+ assert client.put('/api/research/settings',json={'general_paused':False}).status_code==400
+ assert s.get('preferences')['paused']
+ assert client.put('/api/research/settings',json={'start_hour':20,'runs_per_day':10}).status_code==400
+
+def test_no_send_endpoint_and_csrf_required(client):
+ csrf=client.headers.pop('X-Career-CSRF')
+ assert client.post('/api/research/check').status_code==403
+ client.headers['X-Career-CSRF']=csrf
+ assert client.post('/api/people/x/send').status_code in (404,405)
+ assert client.get('/api/research/viewer/../../controller-token').status_code!=200
+
+def test_draft_only_and_bounded_context(client):
+ s=client.app.state.store
+ jid,_=s.upsert_job({'company':'Example','title':'AI Engineer'})
+ pid,_=n.add_person(s,{'name':'Ada','url':'https://www.linkedin.com/in/ada'},job_id=jid)
+ client.app.state.ai.decide=AsyncMock(return_value={'text':'Hi Ada, would you be open to a conversation?'})
+ result=client.post('/api/people/'+pid+'/draft',json={'job_id':jid})
+ assert result.status_code==200
+ assert s.one('SELECT status FROM person WHERE id=?',(pid,))['status']=='to_contact'
+ assert not s.rows('SELECT * FROM draft') and not s.rows('SELECT * FROM delivery')
+
+def test_outreach_is_cached_per_job_context(client):
+ s=client.app.state.store
+ jobs=[s.upsert_job({'company':'Example','title':title,'status':'matched'})[0] for title in ('AI Engineer','Data Engineer')]
+ pid,_=n.add_person(s,{'name':'Ada','role':'Engineer','url':'https://www.linkedin.com/in/ada','sources':[{'url':'https://example.org/team','quote':'Ada builds retrieval systems','context':'Ada builds retrieval systems and infrastructure.'}]},job_id=jobs[0])
+ s.execute('INSERT INTO job_person(job_id,person_id,reason) VALUES(?,?,?)',(jobs[1],pid,'Relevant to both roles'))
+ ai=client.app.state.ai
+ ai.decide=AsyncMock(side_effect=[{'text':'AI role draft'},{'text':'Data role draft'},{'text':'Rewritten AI draft'}])
+ endpoint='/api/people/'+pid+'/draft'
+ for jid,expected in [(jobs[0],'AI role draft'),(jobs[0],'AI role draft'),(jobs[1],'Data role draft')]:
+  result=client.post(endpoint,json={'job_id':jid})
+  assert result.status_code==200 and result.json()['text']==expected
+ assert ai.decide.await_count==2
+ context=ai.decide.call_args_list[0].args[2]
+ assert context['sources'][0]['context']=='Ada builds retrieval systems and infrastructure.'
+ assert context['job_connection']['id']==jobs[0]
+ assert client.post(endpoint,json={'job_id':jobs[0],'refresh':True}).json()['text']=='Rewritten AI draft'
+ drafts=client.get('/api/people/'+pid).json()['drafts']
+ assert drafts=={jobs[0]:'Rewritten AI draft',jobs[1]:'Data role draft'}
+ unrelated,_=s.upsert_job({'company':'Other','title':'Engineer'})
+ assert client.post(endpoint,json={'job_id':unrelated}).status_code==400
+ assert client.post(endpoint,json={}).status_code==400
+ assert ai.decide.await_count==3
+ assert not s.rows('SELECT * FROM draft') and not s.rows('SELECT * FROM delivery')
+ assert s.one('SELECT status FROM person WHERE id=?',(pid,))['status']=='to_contact'
+
+def test_outreach_profile_enrichment_is_read_only_and_optional(client):
+ from app.research_access import ResearchUnavailable
+ s=client.app.state.store;s.set('research_browser_mode','research')
+ jid,_=s.upsert_job({'company':'Example','title':'AI Engineer'})
+ pid,_=n.add_person(s,{'name':'Ada','url':'https://www.linkedin.com/in/ada'},job_id=jid)
+ research=client.app.state.worker.research
+ research.client.call=AsyncMock(return_value={'url':'https://www.linkedin.com/in/ada','text':'Ada builds developer tools.'})
+ client.app.state.ai.decide=AsyncMock(return_value={'text':'Hi Ada, could we talk about developer tools?'})
+ assert client.post('/api/people/'+pid+'/draft',json={'job_id':jid}).status_code==200
+ research.client.call.assert_awaited_once_with('read',url='https://www.linkedin.com/in/ada')
+ assert client.get('/api/people/'+pid).json()['sources'][0]['context']=='Ada builds developer tools.'
+ pid2,_=n.add_person(s,{'name':'Grace','url':'https://www.linkedin.com/in/grace'},job_id=jid)
+ research.client.call=AsyncMock(side_effect=ResearchUnavailable('Sign in needed'))
+ assert client.post('/api/people/'+pid2+'/draft',json={'job_id':jid}).status_code==200
+ assert s.get('research_browser_mode')=='research'
+
+def test_imported_messages_stay_accessible_without_job_or_reminder(client):
+ from app.store import now
+ s=client.app.state.store
+ s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('booking','thread','Recruiter <r@example.com>','Booking confirmed','Meeting details',now(),None,'interview','{}',1))
+ rows=client.get('/api/messages?q=Booking').json()
+ assert len(rows)==1 and rows[0]['job_id'] is None
+ assert 'body' not in rows[0]
+ assert client.get('/api/messages/booking').json()['body']=='Meeting details'
+
+@pytest.mark.asyncio
+async def test_legacy_telegram_buttons_cannot_change_state(client):
+ from app.notify import Telegram
+ from app.store import dump
+ s=client.app.state.store;s.secret('telegram_token','fixture');s.set('telegram_chat',42)
+ s.set('preferences',{'paused':False});tid=s.task('interview','Meeting','Attend')
+ t=Telegram(s)
+ updates=[{'update_id':i,'callback_query':{'id':str(i),'message':{'chat':{'id':42},'message_id':i},'data':action}} for i,action in enumerate(('pause','research_check','done:'+tid,'snooze:'+tid),1)]
+ t.request=AsyncMock(side_effect=[updates,*[True for _ in range(8)]])
+ await t.poll()
+ assert not s.get('preferences')['paused']
+ assert not s.get('research_recheck_requested',False)
+ assert s.one('SELECT state FROM task WHERE id=?',(tid,))['state']=='open'
+ assert 'snoozed_until' not in s.one('SELECT details FROM task WHERE id=?',(tid,))['details']
+ assert sum(c.args[0]=='editMessageReplyMarkup' for c in t.request.call_args_list)==4
+
+@pytest.mark.asyncio
+async def test_old_button_cleanup_failure_does_not_block_polling(client):
+ from app.notify import Telegram
+ s=client.app.state.store;s.secret('telegram_token','fixture');s.set('telegram_chat',42)
+ t=Telegram(s)
+ update={'update_id':5,'callback_query':{'id':'old','message':{'chat':{'id':42},'message_id':1},'data':'research_check'}}
+ t.request=AsyncMock(side_effect=[[update],True,ValueError('Message is not modified')])
+ await t.poll()
+ assert s.get('telegram_offset')==6
+ assert not s.get('research_recheck_requested',False)
+
+
+def test_reminder_email_list_is_unique_and_contains_only_linked_metadata(client):
+ from app.store import now
+ s=client.app.state.store
+ for i in range(4):
+  s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',(f'email{i}',f'thread{i}','Recruiter <r@example.com>',f'Subject {i}','Private body',now()+i,None,'interview','{}',1))
+ tid=s.task('interview','Call','Details',details={'message_id':'email0','message_ids':['email0','email1','email2','email0']})
+ rows=client.get('/api/tasks/'+tid+'/messages').json()
+ assert [r['id'] for r in rows]==['email2','email1','email0']
+ assert all(set(r)=={'id','subject','sender','received_at'} for r in rows)
+ assert client.get('/api/tasks/missing/messages').status_code==404
+ empty=s.task('question','No email','Manual reminder')
+ assert client.get('/api/tasks/'+empty+'/messages').json()==[]
+ client.cookies.clear()
+ assert client.get('/api/tasks/'+tid+'/messages').status_code==401
+
+
+def test_one_alert_can_be_shown_under_multiple_imported_jobs(client):
+ from app.store import now
+ s=client.app.state.store
+ s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('multi-alert','thread','Job alerts','Two jobs','Two job links',now(),None,'job_alert','{}',1))
+ for company in ('First','Second'):
+  jid,_=s.upsert_job({'company':company,'title':'Engineer'})
+  s.event('job_alert_import','Imported from alert',jid,{'message_id':'multi-alert','source_url':'https://example.com/'+company})
+  assert [m['id'] for m in client.get('/api/jobs/'+jid).json()['messages']]==['multi-alert']
+ assert s.one("SELECT job_id FROM message WHERE id='multi-alert'")['job_id'] is None

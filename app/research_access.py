@@ -1,0 +1,116 @@
+"""Restricted research browser: no general click, fill, upload, or script API."""
+from __future__ import annotations
+import asyncio,re
+from urllib.parse import urlsplit,quote,unquote
+from pathlib import Path
+import httpx
+from .net import public_url
+
+SITES={'linkedin':'https://www.linkedin.com/feed/','indeed':'https://www.indeed.com/'}
+BLOCKED=re.compile(r'(?:^|[/_?&=-])(messag(?:e|es|ing)|invitations?|connect|follow|unfollow|react|like|comment|share|publish|submit|upload|logout|signout|delete|settings|preferences|easyapply|apply|applications?|savejob|unsave)(?:$|[/_?&=.-])',re.I)
+
+def board_host(url):
+    h=(urlsplit(url).hostname or '').lower().rstrip('.')
+    return h=='linkedin.com' or h.endswith('.linkedin.com') or bool(re.search(r'(?:^|\.)indeed\.[a-z]{2,}(?:\.[a-z]{2,})?$',h))
+
+def application_destination(url):
+    if board_host(url):raise ValueError('LinkedIn and Indeed are research-only. Use a verified employer application link.')
+
+def allowed_request(url,method='GET',resource='document'):
+    if method not in ('GET','HEAD') or resource in ('websocket','eventsource'):return False
+    u=urlsplit(url);h=(u.hostname or '').lower();path=u.path
+    decoded=path+'?'+u.query
+    for _ in range(3):decoded=unquote(decoded)
+    if u.scheme not in ('https','http') or BLOCKED.search(decoded):return False
+    if h.endswith('linkedin.com'):
+        if resource in ('stylesheet','script','image','font'):return True
+        if path in ('/','/feed/','/feed','/favicon.ico'):return True
+        if path.startswith(('/in/','/jobs/view/','/jobs/search','/search/results/people')):return True
+        if path.startswith('/voyager/api/'):
+            # Only concrete read API families and named read GraphQL queries.
+            return bool(re.search(r'/(identity|search|jobs)/',path) or ('graphql' in path and re.search(r'(Search|Profile|Job|search|profile|job)',u.query)))
+        return False
+    if 'indeed.' in h:
+        return resource in ('stylesheet','script','image','font') or path in ('/','/jobs','/viewjob','/pagead/clk') or path.startswith(('/m/jobs','/rc/clk'))
+    if resource in ('websocket','eventsource'):return False
+    return resource in ('document','stylesheet','script','image','font','xhr','fetch','other')
+
+class ResearchUnavailable(Exception):pass
+
+class ResearchClient:
+    def __init__(self,root):self.root=Path(root)
+    async def call(self,action,**body):
+        try:
+            token=(self.root/'research-browser/controller-token').read_text().strip()
+            async with httpx.AsyncClient(timeout=55) as c:
+                r=await c.post('http://127.0.0.1:8766/control/'+action,headers={'Authorization':'Bearer '+token},json=body)
+                if r.status_code!=200:raise ResearchUnavailable('Research browser is unavailable or waiting for sign-in')
+                data=r.json()
+                if data.get('error'):raise ResearchUnavailable(data['error'])
+                return data
+        except (OSError,httpx.HTTPError):raise ResearchUnavailable('Research browser is unavailable') from None
+
+class GuardedBrowser:
+    def __init__(self,profile,env,*,headless=False):
+        self.profile,self.env,self.headless=profile,env,headless;self.pw=None;self.context=None;self.lock=asyncio.Lock()
+    async def start(self):
+        from playwright.async_api import async_playwright
+        self.auth_blocked=set()
+        self.pw=await async_playwright().start()
+        self.context=await self.pw.chromium.launch_persistent_context(str(self.profile),executable_path='/usr/bin/google-chrome',headless=self.headless,chromium_sandbox=True,env=self.env,service_workers='block',accept_downloads=False,viewport={'width':1440,'height':900},args=['--disable-dev-shm-usage','--disable-gpu','--password-store=basic','--disable-session-crashed-bubble','--window-size=1440,1000'])
+        async def route(r):
+            try:
+                req=r.request
+                if not allowed_request(req.url,req.method,req.resource_type):
+                    if req.is_navigation_request() and re.search(r'/(?:login|auth|checkpoint|uas/login|signin)',urlsplit(req.url).path):
+                        self.auth_blocked.add(req.frame.page)
+                    return await r.abort()
+                await public_url(req.url)
+                await r.continue_()
+            except Exception:await r.abort()
+        await self.context.route('**/*',route)
+        await self.context.route_web_socket('**/*',lambda ws:ws.close())
+        # Keep one blank window alive; closing the last headed window exits Chrome.
+        self.anchor=await self.context.new_page()
+        for page in self.context.pages:
+            if page!=self.anchor:await page.close()
+    async def close(self):
+        if self.context:await self.context.close()
+        if self.pw:await self.pw.stop()
+        self.context=self.pw=None
+    async def read(self,url):
+        async with self.lock:
+            if not self.context:raise ResearchUnavailable('Open the browser and finish signing in first')
+            await public_url(url)
+            if not allowed_request(url):raise ResearchUnavailable('This destination is not permitted for research')
+            page=await self.context.new_page()
+            try:
+                response=await page.goto(url,wait_until='domcontentloaded',timeout=30000)
+                await page.wait_for_timeout(1500)
+                text=(await page.locator('body').inner_text(timeout=10000))[:20000]
+                lowered=text.lower()
+                status=response.status if response else 0
+                if status in (401,403,429) or re.search(r'verify you are human|security verification|unusual activity|access denied|captcha|let.s do a quick security check',lowered):
+                    raise ResearchUnavailable('Site verification or an access restriction needs your attention')
+                if '/login' in page.url or '/auth' in page.url or '/checkpoint' in page.url:
+                    raise ResearchUnavailable('Sign-in or verification is needed')
+                links=await page.locator('a[href]').evaluate_all("els => els.map(e=>({url:e.href,label:(e.innerText||'').slice(0,200)})).filter(x=>x.url.startsWith('http')).slice(0,160)")
+                job_data=await page.evaluate('''() => {
+                    const textOf=selector=>(document.querySelector(selector)?.innerText||'').trim();
+                    return {quick_apply:!!document.querySelector('[data-indeed-apply-jobid], .indeed-apply-button'),title:textOf('h1'),company:textOf('[data-testid="inlineHeader-companyName"], [data-testid="company-name"], .job-details-jobs-unified-top-card__company-name'),location:textOf('[data-testid="job-location"], .job-details-jobs-unified-top-card__primary-description-container'),description:textOf('#jobDescriptionText, .jobs-description-content__text'),json_ld:Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0,10).map(e=>e.textContent.slice(0,64000)),buttons:Array.from(document.querySelectorAll('button')).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,80)};
+                }''')
+                return {'url':page.url,'title':await page.title(),'text':text,'links':links,'status':status,'job_data':job_data}
+            except Exception:
+                if page in self.auth_blocked:raise ResearchUnavailable('Sign-in or verification is needed') from None
+                raise
+            finally:
+                self.auth_blocked.discard(page)
+                await page.close()
+    async def check(self,site):
+        try:
+            data=await self.read(SITES[site]);t=data['text'].lower()
+            connected=(site=='linkedin' and ('messaging' in t and ('my network' in t or 'network' in t))) or (site=='indeed' and ('hello,' in t or 'sign out' in t or 'my jobs' in t))
+            return {'site':site,'state':'connected' if connected else 'sign_in_needed','reason':'' if connected else 'Could not verify the signed-in account'}
+        except ResearchUnavailable as e:
+            msg=str(e);return {'site':site,'state':'verification_needed' if 'verification' in msg.lower() else 'sign_in_needed','reason':msg}
+        except Exception:return {'site':site,'state':'unavailable','reason':'The site could not be checked; this is not proof of sign-out'}

@@ -1,0 +1,184 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+import httpx
+import pytest
+from app.store import Store,now
+from app.mail import Gmail,MODIFY_SCOPE,classify_known_mail
+from app.worker import Worker
+from app.job_links import posting_url
+from app.job_import import import_posting
+from app.research_access import allowed_request
+from test_job_alert_import import wrapper,page,URL
+
+@pytest.fixture
+def store(tmp_path):return Store(tmp_path)
+
+def receipt(store,processed=0,sender='Supabase Hiring Team <no-reply@ashbyhq.com>'):
+    store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('receipt','thread',sender,'Thanks for applying to Supabase 🚀','Thanks for applying to Supabase.',now(),None,'receipt' if processed else None,'{}',processed))
+
+def submitted(store,title='Engineer',age=2):
+    jid,_=store.upsert_job({'company':'Supabase','title':title,'url':'https://example.com/'+title,'status':'uncertain','submission_state':'pending'})
+    store.event('submitting','Submit started',jid)
+    store.execute("UPDATE event SET created_at=? WHERE job_id=?",(now()-age,jid))
+    return jid
+
+@pytest.mark.parametrize('processed',[0,1])
+def test_generic_receipt_links_unique_recent_submission_without_repeating(store,processed):
+    jid=submitted(store);receipt(store,processed)
+    classify_known_mail(store);classify_known_mail(store)
+    m=store.one('SELECT * FROM message')
+    assert m['job_id']==jid and m['category']=='receipt'
+    assert json.loads(m['details'])['job_id']==jid
+    assert store.job(jid)['submission_state']=='confirmed'
+    assert len(store.rows("SELECT * FROM event WHERE kind='email_receipt'"))==1
+
+@pytest.mark.parametrize('case',['two_jobs','old_attempt','no_attempt','wrong_sender'])
+def test_generic_receipt_never_guesses_association(store,case):
+    jid=submitted(store,age=3600 if case=='old_attempt' else 2)
+    if case=='two_jobs':submitted(store,'Other')
+    if case=='no_attempt':store.execute("DELETE FROM event WHERE kind='submitting'")
+    receipt(store,sender='no-reply@ashbyhq.com.attacker.test' if case=='wrong_sender' else 'no-reply@ashbyhq.com')
+    classify_known_mail(store)
+    assert store.one('SELECT job_id FROM message')['job_id'] is None
+    assert store.job(jid)['submission_state']=='pending'
+    if case!='wrong_sender':assert store.one('SELECT category FROM message')['category']=='receipt'
+
+
+@pytest.mark.parametrize('recorded_offset',[-60,60])
+def test_manual_application_receipt_links_before_or_after_recording(store,recorded_offset):
+    jid,_=store.upsert_job({'company':'Supabase','title':'AI Engineer','status':'applied',
+        'submission_state':'manual','applied_at':now()+recorded_offset})
+    receipt(store,processed=1)
+    classify_known_mail(store);classify_known_mail(store)
+    assert store.one('SELECT job_id FROM message')['job_id']==jid
+    assert store.job(jid)['submission_state']=='confirmed'
+    assert len(store.rows("SELECT * FROM event WHERE kind='email_receipt'"))==1
+    assert not store.rows("SELECT * FROM event WHERE kind='submitting'")
+
+
+@pytest.mark.parametrize('case',['old','two_manual','manual_and_bot','wrong_company','wrong_sender'])
+def test_manual_receipt_matching_keeps_evidence_and_ambiguity_guards(store,case):
+    jid,_=store.upsert_job({'company':'Other' if case=='wrong_company' else 'Supabase',
+        'title':'AI Engineer','status':'applied','submission_state':'manual',
+        'applied_at':now()-(3600 if case=='old' else 30)})
+    if case=='two_manual':store.upsert_job({'company':'Supabase','title':'Other role',
+        'status':'applied','submission_state':'manual','applied_at':now()})
+    if case=='manual_and_bot':submitted(store)
+    receipt(store,sender='no-reply@ashbyhq.com.fake.test' if case=='wrong_sender' else 'no-reply@ashbyhq.com')
+    classify_known_mail(store)
+    assert store.one('SELECT job_id FROM message')['job_id'] is None
+    assert store.job(jid)['submission_state']=='manual'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('category,status',[('interview','interview'),('rejection','rejected')])
+async def test_manual_applications_follow_normal_thread_and_status_tracking(store,category,status):
+    from app.mail import classify_pending
+    jid,_=store.upsert_job({'company':'Supabase','title':'AI Engineer','status':'applied',
+        'submission_state':'manual','applied_at':now()})
+    receipt(store);classify_known_mail(store)
+    store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('followup','thread',
+        'Recruiter <recruiting@supabase.com>','An update on your application','Our next update.',
+        now(),None,None,'{}',0))
+    async def decide(purpose,prompt,payload,*args):
+        assert payload['known_thread_job']==jid
+        assert any(j['id']==jid for j in payload['jobs'])
+        return {'category':category,'job_id':jid,'summary':'Recruiter update',
+            'action':'Review the update','deadline':None,'confidence':.99,'job_links':[]}
+    await classify_pending(store,SimpleNamespace(decide=decide))
+    assert store.job(jid)['status']==status
+    assert store.one("SELECT job_id FROM message WHERE id='followup'")['job_id']==jid
+
+@pytest.mark.asyncio
+async def test_unlinked_receipt_still_gets_applications_label(store):
+    receipt(store,1)
+    store.set('gmail_organize_enabled',True);store.set('gmail_email','test@example.com');store.set('profile',{'email':'test@example.com'})
+    store.secret('gmail_tokens',{'scope':MODIFY_SCOPE})
+    gmail=Gmail(store)
+    gmail.request=AsyncMock(side_effect=[httpx.Response(200,json={'labels':[{'name':'Applications','id':'label'}]},request=httpx.Request('GET','https://example.com/labels')),httpx.Response(204,request=httpx.Request('POST','https://example.com/batchModify'))])
+    assert await gmail.organize()==1
+    assert gmail.request.call_args.args==('POST','/messages/batchModify')
+    payload=gmail.request.call_args.kwargs['json']
+    assert payload=={'ids':['receipt'],'addLabelIds':['label','INBOX'],'removeLabelIds':[]}
+    assert store.one('SELECT job_id FROM message')['job_id'] is None
+    assert not store.rows('SELECT * FROM job')
+
+def test_checkins_close_after_rejection_but_keep_waiting_applications(store):
+    jobs=[]
+    for company,status in [('Rejected','rejected'),('Waiting','applied'),('Interview','interview')]:
+        jid,_=store.upsert_job({'company':company,'title':'Engineer','status':status,'submission_state':'confirmed','applied_at':now()-86400*8})
+        store.task('followup','Optional check-in','Reminder',jid,key='followup:'+jid);jobs.append(jid)
+    Worker(store,None,None,None,None).schedule_followups(now()-86400*5,5)
+    assert [r['job_id'] for r in store.rows("SELECT job_id FROM task WHERE state='open'")]==[jobs[1]]
+
+@pytest.mark.asyncio
+async def test_sponsored_indeed_redirect_is_read_only_and_deduplicates_final_posting(store):
+    target='https://www.indeed.com/pagead/clk?ad='+'a'*50
+    source=wrapper(target)
+    assert posting_url(source)==target
+    assert allowed_request(target) and not allowed_request(target,'POST')
+    assert not allowed_request('https://www.indeed.com/pagead/clk?apply=true')
+    jid,_=store.upsert_job({'company':'Example','title':'Engineer','url':URL,'status':'applied','submission_state':'confirmed'})
+    store.set('research_browser_mode','research')
+    research=SimpleNamespace(client=SimpleNamespace(call=AsyncMock(return_value=page())))
+    assert await import_posting(store,research,{'url':source})==jid
+    assert len(store.rows('SELECT * FROM job'))==1
+    assert not store.rows('SELECT * FROM run')
+
+@pytest.mark.parametrize('target',['https://www.indeed.com/pagead/clk','https://www.indeed.com/pagead/clk?ad=short','https://www.indeed.com/unsubscribe?ad='+'a'*30])
+def test_invalid_ad_wrappers_stay_blocked(target):
+    with pytest.raises(ValueError):posting_url(wrapper(target))
+
+@pytest.mark.parametrize('subject,body',[
+ ('Verify your email','Enter the following code below to complete the verification process: 123456. The code expires after 15 minutes.'),
+ ('Confirm your identity','Confirm your identity using the one-time pass code : 123456. This code will expire in 10 minutes.'),
+ ('Confirm your identity for job Data Engineer - 1234567','Confirm your identity using this code: 123456. The code expires in 10 minutes.'),
+])
+@pytest.mark.asyncio
+async def test_body_codes_never_create_recruiter_followups(store,subject,body):
+ from app.mail import classify_pending
+ store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('otp','otp-thread','Hiring team',subject,body,now(),None,None,'{}',0))
+ ai=SimpleNamespace(decide=AsyncMock())
+ await classify_pending(store,ai)
+ assert store.one('SELECT category FROM message')['category']=='verification'
+ assert not store.rows('SELECT * FROM task')
+ ai.decide.assert_not_called()
+ assert '123456' not in store.one('SELECT details FROM message')['details']
+
+
+def test_repair_code_closes_only_its_email_followup_and_preserves_application(store):
+ from app.store import dump
+ jid=submitted(store)
+ store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('otp','thread','AARP','Verify your email','Enter the following code: 123456',now(),jid,'question',dump({'gmail_label':'Follow-ups'}),1))
+ wrong=store.task('question','Verify','Code',jid,key='email:otp',details={'message_id':'otp'})
+ real=store.task('interview','Interview','Attend',jid,key='email:real')
+ uncertain=store.task('submission_uncertain','Check receipt','Waiting',jid)
+ from app.notify import Telegram
+ Telegram(store).queue('task:'+wrong,'Code reminder',wrong)
+ classify_known_mail(store,message_id='otp')
+ assert store.one('SELECT category FROM message')['category']=='verification'
+ assert store.one('SELECT state FROM task WHERE id=?',(wrong,))['state']=='done'
+ assert all(store.one('SELECT state FROM task WHERE id=?',(tid,))['state']=='open' for tid in (real,uncertain))
+ assert store.job(jid)['submission_state']=='pending'
+ assert store.one('SELECT state FROM delivery')['state']=='suppressed'
+ assert json.loads(store.one('SELECT details FROM message')['details'])['gmail_label']=='Follow-ups'  # label mover needs the previous label
+
+
+def test_real_interview_with_login_instructions_is_not_a_code_notice():
+ from app.mail import is_verification_message
+ assert not is_verification_message({'subject':'Interview invitation','body':'Your interview is at 10:00. Sign in using your one-time pass code 123456 before joining.'})
+ assert not is_verification_message({'subject':'Application received','body':'Your job ID is 123456. Thanks for applying.'})
+
+@pytest.mark.asyncio
+async def test_targeted_label_repair_preserves_inbox_and_unrelated_mail(store):
+ from app.store import dump
+ for mid in ['otp','unrelated']:
+  store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',(mid,mid,'AARP','Verify your email','Code',now(),None,'verification',dump({'gmail_label':'Follow-ups'}),1))
+ store.set('gmail_organize_enabled',True);store.set('gmail_email','test@example.com');store.set('profile',{'email':'test@example.com'});store.secret('gmail_tokens',{'scope':MODIFY_SCOPE})
+ gmail=Gmail(store)
+ gmail.request=AsyncMock(side_effect=[httpx.Response(200,json={'labels':[{'name':'Confirmation codes','id':'codes'},{'name':'Follow-ups','id':'followups'}]},request=httpx.Request('GET','https://example.com/labels')),httpx.Response(204,request=httpx.Request('POST','https://example.com/batchModify'))])
+ assert await gmail.organize(message_ids=['otp'])==1
+ assert gmail.request.call_args.kwargs['json']=={'ids':['otp'],'addLabelIds':['codes'],'removeLabelIds':['followups']}
+ assert json.loads(store.one("SELECT details FROM message WHERE id='unrelated'")['details'])['gmail_label']=='Follow-ups'
