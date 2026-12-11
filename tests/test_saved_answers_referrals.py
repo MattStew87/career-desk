@@ -82,21 +82,23 @@ def test_referral_gate_blocks_direct_submission_reservation(store):
     assert company_policy.check(store,jid,reserve=True)['allowed']
 
 
-@pytest.mark.parametrize('score,group',[(None,'unscored'),(79,'review'),(80,'networking_saic'),(81,'networking_saic')])
-def test_saic_fit_threshold_and_category(store,score,group):
+@pytest.mark.parametrize('minimum',[75,80])
+@pytest.mark.parametrize('offset,group',[(None,'unscored'),(-1,'review'),(0,'networking_saic'),(1,'networking_saic')])
+def test_saic_fit_threshold_and_category(store,minimum,offset,group):
+    score=None if offset is None else minimum+offset
     from app import workflow,company_policy
     store.set('employer_referrals',{'saic':'Existing contact referral'})
-    store.set('employer_referral_min_scores',{'saic':80})
+    store.set('employer_referral_min_scores',{'saic':minimum})
     fit={'decision':'review',**({'score':score} if score is not None else {})}
     jid,_=store.upsert_job({'company':'SAIC','status':'review' if score is not None else 'saved','fit':json.dumps(fit)})
     assert store.one(f'SELECT {workflow.GROUP_SQL} g FROM job j WHERE j.id=?',(jid,))['g']==group
     assert not store.rows('SELECT * FROM research_run')
     assert not company_policy.check(store,jid,reserve=True)['allowed']
-    if score is None or score<80:
+    if score is None or score<minimum:
         with pytest.raises(ValueError,match='score'):n.release(store,jid)
         assert not store.rows("SELECT * FROM task WHERE state='open' AND kind='networking'")
     else:
-        assert n.job_info(store,jid)['referral_min_score']==80
+        assert n.job_info(store,jid)['referral_min_score']==minimum
         n.release(store,jid)
         assert not store.rows("SELECT * FROM run WHERE kind='apply'") # review still needs approval
 

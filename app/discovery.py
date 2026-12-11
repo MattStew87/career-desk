@@ -241,7 +241,11 @@ async def fetch_source(source):
             if not url: continue
             results.append({'title':j.findtext('title',''),'company':'','description':plain(j.findtext('description','')),'url':url,'apply_url':url,'location':'','external_key':job_key(url)})
     elif kind=='careers':
-        from . import saic, venturefizz
+        from . import saic, venturefizz, regional_boards
+        if regional_boards.board(locator):
+            results=await regional_boards.fetch_jobs(locator)
+            for j in results:j['source']=kind+':'+locator
+            return results
         if venturefizz.is_board(locator):
             results=await venturefizz.fetch_jobs()
             for j in results:j['source']=kind+':'+locator
@@ -250,16 +254,21 @@ async def fetch_source(source):
             results=await saic.fetch_jobs()
             for j in results:j['source']=kind+':'+locator
             return results
-        r=await fetch(locator,accept='text/html')
-        soup=BeautifulSoup(r.text,'html.parser')
+        from .public_reader import read
+        final,html=await read(locator,require_links=True)
+        soup=BeautifulSoup(html,'html.parser')
         links=[]
         for a in soup.select('a[href]'):
-            target=urljoin(str(r.url),a['href'])
+            target=urljoin(final,a['href'])
             if re.search(r'/jobs?/|/careers?/[^/]+|/positions?/',target) and len(a.get_text(strip=True))>5:
                 links.append(target)
-        for url in list(dict.fromkeys(links))[:60]:
+        deadline=asyncio.get_running_loop().time()+65
+        for url in list(dict.fromkeys(links))[:source.get('validation_limit',40)]:
+            if asyncio.get_running_loop().time()>deadline:break
             try:
-                j=await import_url(url)
+                detail_url,detail_html=await asyncio.wait_for(read(url),15)
+                j=parse_job_page(detail_url,detail_html)
+                if not j.get('company') and (not title_candidate(j.get('title','')) or len(j.get('description',''))<200):continue
                 if not j.get('company'): j['company']=company
                 results.append(j)
             except (ValueError,Exception): continue

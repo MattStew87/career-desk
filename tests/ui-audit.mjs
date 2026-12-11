@@ -13,6 +13,7 @@ s=Store(Path(sys.argv[1]));s.set('profile',{'name':'Example Candidate'});s.set('
 j,_=s.upsert_job({'company':'Example Co','title':'Software Engineer','status':'matched','description':'Build useful systems.'})
 s.update_job(j,fit={'decision':'match','score':85,'networking':{'score':90},'summary':'Useful match','concerns':['Some unknown hours']})
 s.set('networking_installed',True);n.ensure(s,j)
+s.set('company_board_checks',{'example co':{'state':'found','checked_at':now(),'reason':'Validated public feed'},'unknown co':{'state':'needs_adapter','checked_at':now(),'reason':'No supported public reader'}})
 p,_=n.add_person(s,{'name':'Ada Example','company':'Example Co','role':'Hiring manager','url':'https://example.org/ada','sources':[{'url':'https://example.org/ada','quote':'Ada Example leads the team.'}]},j)
 s.execute("UPDATE networking_job SET state='held',held_at=? WHERE job_id=?",(now(),j))
 contact_email.save(s,p,{'address':'ada@example.org','source_url':'https://example.org/ada','quote':'Ada Example contact'})
@@ -21,10 +22,10 @@ s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('call-message','cal
 s.task('interview','Call with Example Recruiter','Discuss role',j,due=now()+86400,details={'message_id':'call-message'})
 s.set('fixture_job',j);s.set('fixture_person',p)
 s.set('employer_referrals',{'example referral':'Recorded contact referral','saic':'Existing referral'})
-s.set('employer_referral_min_scores',{'saic':80})
+s.set('employer_referral_min_scores',{'saic':75})
 import json
-s.upsert_job({'company':'SAIC','title':'Qualified SAIC role','status':'matched','fit':json.dumps({'decision':'match','score':80})})
-s.upsert_job({'company':'SAIC','title':'Below threshold SAIC role','status':'review','fit':json.dumps({'decision':'review','score':79})})
+s.upsert_job({'company':'SAIC','title':'Qualified SAIC role','status':'matched','fit':json.dumps({'decision':'match','score':75})})
+s.upsert_job({'company':'SAIC','title':'Below threshold SAIC role','status':'review','fit':json.dumps({'decision':'review','score':74})})
 s.upsert_job({'company':'Example Referral','title':'Referral Engineer'})
 for status in ('saved','review','rejected','applied'):
  s.upsert_job({'company':'Fixture '+status,'title':'Additional role '+status,'status':status})
@@ -53,9 +54,17 @@ try{
  const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,color:getComputedStyle(n).color,background:getComputedStyle(n).backgroundColor})));
  expect(pipeline).toEqual(applicationGroups);
  await page.locator('.status-summary button[data-status=networking_saic]').click();
- await expect(page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first()).toContainText('80/100 fit');
+ await expect(page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first()).toContainText('75/100 fit');
  await expect(page.getByRole('button').filter({hasText:'Below threshold SAIC role'})).toHaveCount(0);
- await page.getByRole('button',{name:'Show all jobs',exact:true}).click();
+ await page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first().click();
+ await page.getByRole('button',{name:'Release referral hold',exact:true}).click();
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await expect(page.locator('.status-summary button[data-status=networking_saic]')).toHaveCount(0);
+ await page.evaluate(()=>{location.hash='today'});
+ await expect(page.getByRole('heading',{name:'Your search at a glance'})).toBeVisible();
+ await expect(page.locator('.overview-counts a[data-status=networking_saic]')).toHaveCount(0);
+ await page.getByRole('link',{name:'View applications →'}).click();
+
  await expect(page.getByRole('button').filter({hasText:'Referral Engineer'}).first()).toContainText('Recorded contact referral');
  await page.getByRole('button').filter({hasText:'Referral Engineer'}).first().click();
  await expect(page.getByRole('heading',{name:'Recorded contact referral',exact:true})).toBeVisible();
@@ -70,6 +79,13 @@ try{
  await page.getByRole('button').filter({hasText:'Ada Example'}).first().click();
  await expect(page.getByRole('link',{name:'ada@example.org',exact:true})).toBeVisible();
  await page.screenshot({path:path.join(directory,'contact.png'),fullPage:true});
+
+ await page.evaluate(()=>{location.hash='settings/sources'});
+ await page.getByText('Company board checks · 2 checked · 1 covered',{exact:true}).click();
+ await expect(page.getByText('Reader needed',{exact:false})).toBeVisible();
+ await page.getByLabel('Search sources',{exact:true}).fill('unknown');
+ await expect(page.getByText('unknown co',{exact:true})).toBeVisible();
+ await expect(page.getByText('example co',{exact:true})).toHaveCount(0);
 
  const routes=['today','applications','messages','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/review','settings/sources','settings/networking','settings/answers','settings/usage'];
  for(const width of [1440,390]){

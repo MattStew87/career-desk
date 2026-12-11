@@ -205,6 +205,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             'resume_pair':store.get('resume_pair'),
             'discovery_leads':store.rows("SELECT * FROM company_lead WHERE state='new' ORDER BY created_at DESC LIMIT 50"),
             'company_watchlist':store.get('company_watchlist',[]),
+            'company_board_checks':store.get('company_board_checks',{}),
             'discovery_health':{'hn_checked_at':store.get('hn_checked_at'),'hn_error':store.get('hn_discovery_error'),'sec_error':store.get('sec_discovery_error')},
             'connections':{'gmail':{'connected':bool(store.secret('gmail_tokens')),'email':store.get('gmail_email'),'client_configured':bool(store.secret('gmail_client')),'last_sync':store.get('gmail_synced'),'error':store.get('gmail_error'),'organization':gmail.organization_status()},'api':{'connected':bool(store.secret('openai_key'))},'codex':{'connected':store.get('codex_connected',False),'account':store.get('codex_account'),'limits':store.get('codex_limits'),'login':store.get('codex_login_result')},'telegram':{'connected':bool(store.get('telegram_chat')),'bot':store.get('telegram_bot'),'error':store.get('telegram_error')}},
             'worker':{'active':store.get('worker_active'),'lanes':store.get('worker_lanes',[]),'heartbeat':store.get('worker_heartbeat'),'error':store.get('worker_error'),'inbox_watch_until':store.get('submission_mail_watch_until',0),'remaining_today':worker.daily_remaining(),'queued':store.one("SELECT count(*) n FROM run WHERE state='queued'")['n']},

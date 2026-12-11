@@ -1,97 +1,178 @@
-"""Find and validate an employer board when a company enters Career Desk."""
+"""Discover reusable public employer sources without model calls or live code execution."""
 import asyncio
 import json
 import re
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote,urljoin,urlsplit
 from xml.etree import ElementTree as ET
 from bs4 import BeautifulSoup
-from .net import fetch
-from .store import now, uid
+from .net import fetch,canonical_url
+from .store import now,uid,dump
+from .public_reader import read
 
-
-def schedule(store):
-    if store.get('preferences',{}).get('paused',True) or store.get('application_drain',{}).get('enabled'):return
-    checked=store.get('company_board_checks',{})
-    names=store.rows("SELECT company name FROM job WHERE company<>'' UNION SELECT name FROM company_lead WHERE state='new'")
-    known={r['name'].casefold() for r in store.rows('SELECT name FROM source')}
-    for row in names:
-        name=row['name'].strip()
-        from .company_policy import excluded
-        if excluded(store.get('profile',{}),{'company':name}):continue
-        prior=checked.get(name.casefold(),{})
-        if name.casefold() in known or prior.get('next_check',0)>now():continue
-        store.enqueue('company_board',payload={'company':name},priority=30)
+AGGREGATORS={'linkedin.com','indeed.com','builtin.com','venturefizz.com','myhatchpad.com','news.ycombinator.com','wellfound.com','glassdoor.com','remotive.com','tally.so','typeform.com','forms.gle','docs.google.com','youtube.com','github.com'}
 
 
 def normalized(value):return re.sub(r'[^a-z0-9]','',value.casefold())
 
 
-async def discover(store,company):
-    from .discovery import source_from_url, fetch_source
-    from .company_policy import excluded
-    if excluded(store.get('profile',{}),{'company':company}):return
-    if store.one('SELECT id FROM source WHERE lower(name)=lower(?)',(company,)):return
-    if store.get('preferences',{}).get('paused',True) or store.get('application_drain',{}).get('enabled'):return
-    candidates={};pages=[];attempted=[]
-    def collect(url,trusted=False):
-        try:kind,locator=source_from_url(url)
-        except ValueError:return
-        if kind in ('greenhouse','ashby','lever','lever_eu') and re.fullmatch(r'[\w-]{1,80}',locator) and locator!='embed':
-            if trusted or normalized(locator)==normalized(company):candidates[(kind,locator.casefold())]={'kind':kind,'locator':locator,'name':company}
-        elif trusted and urlsplit(url).scheme=='https':pages.append(url)
-    for job in store.rows('SELECT url,apply_url FROM job WHERE lower(company)=lower(?) LIMIT 20',(company,)):
-        for url in (job['url'],job['apply_url']):
-            # Aggregators are never evidence of an employer-owned careers page.
-            if urlsplit(url).hostname not in ('www.linkedin.com','linkedin.com','www.indeed.com','indeed.com'):collect(url,True)
-    for lead in store.rows('SELECT details FROM company_lead WHERE lower(name)=lower(?)',(company,)):
-        for url in json.loads(lead['details']).get('links',[])[:10]:collect(url,True)
-    try:
-        if not candidates:
-            search='https://www.bing.com/search?format=rss&q='+quote('"'+company+'" official careers jobs')
-            attempted.append(search)
-            response=await fetch(search,accept='application/rss+xml')
-            for item in ET.fromstring(response.content).findall('.//item')[:8]:
-                url=item.findtext('link','');title=item.findtext('title','')
-                if normalized(company) not in normalized(title):continue
-                collect(url)
-                host=urlsplit(url).hostname or ''
-                if normalized(company) in normalized(host) and re.search(r'career|jobs|join',url,re.I):pages.append(url)
-        visited=set()
-        while pages and len(visited)<5:
-            url=pages.pop(0)
-            if url in visited:continue
-            visited.add(url)
-            attempted.append(url)
-            try:
-                response=await fetch(url,accept='text/html');soup=BeautifulSoup(response.text,'html.parser')
-                for a in soup.select('a[href]'):
-                    target=urljoin(str(response.url),a['href'])
-                    try:kind,_=source_from_url(target)
-                    except ValueError:continue
-                    if kind!='careers':collect(target,True)
-                    elif re.search(r'careers|open positions|view.*jobs',a.get_text(' ',strip=True),re.I) and urlsplit(target).hostname==urlsplit(str(response.url)).hostname:
-                        if target not in pages:pages.append(target)
-                # Structured job pages allow the existing generic careers reader.
-                if soup.select('script[type="application/ld+json"]') and re.search(r'career|jobs',url,re.I):
-                    candidates.setdefault(('careers',url),{'kind':'careers','locator':url,'name':company})
-            except Exception:continue
-        added=[]
-        for source in list(candidates.values())[:6]:
-            if store.one('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator'])):continue
-            try:jobs=await asyncio.wait_for(fetch_source(source),40)
-            except Exception:continue
-            if not jobs:continue
-            with store.connect(True) as c:
-                # A user may pause automation while the board request is in flight.
-                prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
-                drain=c.execute("SELECT value FROM setting WHERE key='application_drain'").fetchone()
-                if not prefs or json.loads(prefs['value']).get('paused',True) or (drain and json.loads(drain['value']).get('enabled')):return
-                if c.execute('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator'])).fetchone():continue
-                sid=uid();c.execute('INSERT INTO source(id,kind,name,locator,enabled,last_checked,count) VALUES(?,?,?,?,1,?,?)',(sid,source['kind'],company,source['locator'],now(),len(jobs)))
-            added.append(sid)
-        outcome='found' if added else 'not_found'
-        store.event('company_board','Company job board added' if added else 'Company board search completed; no new validated source.',details={'company':company,'sources':added,'checked_urls':attempted})
-    except Exception:outcome='retry'
+def company_name(value):
+    value=value.strip().strip('*').strip()
+    value=re.sub(r'\s*\((?:https?://[^)]*|YC [^)]*|Series [^)]*)\)','',value).strip()
+    if len(value)<2 or len(value)>80 or re.search(r'https?://|\bis hiring\b|\bwe.re\b|\bseeking\b|\bconfidential\b|\bstealth\b|\bupdate\b',value,re.I):return ''
+    if re.fullmatch(r'(?:senior |full stack |backend |devops |AI integration )?(?:software )?engineer|early-stage startup|small company',value,re.I):return ''
+    return value
+
+
+def aggregate(url):
+    h=(urlsplit(url).hostname or '').removeprefix('www.')
+    return any(h==a or h.endswith('.'+a) for a in AGGREGATORS)
+
+
+def board_page(url):
+    p=urlsplit(url)
+    if re.search(r'(?:^|[?&])(?:pid|jobid|job_id|gh_jid)=',p.query,re.I):return False
+    return bool(re.search(r'/(?:careers?|jobs?|positions?|openings?)/?$',p.path,re.I) or (p.path in ('','/') and (p.hostname or '').split('.')[0] in ('careers','jobs')))
+
+
+def names(store):
+    return store.rows("SELECT company name FROM job WHERE company<>'' UNION SELECT name FROM company_lead WHERE state='new'")
+
+
+def paused(store):
+    return store.get('preferences',{}).get('paused',True) or store.get('application_drain',{}).get('enabled')
+
+
+def record(store,company,state,attempted=(),sources=(),reason=''):
+    # Merge under a write transaction so concurrent maintenance checks cannot lose results.
+    with store.connect(True) as c:
+        r=c.execute("SELECT value FROM setting WHERE key='company_board_checks'").fetchone()
+        checks=json.loads(r[0]) if r else {}
+        old=checks.get(company.casefold(),{})
+        attempts=old.get('attempts',0)+1
+        delay=min(7*86400,21600*2**min(attempts-1,5)) if state=='retry' else (30*86400 if state in ('ambiguous','not_found','needs_adapter') else 7*86400)
+        checks[company.casefold()]={'state':state,'checked_at':now(),'next_check':now()+delay,'attempts':attempts,'checked_urls':list(attempted),'sources':list(sources),'reason':reason}
+        c.execute("INSERT INTO setting(key,value) VALUES('company_board_checks',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(dump(checks),))
+    return checks[company.casefold()]
+
+
+def schedule(store):
+    if paused(store):return
     checked=store.get('company_board_checks',{})
-    checked[company.casefold()]={'state':outcome,'checked_at':now(),'next_check':now()+(21600 if outcome=='retry' else 7*86400)}
-    store.set('company_board_checks',checked)
+    for row in names(store):
+        name=row['name'].strip()
+        prior=checked.get(name.casefold(),{})
+        if prior.get('next_check',0)>now():
+            latest=store.one('SELECT max(created_at) stamp FROM job WHERE lower(company)=lower(?)',(name,))
+            if prior.get('state') in ('found','existing','excluded') or not latest or (latest['stamp'] or 0)<=prior.get('checked_at',0):continue
+        store.enqueue('company_board',payload={'company':name},priority=30)
+
+
+async def discover(store,company,*,maintenance=False):
+    """maintenance is an explicit one-off source-only audit, never set by the worker."""
+    if not maintenance and paused(store):return
+    controls={k:store.get(k) for k in ('preferences','application_drain')}
+    attempted=[]
+    try:
+        return await asyncio.wait_for(_discover(store,company,maintenance,controls,attempted),75)
+    except asyncio.CancelledError:raise
+    except Exception as e:
+        return record(store,company,'retry',attempted,reason=type(e).__name__+': public board check incomplete')
+
+
+async def _discover(store,raw,maintenance,controls,attempted):
+    from .discovery import source_from_url,fetch_source
+    from .company_policy import excluded
+    company=company_name(raw)
+    if not company:return record(store,raw,'ambiguous',reason='Lead does not identify a clear company; retained without guessing')
+    if excluded(store.get('profile',{}),{'company':company}):return record(store,raw,'excluded')
+    known=[r for r in store.rows('SELECT id,name,enabled FROM source') if normalized(r['name'])==normalized(company)]
+    if known:return record(store,raw,'existing',sources=[r['id'] for r in known],reason='Existing source retained, including its enabled/disabled choice')
+    candidates={};pages=[];visited=set();had_error=False
+    def collect(url,trusted=False):
+        try:
+            url=canonical_url(url)
+            if aggregate(url):return
+            kind,locator=source_from_url(url)
+        except (ValueError,TypeError):return
+        if kind in ('greenhouse','ashby','lever','lever_eu') and re.fullmatch(r'[\w-]{1,80}',locator) and locator not in ('embed','hatchit'):
+            # A shared recruiter/VC feed must not be relabeled as one employer.
+            key=normalized(locator);name=normalized(company)
+            if key==name or (min(len(key),len(name))>=4 and (key in name or name in key)):
+                candidates[(kind,locator.casefold())]={'kind':kind,'locator':locator,'name':company}
+        elif trusted and urlsplit(url).scheme=='https' and url not in pages:pages.append(url)
+    for job in store.rows('SELECT url,apply_url FROM job WHERE lower(company)=lower(?) LIMIT 20',(raw,)):
+        for url in (job['apply_url'],job['url']):collect(url,True)
+    for lead in store.rows('SELECT details FROM company_lead WHERE lower(name)=lower(?)',(raw,)):
+        for url in json.loads(lead['details']).get('links',[])[:10]:
+            collect(url,normalized(company) in normalized(urlsplit(url).hostname or ''))
+    if not candidates and not pages:
+        search='https://www.bing.com/search?format=rss&q='+quote('"'+company+'" official careers jobs')
+        attempted.append(search)
+        response=await fetch(search,accept='application/rss+xml')
+        for item in ET.fromstring(response.content).findall('.//item')[:8]:
+            url=item.findtext('link','');title=item.findtext('title','')
+            if normalized(company) not in normalized(title):continue
+            collect(url)
+            host=(urlsplit(url).hostname or '').removeprefix('www.')
+            if normalized(company) in normalized(host) and not aggregate(url):collect(url,True)
+    while pages and len(visited)<5 and not any(k[0]!='careers' for k in candidates):
+        url=pages.pop(0)
+        if url in visited:continue
+        visited.add(url);attempted.append(url)
+        try:
+            try:
+                response=await asyncio.wait_for(fetch(url,accept='text/html'),12)
+                final,html=str(response.url),response.text
+            except Exception:
+                final,html=await asyncio.wait_for(read(url,browser=True),20)
+            if aggregate(final):continue
+            soup=BeautifulSoup(html,'html.parser')
+            anchors=soup.select('a[href]')
+            if not any(re.search(r'career|jobs|positions|join',a.get('href','')+' '+a.get_text(),re.I) for a in anchors):
+                try:
+                    final,html=await asyncio.wait_for(read(url,browser=True),20)
+                    soup=BeautifulSoup(html,'html.parser');anchors=soup.select('a[href]')
+                except Exception:had_error=True
+            identity=(urlsplit(final).hostname or '')+' '+(soup.title.get_text() if soup.title else '')+' '+' '.join(n.get_text(' ',strip=True) for n in soup.select('h1'))
+            if normalized(company) not in normalized(identity):continue
+            # ATS embeds and script configuration often hold the actual board link.
+            for embedded in re.findall(r'https?://(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com)/[A-Za-z0-9_./?=&%-]+',html.replace('\\/','/')):
+                collect(embedded,True)
+            for frame in soup.select('iframe[src]'):
+                collect(urljoin(final,frame['src']),True)
+            for a in anchors:
+                target=urljoin(final,a['href'])
+                try:kind,_=source_from_url(target)
+                except ValueError:continue
+                if kind!='careers':collect(target,True)
+                elif re.search(r'careers|open positions|view.*jobs|join.*team',a.get_text(' ',strip=True),re.I) and urlsplit(target).hostname==urlsplit(final).hostname:
+                    if target not in pages:pages.append(target)
+            # A list of actual job-detail links is required, not a homepage's SEO JSON.
+            joblinks=[urljoin(final,a['href']) for a in anchors if re.search(r'/jobs?/[^/?]+|/positions?/[^/?]+|/careers?/[^/?]+',urljoin(final,a['href'])) and len(a.get_text(strip=True))>5]
+            is_detail=bool(re.search(r'"@type"\s*:\s*"JobPosting"',html))
+            if joblinks and not is_detail and board_page(final):
+                candidates.setdefault(('careers',final),{'kind':'careers','locator':canonical_url(final),'name':company})
+            if not candidates:
+                # Job-detail URLs commonly lead here; inspect the site's root for its careers link.
+                root=urlsplit(final).scheme+'://'+urlsplit(final).netloc+'/'
+                if root not in visited and root not in pages:pages.append(root)
+        except Exception:had_error=True
+    added=[]
+    for source in sorted(candidates.values(),key=lambda s:s['kind']=='careers')[:3]:
+        existing=store.one('SELECT id,enabled FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator']))
+        if existing:return record(store,raw,'existing',attempted,[existing['id']],reason='Already configured; disabled sources are never re-enabled')
+        attempted.append(source['kind']+':'+source['locator'])
+        try:jobs=await asyncio.wait_for(fetch_source({**source,'validation_limit':2}),25)
+        except Exception:had_error=True;continue
+        if not jobs:continue
+        if source['kind']=='careers' and not all(normalized(j.get('company',''))==normalized(company) for j in jobs):continue
+        with store.connect(True) as c:
+            current={k:json.loads(r[0]) if (r:=c.execute('SELECT value FROM setting WHERE key=?',(k,)).fetchone()) else None for k in controls}
+            if current!=controls or (not maintenance and paused(store)):raise RuntimeError('Run controls changed')
+            if c.execute('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator'])).fetchone():continue
+            sid=uid();c.execute('INSERT INTO source(id,kind,name,locator,enabled) VALUES(?,?,?,?,1)',(sid,source['kind'],company,source['locator']))
+        added.append(sid)
+    state='found' if added else ('retry' if had_error else ('needs_adapter' if candidates or visited else 'not_found'))
+    result=record(store,raw,state,attempted,added,reason='' if added else 'No verified reusable feed found; no speculative source added')
+    if added:store.event('company_board','Validated employer source added',details={'company':company,'sources':added,'checked_urls':attempted})
+    return result
