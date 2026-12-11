@@ -15,7 +15,7 @@ The optional research browser is started with `tools/research_browser.py serve` 
 - Company-board discovery validates linked ATS feeds, deduplicates sources and preserves disabled entries. Board discovery and contact email research respect pauses and application-only batches.
 - Professional email lookup accepts public, named business-contact evidence. It does not guess addresses, verify deliverability or send outreach.
 - CAPTCHA interactions are bounded. Unreadable widgets never count as completion; explicit verification restrictions remain marked stuck with retained evidence, without requesting manual CAPTCHA completion or repeatedly restarting.
-- Private employer referral policies can put roles directly on hold without contact searches. Only an explicit release allows the normal application checks to continue.
+- Private employer referral policies can put roles directly on hold without contact searches. Only an explicit release allows the normal application checks to continue. SAIC has a separate Networking SAIC category; the configured fit threshold must be met before a role enters that hold.
 - Equivalent saved answers are consolidated without deleting their historical wording. Saved answers remain searchable for future application questions.
 - A submit click is not a receipt. Uncertain submissions remain held for reconciliation. Duplicate checks, employer limits, eligibility gates and networking holds remain enforced.
 - Archive, Snooze and manual-add UI controls are retired. Historical records and external data APIs remain available.

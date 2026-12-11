@@ -47,9 +47,11 @@ def check(store,job_id,*,reserve=False,connection=None):
     if not job:return {'allowed':False,'reason':'Application no longer exists.','until':None}
     profile=con.execute("SELECT value FROM setting WHERE key='profile'").fetchone()
     if excluded(json.loads(profile[0]) if profile else {},dict(job)):return {'allowed':False,'reason':'This employer is excluded from the job bot.','until':None}
-    from .networking import referral_label
+    from .networking import referral_label,referral_score_ready
     label=referral_label(store,dict(job))
     if label:
+        scored_job=dict(job);scored_job['fit']=json.loads(job['fit'])
+        if not referral_score_ready(store,scored_job):return {'allowed':False,'reason':'The role has not met the referral fit-score threshold.','until':None}
         release=con.execute("SELECT value FROM setting WHERE key=?",('referral_release:'+job_id,)).fetchone()
         hold=con.execute('SELECT state FROM networking_job WHERE job_id=?',(job_id,)).fetchone()
         if not release or json.loads(release[0])!=label or not hold or hold['state']!='released':return {'allowed':False,'reason':'Existing referral hold must be explicitly released before applying.','until':None}

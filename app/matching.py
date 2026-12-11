@@ -97,6 +97,8 @@ async def evaluate(store,ai,job_id):
     if reason:
         store.update_job(job_id,status='skipped',fit={'score':0,'decision':'skip','summary':reason,'reasons':[reason],'concerns':[]})
         store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind='review' AND state='open'",(now(),now(),job_id))
+        store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind='networking' AND state='open'",(now(),now(),job_id))
+        store.execute("UPDATE networking_job SET state='not_eligible',reason=?,updated_at=? WHERE job_id=?",(reason,now(),job_id))
         store.event('evaluated',reason,job_id)
         return
     facts=knowledge.search(store,job['title']+' '+job['description'],limit=14,max_chars=7000)
@@ -144,11 +146,21 @@ async def evaluate(store,ai,job_id):
     hard_review=any(result[k]=='unclear' for k in required) or bool(max_pay and result['currency'].upper()=='USD' and result['salary_period'].lower() in ('year','yearly','annual','annually') and max_pay<profile['salary_min'])
     if profile['volume_mode'] and result['score']<p.min_score and result['decision']=='review' and not hard_review and not unknown:
         result['decision']='skip'
+    from .networking import referral_min_score,referral_label,ensure_referral
+    minimum=referral_min_score(store,job) if referral_label(store,job) else 0
+    if minimum and result['score']<minimum:
+        result['decision']='skip'
+        result['concerns'].append(f'Fit score is below the {minimum}/100 referral threshold.')
     result['networking']=networking_score.normalize(result.get('networking'),result)
     status={'match':'matched','review':'review','skip':'skipped'}[result['decision']]
     requirements={k:result[k] for k in ('remote','eligible_location','full_time','hours','hours_compatible','on_call','travel','seniority','benefits','evidence')}
     store.update_job(job_id,status=status,fit=result,requirements=requirements,salary_min=result['salary_min'] if result['salary_min'] is not None else job['salary_min'],salary_max=result['salary_max'] if result['salary_max'] is not None else job['salary_max'],currency=result['currency'] or job['currency'],salary_period=result['salary_period'] or job['salary_period'])
     store.event('evaluated',result['summary'],job_id)
+    if referral_label(store,job):
+        if status=='skipped':
+            store.execute("UPDATE networking_job SET state=?,reason=?,updated_at=? WHERE job_id=?",('below_threshold' if result['score']<minimum else 'not_eligible',f'Fit score {result["score"]}/100; role does not qualify for the referral hold.',now(),job_id))
+            store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind='networking' AND state='open'",(now(),now(),job_id))
+        else:ensure_referral(store,store.job(job_id))
     if status=='review':
         blockers=review_blockers(result,profile,p,job)
         tid=store.task('review','Review this match',result['summary'],job_id,details={'concerns':blockers},priority=3)

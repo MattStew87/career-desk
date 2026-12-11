@@ -80,3 +80,50 @@ def test_referral_gate_blocks_direct_submission_reservation(store):
     assert not store.rows('SELECT * FROM company_slot')
     n.release(store,jid)
     assert company_policy.check(store,jid,reserve=True)['allowed']
+
+
+@pytest.mark.parametrize('score,group',[(None,'unscored'),(79,'review'),(80,'networking_saic'),(81,'networking_saic')])
+def test_saic_fit_threshold_and_category(store,score,group):
+    from app import workflow,company_policy
+    store.set('employer_referrals',{'saic':'Existing contact referral'})
+    store.set('employer_referral_min_scores',{'saic':80})
+    fit={'decision':'review',**({'score':score} if score is not None else {})}
+    jid,_=store.upsert_job({'company':'SAIC','status':'review' if score is not None else 'saved','fit':json.dumps(fit)})
+    assert store.one(f'SELECT {workflow.GROUP_SQL} g FROM job j WHERE j.id=?',(jid,))['g']==group
+    assert not store.rows('SELECT * FROM research_run')
+    assert not company_policy.check(store,jid,reserve=True)['allowed']
+    if score is None or score<80:
+        with pytest.raises(ValueError,match='score'):n.release(store,jid)
+        assert not store.rows("SELECT * FROM task WHERE state='open' AND kind='networking'")
+    else:
+        assert n.job_info(store,jid)['referral_min_score']==80
+        n.release(store,jid)
+        assert not store.rows("SELECT * FROM run WHERE kind='apply'") # review still needs approval
+
+
+def test_unscored_saic_cannot_reuse_old_release(store):
+    store.set('employer_referrals',{'saic':'Existing contact referral'})
+    jid,_=store.upsert_job({'company':'SAIC','status':'matched','fit':json.dumps({'decision':'match'})})
+    n.release(store,jid)
+    store.set('employer_referral_min_scores',{'saic':80})
+    assert not n.ensure(store,jid)
+    assert store.one('SELECT state FROM networking_job')['state']=='awaiting_score'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('score,status,group',[(79,'skipped','skipped'),(80,'matched','networking_saic')])
+async def test_grading_routes_saic_by_fit_score(store,score,status,group):
+    from app import matching,workflow
+    from app.profile import Profile
+    from types import SimpleNamespace
+    store.set('profile',Profile().model_dump())
+    store.set('employer_referrals',{'saic':'Existing contact referral'})
+    store.set('employer_referral_min_scores',{'saic':80})
+    jid,_=store.upsert_job({'company':'SAIC','title':'Backend Engineer','status':'saved'})
+    result={'score':score,'decision':'match','summary':'Backend fit','reasons':[],'concerns':[],'remote':'yes','eligible_location':'yes','full_time':'yes','hours':'9–5 Eastern','hours_compatible':'yes','on_call':'None','travel':'None','seniority':'Engineer','benefits':'Health coverage','salary_min':None,'salary_max':None,'currency':'USD','salary_period':'year','evidence':[],'missing_facts':[]}
+    await matching.evaluate(store,SimpleNamespace(decide=AsyncMock(return_value=result)),jid)
+    assert store.job(jid)['status']==status
+    assert store.job(jid)['fit']['score']==score
+    assert store.one(f'SELECT {workflow.GROUP_SQL} g FROM job j WHERE j.id=?',(jid,))['g']==group
+    assert not store.rows("SELECT * FROM research_run")
+    assert not store.rows("SELECT * FROM run WHERE kind='apply'")

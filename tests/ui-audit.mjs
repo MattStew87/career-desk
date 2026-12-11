@@ -20,7 +20,11 @@ s.execute('INSERT INTO outreach_draft VALUES(?,?,?,?)',(p,j,'Hello Ada, I would 
 s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('call-message','call-thread','recruiter@example.org','Call with Example Recruiter','A short introductory call.',now(),j,'interview','{}',1))
 s.task('interview','Call with Example Recruiter','Discuss role',j,due=now()+86400,details={'message_id':'call-message'})
 s.set('fixture_job',j);s.set('fixture_person',p)
-s.set('employer_referrals',{'example referral':'Recorded contact referral'})
+s.set('employer_referrals',{'example referral':'Recorded contact referral','saic':'Existing referral'})
+s.set('employer_referral_min_scores',{'saic':80})
+import json
+s.upsert_job({'company':'SAIC','title':'Qualified SAIC role','status':'matched','fit':json.dumps({'decision':'match','score':80})})
+s.upsert_job({'company':'SAIC','title':'Below threshold SAIC role','status':'review','fit':json.dumps({'decision':'review','score':79})})
 s.upsert_job({'company':'Example Referral','title':'Referral Engineer'})
 for status in ('saved','review','rejected','applied'):
  s.upsert_job({'company':'Fixture '+status,'title':'Additional role '+status,'status':status})
@@ -47,6 +51,10 @@ try{
  await page.getByRole('link',{name:'View applications →'}).click();
  const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,color:getComputedStyle(n).color,background:getComputedStyle(n).backgroundColor})));
  expect(pipeline).toEqual(applicationGroups);
+ await page.locator('.status-summary button[data-status=networking_saic]').click();
+ await expect(page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first()).toContainText('80/100 fit');
+ await expect(page.getByRole('button').filter({hasText:'Below threshold SAIC role'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Show all jobs',exact:true}).click();
  await expect(page.getByRole('button').filter({hasText:'Referral Engineer'}).first()).toContainText('Recorded contact referral');
  await page.getByRole('button').filter({hasText:'Referral Engineer'}).first().click();
  await expect(page.getByRole('heading',{name:'Recorded contact referral',exact:true})).toBeVisible();

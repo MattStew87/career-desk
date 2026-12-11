@@ -268,3 +268,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .model-routing>summary {font-weight:600;cursor:pointer;padding:8px 0}
 
 .overview-counts a {color:var(--status-color);background:var(--status-bg);border-color:transparent}
+
+.badge.networking_saic {background:var(--amber-bg);color:var(--amber-ink)}
+:is(.status-summary button,.overview-counts a)[data-status=networking_saic] {--status-bg:var(--amber-bg);--status-color:var(--amber-ink)}

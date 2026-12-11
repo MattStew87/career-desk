@@ -18,7 +18,8 @@ GROUP_SQL=f"""CASE
  WHEN EXISTS(
    SELECT 1 FROM task t WHERE t.job_id=j.id AND t.state='open' AND (t.kind='resume_review' OR t.kind='browser' AND coalesce(json_extract(t.details,'$.question'),'')<>'')
  ) THEN 'needs_input'
- WHEN j.submission_state='none' AND (j.status IN ('matched','queued','applying','needs_you') OR j.status IN ('saved','discovered','review') AND EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind='networking' AND json_extract(t.details,'$.existing_referral')=1)) AND EXISTS(SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state='held') THEN 'networking_hold'
+ WHEN j.submission_state='none' AND json_type(j.fit,'$.score') IN ('integer','real') AND json_extract(j.fit,'$.score')>=80 AND EXISTS(SELECT 1 FROM networking_job n JOIN task t ON t.job_id=n.job_id WHERE n.job_id=j.id AND n.state='held' AND t.kind='networking' AND t.state='open' AND json_extract(t.details,'$.referral_group')='networking_saic') THEN 'networking_saic'
+ WHEN j.submission_state='none' AND (j.status IN ('matched','queued','applying','needs_you') OR j.status IN ('saved','discovered','review') AND EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind='networking' AND json_extract(t.details,'$.existing_referral')=1)) AND EXISTS(SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state='held') AND NOT EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.kind='networking' AND t.state='open' AND json_extract(t.details,'$.referral_group')='networking_saic') THEN 'networking_hold'
  WHEN j.submission_state='none' AND j.status IN ('matched','queued','applying','needs_you') AND EXISTS(SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state IN ('pending','searching','blocked')) THEN 'finding_contacts'
  WHEN EXISTS(SELECT 1 FROM posting_check p WHERE p.job_id=j.id AND p.state IN ('pending','unknown')) THEN 'agent_issue'
  WHEN j.status='needs_you' THEN 'agent_issue'
@@ -27,7 +28,7 @@ GROUP_SQL=f"""CASE
  WHEN {EVALUATING_SQL} THEN 'scoring'
  WHEN j.status='review' AND json_type(j.fit,'$.score') IN ('integer','real') THEN 'review'
  ELSE 'unscored' END"""
-GROUPS={'networking_hold','finding_contacts','unscored','scoring','ready','review','applying','needs_input','agent_issue','unconfirmed','applied','skipped','rejected','withdrawn'}
+GROUPS={'networking_saic','networking_hold','finding_contacts','unscored','scoring','ready','review','applying','needs_input','agent_issue','unconfirmed','applied','skipped','rejected','withdrawn'}
 
 
 def attention_group(task):
