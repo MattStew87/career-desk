@@ -212,6 +212,9 @@ class Store:
             fields.update({k:v for k,v in values.items() if k in fields and k!='id'})
             c.execute(f"INSERT INTO job ({','.join(fields)}) VALUES ({','.join('?' for _ in fields)})",tuple(fields.values()))
         self.event('added', 'Added to applications' if values.get('applied_at') else 'Job saved', job_id)
+        from .networking import referral_label,ensure_referral
+        job=self.job(job_id)
+        if referral_label(self,job):ensure_referral(self,job)
         return job_id, True
 
     def update_job(self, job_id, **fields):

@@ -56,10 +56,36 @@ def fingerprint(job):
 def eligible(job):
     return bool(job and not job['archived'] and job['submission_state']=='none' and job['status'] in ('matched','queued','applying','needs_you') and (job['fit'].get('decision')=='match' or job['fit'].get('manual_approved')))
 
+def referral_label(store,job):
+    if not job:return ''
+    from .company_policy import company_key
+    key=company_key(job['company'])
+    if key=='science applications international':key='saic'
+    from .saic import job_number
+    if any(job_number(job.get(k,'')) for k in ('url','apply_url')):key='saic'
+    return store.get('employer_referrals',{}).get(key,'')
+
+
+def ensure_referral(store,job):
+    label=referral_label(store,job)
+    if not label or job['archived'] or job['submission_state']!='none' or job['status'] in ('skipped','rejected','withdrawn','applied','interview','assessment','offer','uncertain'):return False
+    old=store.one('SELECT * FROM networking_job WHERE job_id=?',(job['id'],))
+    # Only an explicit release for this referral policy can permit applying.
+    if old and old['state']=='released' and store.get('referral_release:'+job['id'])==label:return eligible(job)
+    stamp=now()
+    with store.connect(True) as c:
+        c.execute("INSERT INTO networking_job(job_id,fingerprint,state,reason,updated_at,held_at) VALUES(?,?,'held',?,?,?) ON CONFLICT(job_id) DO UPDATE SET state='held',reason=excluded.reason,fingerprint=excluded.fingerprint,held_at=coalesce(networking_job.held_at,excluded.held_at),released_at=NULL,updated_at=excluded.updated_at",(job['id'],fingerprint(job),label,stamp,stamp))
+        c.execute("UPDATE research_run SET state='cancelled',error='Existing referral; contact research is not needed',updated_at=? WHERE job_id=? AND state IN ('queued','waiting')",(stamp,job['id']))
+        c.execute("UPDATE run SET state='cancelled',updated_at=? WHERE job_id=? AND kind='network_score' AND state IN ('queued','waiting')",(stamp,job['id']))
+    store.task('networking',label,'Held for your existing referral. No contact search is needed. Release this role only when ready.',job['id'],key='networking:'+job['id'],details={'existing_referral':True},priority=2)
+    return False
+
+
 def ensure(store,job_id):
     """True only when networking explicitly permits an application."""
-    if not store.get('networking_installed',False):return True
     job=store.job(job_id)
+    if referral_label(store,job):return ensure_referral(store,job)
+    if not store.get('networking_installed',False):return True
     if not eligible(job):return False
     fp=fingerprint(job)
     row=store.one('SELECT * FROM networking_job WHERE job_id=?',(job_id,))
@@ -100,7 +126,7 @@ def job_info(store,job_id):
     row=store.one('SELECT * FROM networking_job WHERE job_id=?',(job_id,))
     job=store.job(job_id);contacts=people(store,job_id=job_id);fit=job['fit'];score=fit.get('networking') or {}
     can_view=bool(contacts) and score.get('score',0)>=settings(store).min_job_score and not score.get('essential_gap') and (fit.get('decision')=='match' or fit.get('manual_approved') is True)
-    return {'research':row,'can_research':qualifies_for_hold(store,job),'can_view_contacts':bool(can_view),'people':contacts,'paused':store.get('preferences',{}).get('paused',True),'browser_mode':store.get('research_browser_mode','manual')}
+    return {'referral_label':referral_label(store,job),'research':row,'can_research':qualifies_for_hold(store,job),'can_view_contacts':bool(can_view),'people':contacts,'paused':store.get('preferences',{}).get('paused',True),'browser_mode':store.get('research_browser_mode','manual')}
 
 def people(store,group=None,job_id=None,*,person_id=None,compact=False):
     fields='p.id,p.name,p.role,p.company,p.url,p.reason,p.angle,p.status,p.created_at,p.updated_at' if compact else 'p.*'
@@ -158,13 +184,15 @@ def add_person(store,data,job_id=None):
 
 def release(store,job_id):
     job=store.job(job_id)
-    if not eligible(job):raise ValueError('This job is not eligible to continue')
+    if not eligible(job) and not (referral_label(store,job) and job['submission_state']=='none' and not job['archived'] and job['status'] in ('saved','discovered','review')):raise ValueError('This job is not eligible to continue')
     ensure(store,job_id)
+    label=referral_label(store,job)
+    if label:store.set('referral_release:'+job_id,label)
     store.execute("UPDATE networking_job SET state='released',released_at=?,updated_at=?,reason='You chose to continue the application' WHERE job_id=?",(now(),now(),job_id))
     store.execute("UPDATE research_run SET state='cancelled' WHERE job_id=? AND state IN ('queued','waiting')",(job_id,))
     store.execute("UPDATE task SET state='done',resolved_at=? WHERE job_id=? AND kind='networking' AND state='open'",(now(),job_id))
     store.event('networking_release','You released the networking hold',job_id)
-    store.enqueue('apply',job_id)
+    if eligible(job):store.enqueue('apply',job_id)
 
 def retry(store,job_id):
     job=store.job(job_id)
@@ -178,6 +206,7 @@ def retry(store,job_id):
     store.execute("INSERT INTO research_run(id,run_key,job_id,state,available_at,created_at,updated_at) VALUES(?,?,?,'queued',?,?,?)",(uid(),'retry:'+job_id+':'+uid(),job_id,stamp,stamp,stamp))
 
 def qualifies_for_hold(store,job):
+    if referral_label(store,job):return False
     if not eligible(job):return False
     assessment=job['fit'].get('networking')
     if not assessment:return not store.get('networking_score_policy_v1',False)

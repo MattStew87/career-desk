@@ -116,6 +116,9 @@ class Research:
                 return r
     async def perform(self,run):
         s=n.settings(self.store);job=self.store.job(run['job_id']) if run['job_id'] else None
+        if job and n.referral_label(self.store,job):
+            n.ensure_referral(self.store,job)
+            self.store.execute("UPDATE research_run SET state='cancelled',error='Existing referral; contact research is not needed' WHERE id=?",(run['id'],));return
         discovery=run['run_key'].startswith('jobs:')
         if not job and not discovery:
             self.store.execute("UPDATE research_run SET state='cancelled',error='Standalone networking retired' WHERE id=?",(run['id'],));return

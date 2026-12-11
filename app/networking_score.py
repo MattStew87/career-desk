@@ -15,6 +15,9 @@ def normalize(value,fit):
 
 async def backfill(store,ai,job_id):
     job=store.job(job_id)
+    from . import networking
+    if networking.referral_label(store,job):
+        networking.ensure_referral(store,job);return
     if not job or job['archived'] or job['submission_state']!='none':return
     facts=knowledge.search(store,job['title']+' '+job['description'],limit=14,max_chars=7000)
     from .experience_policy import policy

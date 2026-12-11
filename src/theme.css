@@ -88,12 +88,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .badge.rejected,.badge.withdrawn {background:var(--red-bg);color:var(--red-ink)}
 .person-status.conversation {background:#e3f4f1;color:#226a60}
 .person-status.closed,.connection-state.unavailable,.connection-state.unknown {background:#eceff4;color:#526174}
-.status-summary button {box-shadow:0 2px 5px #20385208;border-radius:8px}
-.status-summary button[data-status=applied] {--status-bg:var(--green-bg);--status-color:var(--green-ink)}
-.status-summary button[data-status=networking_hold],.status-summary button[data-status=review],.status-summary button[data-status=needs_input],.status-summary button[data-status=agent_issue],.status-summary button[data-status=unconfirmed] {--status-bg:var(--amber-bg);--status-color:var(--amber-ink)}
-.status-summary button[data-status=finding_contacts],.status-summary button[data-status=scoring],.status-summary button[data-status=ready],.status-summary button[data-status=applying] {--status-bg:var(--info-bg);--status-color:var(--info-ink)}
-.status-summary button[data-status=rejected] {--status-bg:var(--red-bg);--status-color:var(--red-ink)}
-.status-summary button.selected {box-shadow:inset 0 -2px var(--status-color),var(--shadow-panel)}
+:is(.status-summary button,.overview-counts a) {box-shadow:0 2px 5px #20385208;border-radius:8px}
+:is(.status-summary button,.overview-counts a)[data-status=applied] {--status-bg:var(--green-bg);--status-color:var(--green-ink)}
+:is(.status-summary button,.overview-counts a)[data-status=networking_hold],:is(.status-summary button,.overview-counts a)[data-status=review],:is(.status-summary button,.overview-counts a)[data-status=needs_input],:is(.status-summary button,.overview-counts a)[data-status=agent_issue],:is(.status-summary button,.overview-counts a)[data-status=unconfirmed] {--status-bg:var(--amber-bg);--status-color:var(--amber-ink)}
+:is(.status-summary button,.overview-counts a)[data-status=finding_contacts],:is(.status-summary button,.overview-counts a)[data-status=scoring],:is(.status-summary button,.overview-counts a)[data-status=ready],:is(.status-summary button,.overview-counts a)[data-status=applying] {--status-bg:var(--info-bg);--status-color:var(--info-ink)}
+:is(.status-summary button,.overview-counts a)[data-status=rejected] {--status-bg:var(--red-bg);--status-color:var(--red-ink)}
+:is(.status-summary button,.overview-counts a).selected {box-shadow:inset 0 -2px var(--status-color),var(--shadow-panel)}
 .settings-nav {background:#f9fbfe;border:1px solid var(--line);padding:8px;border-radius:12px;box-shadow:var(--shadow-panel)}
 .settings-nav a {color:var(--muted)}
 .settings-nav a.active {background:var(--info-bg);color:var(--info-ink);box-shadow:inset 3px 0 #628aca}
@@ -236,10 +236,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .status-stage {display:flex;align-items:baseline;gap:10px;min-width:0}
 .status-stage-label {flex:0 0 64px;font-size:.7rem;font-weight:600;color:var(--muted);letter-spacing:.02em}
 .status-stage-options {display:flex;flex-wrap:wrap;gap:5px}
-.status-summary button {min-height:28px;padding:3px 8px;gap:5px;font-size:.75rem;border-radius:6px;box-shadow:none}
-.status-summary button strong {font-size:.6875rem;padding:0 4px}
-.status-summary button.selected {box-shadow:inset 0 -2px var(--status-color)}
-@media(max-width:600px){.status-stage{display:block}.status-stage-label{display:block;margin-bottom:4px}.status-summary button{min-height:32px}}
+:is(.status-summary button,.overview-counts a) {min-height:28px;padding:3px 8px;gap:5px;font-size:.75rem;border-radius:6px;box-shadow:none}
+:is(.status-summary button,.overview-counts a) strong {font-size:.6875rem;padding:0 4px}
+:is(.status-summary button,.overview-counts a).selected {box-shadow:inset 0 -2px var(--status-color)}
+@media(max-width:600px){.status-stage{display:block}.status-stage-label{display:block;margin-bottom:4px}:is(.status-summary button,.overview-counts a){min-height:32px}}
 
 .answer-preparing{display:flex;gap:9px;align-items:center;padding:10px 12px;margin:12px 0;border-radius:8px;background:var(--info-bg);color:var(--info-ink);font-size:.8125rem}
 .answer-preparing svg{flex-shrink:0}.active-work{list-style:none;padding:0;margin:12px 0;display:grid;gap:6px}.active-work li{display:flex;justify-content:space-between;gap:10px;font-size:.8rem;padding:6px 9px;border-radius:6px;background:var(--info-bg)}
@@ -266,3 +266,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
  .people-workspace {flex:1;height:auto;min-height:0}
 }
 .model-routing>summary {font-weight:600;cursor:pointer;padding:8px 0}
+
+.overview-counts a {color:var(--status-color);background:var(--status-bg);border-color:transparent}

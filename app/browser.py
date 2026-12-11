@@ -868,7 +868,7 @@ class BrowserRunner:
                 if not changed:return 'waiting'
                 self.store.execute("UPDATE event SET kind='submission_prevented',text='Verification stopped the form before an application request was sent' WHERE id=?",(reservation,))
                 self.store.event('submission_blocked','Site verification did not finish; the complete write-request record contains no application submission.',job_id,{'reason':'verification','write_requests':writes})
-                await self.wait_for_user(job_id,'Site verification did not finish','The CAPTCHA blocked this attempt before an application request was sent. The agent reached its verification limit. Retry later or use the retained verification screen if available; no application answer is missing.')
+                await self.wait_for_user(job_id,'Site verification did not finish','The CAPTCHA blocked this attempt before an application request was sent. The agent reached its verification limit. This application is stuck at CAPTCHA. Diagnostic evidence is retained; no answer or manual completion is requested.')
                 return 'waiting'
             if stage=='click_returned' and not failure and recovery.employer_application_limit(evidence):
                 self.store.update_job(job_id,status='needs_you',submission_state='none')
@@ -980,8 +980,8 @@ class BrowserRunner:
                     if challenge=='solved': observation=await self.observe(job_id)
                     if challenge in ('blocked','denied') or CHALLENGE.search(observation['text']):
                         if challenge=='denied':
-                            await self.wait_for_user(job_id,'Site verification restricted','The site has temporarily restricted verification. Automatic retries are held. Keep the retained form and follow the site’s instructions before choosing to continue.');return
-                        await self.wait_for_user(job_id,'Complete a site verification','Automatic verification did not finish within its bounded attempts. Open this application’s screen to complete it while the page is still available, then let the agent continue. You can also retry later or stop the application.'); return
+                            await self.wait_for_user(job_id,'Stuck at CAPTCHA','The site has temporarily restricted verification. The application is stuck at CAPTCHA; automatic retries are held and diagnostic evidence is retained. No manual CAPTCHA completion is requested.');return
+                        await self.wait_for_user(job_id,'Stuck at CAPTCHA','The agent could not complete site verification within its bounded attempts. This application is stuck at CAPTCHA; the form and diagnostic evidence are retained. No answer or manual CAPTCHA completion is requested.'); return
                     # Simple, known fields use no model calls. Unknown controls go to the planner.
                     if await self.fill_known(job_id,observation,profile):
                         observation=await self.observe(job_id)

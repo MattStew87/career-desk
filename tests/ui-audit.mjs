@@ -20,6 +20,10 @@ s.execute('INSERT INTO outreach_draft VALUES(?,?,?,?)',(p,j,'Hello Ada, I would 
 s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('call-message','call-thread','recruiter@example.org','Call with Example Recruiter','A short introductory call.',now(),j,'interview','{}',1))
 s.task('interview','Call with Example Recruiter','Discuss role',j,due=now()+86400,details={'message_id':'call-message'})
 s.set('fixture_job',j);s.set('fixture_person',p)
+s.set('employer_referrals',{'example referral':'Recorded contact referral'})
+s.upsert_job({'company':'Example Referral','title':'Referral Engineer'})
+for status in ('saved','review','rejected','applied'):
+ s.upsert_job({'company':'Fixture '+status,'title':'Additional role '+status,'status':status})
 `,directory]);
 const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
 from pathlib import Path
@@ -39,7 +43,17 @@ try{
  for(const name of ['Add job','Add person','Snooze','Archive'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
  await expect(page.getByText('Call with Example Recruiter',{exact:true})).toHaveCount(0);
  await page.screenshot({path:path.join(directory,'today.png'),fullPage:true});
- await page.getByRole('link',{name:'View applications →'}).click();await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
+ const pipeline=await page.locator('.overview-counts a').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,color:getComputedStyle(n).color,background:getComputedStyle(n).backgroundColor})));
+ await page.getByRole('link',{name:'View applications →'}).click();
+ const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,color:getComputedStyle(n).color,background:getComputedStyle(n).backgroundColor})));
+ expect(pipeline).toEqual(applicationGroups);
+ await expect(page.getByRole('button').filter({hasText:'Referral Engineer'}).first()).toContainText('Recorded contact referral');
+ await page.getByRole('button').filter({hasText:'Referral Engineer'}).first().click();
+ await expect(page.getByRole('heading',{name:'Recorded contact referral',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Find another contact',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Release referral hold',exact:true}).click();
+ await expect(page.getByText('You released this referral hold. Normal application checks still apply.')).toBeVisible();
+ await page.getByRole('button',{name:'Close',exact:true}).click();await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
  await expect(page.getByText('Why this role',{exact:true})).toHaveCount(0);await expect(page.getByText('Details to know',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Archive',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('link',{name:'Messages',exact:true}).click();await expect(page.getByRole('heading',{name:'Calls & follow-ups'})).toBeVisible();await expect(page.getByText('Call with Example Recruiter',{exact:true}).first()).toBeVisible();

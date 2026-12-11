@@ -29,7 +29,7 @@ TOPICS = (
     ('daemon daemons service services systemd microservice microservices background process processes linux'),
     ('storage distributed object objects s3 ceph document documents backup buffering'),
     ('customer customers client clients relationship relationships facing collaboration hacker house demo demos'),
-    ('remote asynchronous async distributed collaboration communication timezone team teamwork'),
+    ('remote remotely asynchronous asynchronously async distributed collaboration communication timezone team teamwork'),
     ('container containers docker image images packaging deployment linux'),
     ('age old older birth born adult eighteen 18'),
     ('cloud aws amazon azure gcp infrastructure deployment deploy hosting'),
@@ -196,6 +196,7 @@ def index(store):
 
 def answer_category(question):
     if question in (AI_NOTICE_PERMISSION,SOURCE_DEFAULT,SUBJECTIVE_PERMISSION,OPTIONAL_CONTACT) or is_ai_notice(question) or re.search(r'privacy|consent|acknowledg|standing permission|role is closed',question,re.I): return 'permission'
+    if re.search(r'\bexperience\b|practices.*worked|challenges.*face',question,re.I):return 'experience'
     if re.search(r'how.*(?:hear|learn)|source|relocat|remote|travel|opt in',question,re.I): return 'preference'
     return 'experience'
 

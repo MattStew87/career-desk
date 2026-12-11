@@ -186,7 +186,7 @@ def restart_reason(store,jid):
     if not job or job['archived'] or job['status'] in ('skipped','withdrawn','rejected','applied','interview','assessment','offer','applying'): return None
     if store.one("SELECT id FROM task WHERE job_id=? AND state='open' AND json_extract(details,'$.employer_application_limit')=1",(jid,)):return None
     if store.one("SELECT id FROM task WHERE job_id=? AND kind='browser' AND state='open' AND coalesce(json_extract(details,'$.question'),'')<>''",(jid,)): return None
-    # A retained verification form belongs to the user until explicitly resumed.
+    # Stuck verification retains its evidence without repeated automatic restarts.
     if store.one("SELECT id FROM task WHERE job_id=? AND kind='browser' AND state='open' AND json_extract(details,'$.intervention')='verification'",(jid,)):return None
     if job['submission_state']=='none':
         rejected=store.one("SELECT details FROM event WHERE job_id=? AND kind='submission_rejected' ORDER BY created_at DESC LIMIT 1",(jid,))

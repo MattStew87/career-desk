@@ -8,12 +8,19 @@ def save_clean(store,question,answer,*,source='user',note='',sources=None):
     from .store import uid,now,dump
     with store.connect(True) as con:
         old=con.execute('SELECT * FROM answer WHERE question=?',(question,)).fetchone()
+        if old:
+            review=con.execute('SELECT note,sources FROM answer_review WHERE answer_id=?',(old['id'],)).fetchone()
+            if review and review['note'].startswith('Duplicate of saved answer '):
+                canonical=con.execute('SELECT * FROM answer WHERE id=?',(review['note'].removeprefix('Duplicate of saved answer '),)).fetchone()
+                if canonical:old=canonical;question=canonical['question']
         aid=old['id'] if old else uid()
         if old and old['answer']!=answer:
             con.execute('INSERT INTO answer_revision VALUES(?,?,?,?,?,?)',(uid(),aid,question,old['answer'],'Replaced by cleaned active answer',now()))
         con.execute('INSERT INTO answer VALUES(?,?,?,?,?) ON CONFLICT(question) DO UPDATE SET answer=excluded.answer,source=excluded.source,updated_at=excluded.updated_at',(aid,question,answer,source,now()))
         con.execute("INSERT OR REPLACE INTO answer_review VALUES(?,'ready',?,?)",(aid,note,dump(sources or [])))
-    return aid
+    consolidate(store)
+    review=store.one('SELECT note FROM answer_review WHERE answer_id=?',(aid,))
+    return review['note'].removeprefix('Duplicate of saved answer ') if review and review['note'].startswith('Duplicate of saved answer ') else aid
 
 
 def question_key(question):
@@ -84,3 +91,26 @@ def record(answers,question,value,sources,stamp,*,field_key=''):
             del result[old]
     result[question.strip().rstrip('*').strip()]={'value':value,'sources':sources,'at':stamp,**({'field_key':field_key} if field_key else {})}
     return result
+
+
+def equivalent_question(a,b):
+    """Only wording/order variations, never equal answers to unrelated questions."""
+    if question_key(a)==question_key(b):return True
+    ignored={'and','or','what','have','had','you','your','did','the','a','an'}
+    x=set(question_key(a).split())-ignored;y=set(question_key(b).split())-ignored
+    return len(x)>=8 and x==y
+
+
+def consolidate(store):
+    """Hide duplicate active answers; retain original IDs, wording and history."""
+    from .store import dump
+    count=0
+    with store.connect(True) as c:
+        rows=c.execute("SELECT a.* FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at,a.id").fetchall()
+        kept=[]
+        for row in rows:
+            canonical=next((r for r in kept if ' '.join(r['answer'].casefold().split())==' '.join(row['answer'].casefold().split()) and equivalent_question(r['question'],row['question'])),None)
+            if not canonical:kept.append(row);continue
+            c.execute("INSERT OR REPLACE INTO answer_review VALUES(?,'superseded',?,?)",(row['id'],'Duplicate of saved answer '+canonical['id'],dump(['answer:'+canonical['id']])))
+            count+=1
+    return count

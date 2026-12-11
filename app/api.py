@@ -256,7 +256,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if view not in ('full','summary','choices'):raise ValueError('Unknown job list view')
         if view=='choices':return store.rows('SELECT id,company,title FROM job WHERE archived=? ORDER BY company,title,id',(int(archived),))
         fields='j.*' if view=='full' else "j.id,j.company,j.title,j.status,j.location,j.salary_min,j.salary_max,j.currency,j.salary_period,j.created_at,j.applied_at,j.source,j.archived,j.submission_state,json_extract(j.fit,'$.score') fit_score,json_extract(j.fit,'$.networking.score') networking_score"
-        params=[int(archived)];sql=f"SELECT {fields},{workflow.GROUP_SQL} workflow_group,(SELECT coalesce(nullif(json_extract(t.details,'$.question'),''),t.body) FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind IN ({workflow.BLOCKING_KINDS}) ORDER BY t.priority,t.updated_at DESC LIMIT 1) blocker FROM job j WHERE archived=?"
+        params=[int(archived)];sql=f"SELECT {fields},(SELECT reason FROM networking_job n WHERE n.job_id=j.id) networking_reason,{workflow.GROUP_SQL} workflow_group,(SELECT coalesce(nullif(json_extract(t.details,'$.question'),''),t.body) FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind IN ({workflow.BLOCKING_KINDS}) ORDER BY t.priority,t.updated_at DESC LIMIT 1) blocker FROM job j WHERE archived=?"
         if group:
             if group not in workflow.GROUPS: raise ValueError('Unknown application group')
             sql+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
