@@ -51,3 +51,52 @@ def test_people_reads_constant_queries_and_keep_notes_and_sources(client,monkeyp
     assert len(calls)==4 # Includes the authenticated session lookup.
     assert detail['notes']=='Saved referral and conversation' and detail['sources']==source
     assert detail['jobs'][0]['id']==jid
+
+
+def test_server_pages_cover_all_rows_in_stable_order_and_keep_filters(client):
+    s=client.app.state.store
+    for i in range(123):
+        s.upsert_job({'company':'Example','title':f'Engineer {i:03}','status':'review','notes':'special' if i%2 else '', 'fit':json.dumps({'score':80})})
+    full=client.get('/api/jobs?view=summary').json()
+    pages=[client.get('/api/jobs',params={'view':'summary','paged':True,'limit':50,'offset':n}).json() for n in (0,50,100)]
+    assert [j['id'] for p in pages for j in p['items']]==[j['id'] for j in full]
+    assert [len(p['items']) for p in pages]==[50,50,23]
+    assert [p['has_more'] for p in pages]==[True,True,False]
+    assert all(p['total']==123 for p in pages)
+    filtered=client.get('/api/jobs?paged=true&q=special&group=review&sort=score').json()
+    assert filtered['total']==61 and len(filtered['items'])==50
+    assert client.get('/api/jobs?paged=true&offset=999').json()['items']==[]
+    assert client.get('/api/jobs?paged=true&limit=10000').status_code==400
+    for index in ('jobs_page_newest','jobs_page_score'):
+        assert s.one('SELECT name FROM sqlite_master WHERE type="index" AND name=?',(index,))
+
+
+def test_state_scopes_omit_heavy_data_but_keep_settings_and_messages(client):
+    s=client.app.state.store
+    s.set('company_board_checks',{'Example':{'reason':'Evidence '*10000}})
+    s.task('interview','Call','Full call detail',details={'message_id':'receipt'})
+    full=client.get('/api/state').json()
+    today=client.get('/api/state?scope=today').json()
+    assert not today['company_board_checks'] and today['groups']==full['groups']
+    assert 'body' not in today['tasks'][0]
+    assert len(json.dumps(full))>5*len(json.dumps(today))
+    assert client.get('/api/state?scope=settings/sources').json()['company_board_checks']==full['company_board_checks']
+    assert client.get('/api/state?scope=messages').json()['tasks'][0]['details']['message_id']=='receipt'
+
+
+def test_search_is_literal_and_read_snapshots_release_on_errors(client):
+    import pytest
+    s=client.app.state.store
+    s.upsert_job({'company':'Example','title':'Engineer 100%_match'})
+    s.upsert_job({'company':'Example','title':'Engineer ordinary'})
+    assert client.get('/api/jobs?paged=true&q=%25_').json()['total']==1
+    with pytest.raises(RuntimeError):
+        with s.read_snapshot():
+            assert len(s.rows('SELECT id FROM job'))==2
+            raise RuntimeError('interrupted read')
+    assert s._read_connection.get() is None
+    s.set('after_snapshot',True)
+    assert s.get('after_snapshot') is True
+    plan=s.rows('EXPLAIN QUERY PLAN SELECT id FROM job WHERE archived=0 ORDER BY coalesce(applied_at,created_at) DESC,created_at DESC,id LIMIT 50')
+    assert any('jobs_page_newest' in r['detail'] for r in plan)
+    assert not any('TEMP B-TREE' in r['detail'] for r in plan)

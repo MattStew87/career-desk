@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ def dump(value: Any) -> str:
 
 class Store:
     def __init__(self, directory: Path):
+        self._read_connection=ContextVar('career_read_connection',default=None)
         self.root = directory.resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.root, 0o700)
@@ -99,7 +101,27 @@ class Store:
         finally:
             con.close()
 
+    @contextlib.contextmanager
+    def read_snapshot(self):
+        """Batch synchronous dashboard reads in one consistent, read-only snapshot.
+
+        Do not await or start child tasks inside this context. ContextVar keeps
+        independent request/thread contexts separate; finally always releases it.
+        """
+        if self._read_connection.get() is not None:
+            yield self
+            return
+        with self.connect() as con:
+            con.execute('PRAGMA query_only=ON')
+            con.execute('BEGIN')
+            token=self._read_connection.set(con)
+            try:yield self
+            finally:self._read_connection.reset(token)
+
     def rows(self, sql: str, args=()) -> list[dict]:
+        connection=self._read_connection.get()
+        if connection is not None:
+            return [dict(r) for r in connection.execute(sql,args).fetchall()]
         with self.connect() as c:
             return [dict(r) for r in c.execute(sql, args).fetchall()]
 
@@ -244,6 +266,8 @@ CREATE TABLE IF NOT EXISTS job(
  fit TEXT NOT NULL,requirements TEXT NOT NULL,answers TEXT NOT NULL,notes TEXT NOT NULL,
  created_at REAL NOT NULL,updated_at REAL NOT NULL,last_seen REAL NOT NULL,applied_at REAL,posted_at TEXT,
  document_id TEXT,submission_state TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS jobs_page_newest ON job(archived,coalesce(applied_at,created_at) DESC,created_at DESC,id);
+CREATE INDEX IF NOT EXISTS jobs_page_score ON job(archived,CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,coalesce(applied_at,created_at) DESC,created_at DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_status ON job(status,archived,created_at);
 CREATE TABLE IF NOT EXISTS event(id TEXT PRIMARY KEY,job_id TEXT REFERENCES job(id),kind TEXT,text TEXT,details TEXT,created_at REAL);
 CREATE INDEX IF NOT EXISTS event_job ON event(job_id,created_at);

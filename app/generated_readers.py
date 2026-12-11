@@ -1,0 +1,176 @@
+"""Generate, test and maintain pure board-specific extraction programs.
+
+Generated Python is restricted to an exact template with validated literal rules.
+It cannot import, perform I/O, access credentials or execute arbitrary website text.
+Network access stays in the bounded public reader. Versions and test evidence are
+stored locally; only validated programs can become discovery sources.
+"""
+import asyncio
+import hashlib
+import json
+from urllib.parse import urljoin, urlsplit
+from bs4 import BeautifulSoup
+from .public_reader import read
+from .store import now, dump
+
+VERSION=1
+
+
+def code_for(rules):
+    return 'def read_page(html, url):\n    return extract(html, url, '+repr(rules)+')\n'
+
+
+def validate(program):
+    if program.get('version')!=VERSION:raise ValueError('Unsupported reader version')
+    rules=program.get('rules')
+    if not isinstance(rules,list) or not 1<=len(rules)<=12:raise ValueError('Invalid reader rules')
+    for rule in rules:
+        if set(rule)!={'host','prefix'}:raise ValueError('Invalid reader rule')
+        if not isinstance(rule['host'],str) or not rule['host'] or len(rule['host'])>253:raise ValueError('Invalid host')
+        if not isinstance(rule['prefix'],str) or not rule['prefix'].startswith('/') or len(rule['prefix'])>300:raise ValueError('Invalid path prefix')
+    if program.get('code')!=code_for(rules):raise ValueError('Generated code differs from the approved template')
+    return program
+
+
+def extract(html,url,rules):
+    from .roles import title_candidate
+    found=[]
+    for a in BeautifulSoup(html[:4_000_000],'html.parser').select('a[href]'):
+        target=urljoin(url,a['href']);p=urlsplit(target)
+        if p.scheme!='https' or p.username or p.password:continue
+        if not title_candidate(a.get_text(' ',strip=True)):continue
+        if any(p.hostname==r['host'] and p.path.startswith(r['prefix']) for r in rules):
+            if target not in found:found.append(target)
+        if len(found)>=100:break
+    return found
+
+
+def execute(program,html,url):
+    validate(program)
+    namespace={'__builtins__':{},'extract':extract}
+    # Exact-template validation above is mandatory; no general generated code runs.
+    exec(compile(program['code'],'<generated-public-reader>','exec'),namespace)
+    return namespace['read_page'](html,url)
+
+
+def propose(url,html):
+    """Synthesize path-family rules from role links, without model tokens."""
+    from .roles import title_candidate
+    host=urlsplit(url).hostname;rules=[]
+    for a in BeautifulSoup(html[:4_000_000],'html.parser').select('a[href]'):
+        p=urlsplit(urljoin(url,a['href']))
+        if p.scheme!='https' or p.hostname!=host or not title_candidate(a.get_text(' ',strip=True)):continue
+        prefix=p.path.rsplit('/',1)[0]+'/'
+        if prefix=='/':continue
+        rule={'host':host,'prefix':prefix}
+        if rule not in rules:rules.append(rule)
+        if len(rules)>=12:break
+    if not rules:raise ValueError('No supported role-link structure found')
+    return {'version':VERSION,'board':url,'rules':rules,'code':code_for(rules)}
+
+
+async def detail(url,company):
+    from .discovery import parse_job_page
+    from .roles import title_candidate
+    final,html=await asyncio.wait_for(read(url),15)
+    if urlsplit(final).hostname!=urlsplit(url).hostname:raise ValueError('Job redirected to a different host')
+    job=parse_job_page(final,html)
+    if not title_candidate(job.get('title','')) or len(job.get('description',''))<200:raise ValueError('No complete job detail')
+    normalize=lambda s:''.join(c for c in s.casefold() if c.isalnum())
+    if job.get('company') and normalize(job['company'])!=normalize(company):raise ValueError('Employer does not match')
+    if not str(job.get('location','')).strip():raise ValueError('Job location missing; cannot safely validate this reader')
+    job['company']=company
+    return job
+
+
+async def build(company,url,diagnostics=None):
+    diagnostics=diagnostics if diagnostics is not None else {}
+    final,html=await read(url,require_links=True)
+    if urlsplit(final).hostname!=urlsplit(url).hostname:raise ValueError('Board redirected to a different host')
+    program=propose(final,html)
+    urls=execute(program,html,final)
+    diagnostics.update({'candidate':program,'sample_urls':urls[:2],'listing_sha256':hashlib.sha256(html.encode()).hexdigest()})
+    if len(urls)<2:raise ValueError('Need two independent job pages to test a reader')
+    # Test against real detail pages, not only the listing used to infer the rules.
+    tasks=[asyncio.create_task(detail(u,company)) for u in urls[:2]]
+    try:jobs=await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            if not task.done():task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+    if len({j['external_key'] for j in jobs})!=2:raise ValueError('Duplicate test jobs')
+    fresh_url,fresh_html=await read(final,require_links=True)
+    fresh=execute(program,fresh_html,fresh_url)
+    if not set(urls[:2]).issubset(fresh):raise ValueError('Reader did not reproduce its test results')
+    if execute(program,'<a href="https://other.example/jobs/1">Software Engineer</a>',final):raise ValueError('Cross-host isolation failed')
+    program['tests']={'checked_at':now(),'sample_urls':urls[:2],'listing_sha256':hashlib.sha256(html.encode()).hexdigest(),'checks':['two_job_details','employer_match','repeat_read','cross_host_isolation']}
+    return program
+
+
+async def fetch_jobs(source):
+    program=validate(json.loads(source['locator']))
+    final,html=await read(program['board'],require_links=True)
+    if urlsplit(final).hostname!=urlsplit(program['board']).hostname:raise ValueError('Board host changed')
+    urls=execute(program,html,final)
+    if not urls:raise ValueError('Reader no longer finds roles; requires revalidation')
+    results=[]
+    for url in urls[:source.get('validation_limit',20)]:
+        results.append(await detail(url,source['name']))
+    return results
+
+
+def attempt_key(company,url):
+    return 'reader_attempt:'+hashlib.sha256((company+'\n'+url).encode()).hexdigest()
+
+
+def stopped(store,source):
+    program=validate(json.loads(source['locator']))
+    return store.get(attempt_key(source['name'],program['board']),{}).get('attempts',0)>=3
+
+
+async def maintain(store,company,url,*,controls,maintenance=False,source_id=None):
+    """Persist candidate evidence, promote atomically, retain the previous version."""
+    from .company_boards import paused
+    key=attempt_key(company,url)
+    previous=store.get(key,{})
+    if previous.get('attempts',0)>=3 or previous.get('next_attempt',0)>now():return None
+    attempts=previous.get('attempts',0)+1
+    if not maintenance and paused(store):return None
+    stamp=now();folder=store.root/'evidence'/'generated-readers';folder.mkdir(exist_ok=True,mode=0o700)
+    artifact=folder/(key.split(':')[1]+'-'+str(int(stamp*1000))+'.json')
+    diagnostics={}
+    # Reserve an attempt before I/O so interruption or a process restart cannot
+    # reset the budget. A concurrent check sees the persisted cooldown.
+    reserved={'company':company,'board':url,'state':'checking','attempts':attempts,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))}
+    with store.connect(True) as con:
+        row=con.execute('SELECT value FROM setting WHERE key=?',(key,)).fetchone()
+        if (json.loads(row[0]) if row else {})!=previous:return None
+        con.execute('INSERT INTO setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,dump(reserved)))
+    artifact.write_text(dump({'company':company,'board':url,'state':'checking','started_at':stamp}))
+    try:
+        program=await asyncio.wait_for(build(company,url,diagnostics),65)
+        artifact.write_text(dump({'company':company,'candidate':program,'state':'validated'}))
+        with store.connect(True) as con:
+            current={k:json.loads(r[0]) if (r:=con.execute('SELECT value FROM setting WHERE key=?',(k,)).fetchone()) else None for k in controls}
+            if current!=controls or (not maintenance and paused(store)):raise ValueError('Run controls changed')
+            if source_id:
+                source=con.execute('SELECT * FROM source WHERE id=?',(source_id,)).fetchone()
+                if not source or not source['enabled'] or source['kind']!='generated':raise ValueError('Source changed or disabled')
+                con.execute('UPDATE source SET locator=?,last_error=NULL WHERE id=?',(dump(program),source_id))
+            else:
+                existing=con.execute('SELECT id FROM source WHERE lower(name)=lower(?)',(company,)).fetchone()
+                if existing:return existing['id']
+                from .store import uid
+                source_id=uid()
+                con.execute('INSERT INTO source(id,kind,name,locator,enabled) VALUES(?,?,?,?,1)',(source_id,'generated',company,dump(program)))
+        store.set(key,{'company':company,'board':url,'state':'validated','attempts':0,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))})
+        store.event('reader','Generated reader passed tests',details={'source_id':source_id,'artifact':str(artifact.relative_to(store.root))})
+        return source_id
+    except asyncio.CancelledError:
+        artifact.write_text(dump({'company':company,'board':url,'state':'interrupted','diagnostics':diagnostics}))
+        store.set(key,{**reserved,'state':'exhausted' if attempts>=3 else 'interrupted','reason':'Check interrupted; attempt retained and cooldown applied'})
+        raise
+    except Exception as e:
+        artifact.write_text(dump({'company':company,'board':url,'state':'failed','diagnostics':diagnostics,'error':str(e)[:500] if isinstance(e,ValueError) else type(e).__name__+': reader validation incomplete'}))
+        store.set(key,{'company':company,'board':url,'reason':str(e)[:500] if isinstance(e,ValueError) else type(e).__name__+': reader validation incomplete','state':'exhausted' if attempts>=3 else 'failed','attempts':attempts,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))})
+        return None

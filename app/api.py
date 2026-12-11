@@ -178,39 +178,47 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         response=JSONResponse({'ok':True});response.delete_cookie('career_session');return response
 
     @app.get('/api/state')
-    async def state():
-        tasks=store.rows(f"SELECT t.*,j.company,j.title role,j.status job_status,j.fit job_fit,json_extract(j.fit,'$.score') score FROM task t LEFT JOIN job j ON j.id=t.job_id WHERE t.state='open' AND NOT(t.kind='submission_uncertain' AND ({workflow.WATCHING_SQL})) AND NOT(t.kind='review' AND {workflow.EVALUATING_SQL}) ORDER BY t.priority,coalesce(t.due,1e20),t.created_at DESC")
-        profile=Profile(**store.get('profile',{})).model_dump()
-        preferences=Preferences(**store.get('preferences',{}))
-        for t in tasks:
-            t['details']=json.loads(t['details'])
-            fit=json.loads(t.pop('job_fit') or '{}')
-            if t['kind']=='review': t['details']['concerns']=matching.review_blockers(fit,profile,preferences)
-            t['attention_group']=workflow.attention_group(t)
-            if t['details'].get('draft_id'):
-                draft=store.one('SELECT message_id FROM draft WHERE id=?',(t['details']['draft_id'],))
-                if draft: t['details']['message_id']=draft['message_id']
-        return {'profile':Profile(**store.get('profile',{})).model_dump(),'preferences':Preferences(**store.get('preferences',{})).model_dump(),
-            'networking':networking.snapshot(store),
-            'application_drain':{k:v for k,v in store.get('application_drain',{}).items() if k!='job_ids'},
-            'posting_checks':store.one("SELECT count(*) n FROM posting_check p JOIN job j ON j.id=p.job_id WHERE p.state IN ('pending','unknown') AND j.archived=0 AND j.submission_state='none' AND j.status NOT IN ('skipped','rejected','withdrawn')")['n'],
-            'provider_cooldown':store.get('provider_cooldown',{}),
-            'readiness':readiness(store),'tasks':tasks,'counts':store.rows('SELECT status,archived,count(*) count FROM job GROUP BY archived,status'),
-            'groups':store.rows(f'SELECT {workflow.GROUP_SQL} name,j.archived,count(*) count FROM job j GROUP BY j.archived,name'),
-            'capacity':workflow.capacity(store),
-            'documents':store.rows("SELECT id,name,kind,created_at,email,approved,parent_id FROM document WHERE purpose='resume' AND deleted_at IS NULL ORDER BY created_at DESC"),
-            'sources':store.rows('SELECT * FROM source ORDER BY name'),'answers':[{**a,'category':knowledge.answer_category(a['question'])} for a in store.rows("SELECT a.*,coalesce(r.state,'ready') review_state,coalesce(r.note,'') review_note FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')<>'superseded' ORDER BY a.question")],
-            'evidence':store.rows('SELECT * FROM evidence ORDER BY category,id'),
-            'base_resume_review_pending':store.get('base_resume_review_pending',False),
-            'resume_pair':store.get('resume_pair'),
-            'discovery_leads':store.rows("SELECT * FROM company_lead WHERE state='new' ORDER BY created_at DESC LIMIT 50"),
-            'company_watchlist':store.get('company_watchlist',[]),
-            'company_board_checks':store.get('company_board_checks',{}),
-            'discovery_health':{'hn_checked_at':store.get('hn_checked_at'),'hn_error':store.get('hn_discovery_error'),'sec_error':store.get('sec_discovery_error')},
-            'connections':{'gmail':{'connected':bool(store.secret('gmail_tokens')),'email':store.get('gmail_email'),'client_configured':bool(store.secret('gmail_client')),'last_sync':store.get('gmail_synced'),'error':store.get('gmail_error'),'organization':gmail.organization_status()},'api':{'connected':bool(store.secret('openai_key'))},'codex':{'connected':store.get('codex_connected',False),'account':store.get('codex_account'),'limits':store.get('codex_limits'),'login':store.get('codex_login_result')},'telegram':{'connected':bool(store.get('telegram_chat')),'bot':store.get('telegram_bot'),'error':store.get('telegram_error')}},
-            'worker':{'active':store.get('worker_active'),'lanes':store.get('worker_lanes',[]),'heartbeat':store.get('worker_heartbeat'),'error':store.get('worker_error'),'inbox_watch_until':store.get('submission_mail_watch_until',0),'remaining_today':worker.daily_remaining(),'queued':store.one("SELECT count(*) n FROM run WHERE state='queued'")['n']},
-            'model_catalog':models.CATALOG,'price_date':models.PRICE_DATE,'model_sections':models.GROUPS,'recommended_routes':models.recommended_routes(),
-            'activity':store.rows('SELECT e.id,e.job_id,e.kind,e.text,e.created_at,j.company,j.title role FROM event e LEFT JOIN job j ON j.id=e.job_id ORDER BY e.created_at DESC LIMIT 40')}
+    async def state(scope:str="full"):
+        with store.read_snapshot():
+            if scope not in ("full","today","applications","people","messages","settings/profile","settings/sources","settings/answers","settings/documents","settings/models","settings/connections","settings/usage"):
+                scope="full"
+            sources=scope in ("full","settings/sources")
+            settings=scope=="full" or scope.startswith("settings/")
+            tasks=store.rows(f"SELECT t.*,j.company,j.title role,j.status job_status,j.fit job_fit,json_extract(j.fit,'$.score') score FROM task t LEFT JOIN job j ON j.id=t.job_id WHERE t.state='open' AND NOT(t.kind='submission_uncertain' AND ({workflow.WATCHING_SQL})) AND NOT(t.kind='review' AND {workflow.EVALUATING_SQL}) ORDER BY t.priority,coalesce(t.due,1e20),t.created_at DESC")
+            profile=Profile(**store.get('profile',{})).model_dump()
+            preferences=Preferences(**store.get('preferences',{}))
+            for t in tasks:
+                t['details']=json.loads(t['details'])
+                fit=json.loads(t.pop('job_fit') or '{}')
+                if t['kind']=='review': t['details']['concerns']=matching.review_blockers(fit,profile,preferences)
+                t['attention_group']=workflow.attention_group(t)
+                if t['details'].get('draft_id'):
+                    draft=store.one('SELECT message_id FROM draft WHERE id=?',(t['details']['draft_id'],))
+                    if draft: t['details']['message_id']=draft['message_id']
+            if scope not in ('full','messages'):
+                tasks=[{'kind':t['kind'],'attention_group':t['attention_group'],'details':{'question':bool(t['details'].get('question'))}} for t in tasks]
+            return {'profile':Profile(**store.get('profile',{})).model_dump(),'preferences':Preferences(**store.get('preferences',{})).model_dump(),
+                'networking':networking.snapshot(store),
+                'application_drain':{k:v for k,v in store.get('application_drain',{}).items() if k!='job_ids'},
+                'posting_checks':store.one("SELECT count(*) n FROM posting_check p JOIN job j ON j.id=p.job_id WHERE p.state IN ('pending','unknown') AND j.archived=0 AND j.submission_state='none' AND j.status NOT IN ('skipped','rejected','withdrawn')")['n'],
+                'provider_cooldown':store.get('provider_cooldown',{}),
+                'readiness':readiness(store),'tasks':tasks,'counts':store.rows('SELECT status,archived,count(*) count FROM job GROUP BY archived,status'),
+                'groups':store.rows(f'SELECT {workflow.GROUP_SQL} name,j.archived,count(*) count FROM job j GROUP BY j.archived,name'),
+                'capacity':workflow.capacity(store),
+                'documents':store.rows("SELECT id,name,kind,created_at,email,approved,parent_id FROM document WHERE purpose='resume' AND deleted_at IS NULL ORDER BY created_at DESC"),
+                'sources':store.rows('SELECT * FROM source ORDER BY name') if sources else [],'answers':[{**a,'category':knowledge.answer_category(a['question'])} for a in store.rows("SELECT a.*,coalesce(r.state,'ready') review_state,coalesce(r.note,'') review_note FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')<>'superseded' ORDER BY a.question")] if settings else [],
+                'evidence':store.rows('SELECT * FROM evidence ORDER BY category,id') if settings else [],
+                'base_resume_review_pending':store.get('base_resume_review_pending',False),
+                'resume_pair':store.get('resume_pair'),
+                'discovery_leads':store.rows("SELECT * FROM company_lead WHERE state='new' ORDER BY created_at DESC LIMIT 50") if sources else [],
+                'company_watchlist':store.get('company_watchlist',[]) if sources else [],
+                'reader_checks':[json.loads(r['value']) for r in store.rows("SELECT value FROM setting WHERE key LIKE 'reader_attempt:%'")] if sources else [],
+                'company_board_checks':store.get('company_board_checks',{}) if sources else {},
+                'discovery_health':{'hn_checked_at':store.get('hn_checked_at'),'hn_error':store.get('hn_discovery_error'),'sec_error':store.get('sec_discovery_error')},
+                'connections':{'gmail':{'connected':bool(store.secret('gmail_tokens')),'email':store.get('gmail_email'),'client_configured':bool(store.secret('gmail_client')),'last_sync':store.get('gmail_synced'),'error':store.get('gmail_error'),'organization':gmail.organization_status()},'api':{'connected':bool(store.secret('openai_key'))},'codex':{'connected':store.get('codex_connected',False),'account':store.get('codex_account'),'limits':store.get('codex_limits'),'login':store.get('codex_login_result')},'telegram':{'connected':bool(store.get('telegram_chat')),'bot':store.get('telegram_bot'),'error':store.get('telegram_error')}},
+                'worker':{'active':store.get('worker_active'),'lanes':store.get('worker_lanes',[]),'heartbeat':store.get('worker_heartbeat'),'error':store.get('worker_error'),'inbox_watch_until':store.get('submission_mail_watch_until',0),'remaining_today':worker.daily_remaining(),'queued':store.one("SELECT count(*) n FROM run WHERE state='queued'")['n']},
+                'model_catalog':models.CATALOG,'price_date':models.PRICE_DATE,'model_sections':models.GROUPS,'recommended_routes':models.recommended_routes(),
+                'activity':store.rows('SELECT e.id,e.job_id,e.kind,e.text,e.created_at,j.company,j.title role FROM event e LEFT JOIN job j ON j.id=e.job_id ORDER BY e.created_at DESC LIMIT 40')}
 
     @app.get('/api/usage')
     async def usage_charts(days:int=30,bucket:str='day',provider:str='all'):
@@ -252,7 +260,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         return {'ok':True}
 
     @app.get('/api/jobs')
-    async def jobs(q:str='',status:str='',archived:bool=False,group:str='',sort:str='newest',view:str='full'):
+    async def jobs(q:str='',status:str='',archived:bool=False,group:str='',sort:str='newest',view:str='full',paged:bool=False,limit:int=50,offset:int=0):
+        if limit<1 or limit>100 or offset<0:raise ValueError('Invalid page size or offset')
         if sort not in ('newest','score'): raise ValueError('Choose newest first or highest score')
         if view not in ('full','summary','choices'):raise ValueError('Unknown job list view')
         if view=='choices':return store.rows('SELECT id,company,title FROM job WHERE archived=? ORDER BY company,title,id',(int(archived),))
@@ -261,11 +270,18 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if group:
             if group not in workflow.GROUPS: raise ValueError('Unknown application group')
             sql+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
-        if q: sql+=' AND (title LIKE ? OR company LIKE ? OR notes LIKE ?)';params.extend(['%'+q+'%']*3)
+        if len(q)>500:raise ValueError('Search is too long')
+        if q:
+            term='%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
+            sql+=" AND (title LIKE ? ESCAPE '\\' OR company LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')";params.extend([term]*3)
         if status: sql+=' AND status=?';params.append(status)
         order="coalesce(applied_at,created_at) DESC,created_at DESC,id"
         if sort=='score': order="CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,"+order
-        rows=store.rows(sql+' ORDER BY '+order+' LIMIT 1000',params)
+        total=None
+        if paged:
+            where=sql[sql.index(' FROM job j WHERE'): ]
+            total=store.one('SELECT count(*) n'+where,params)['n']
+        rows=store.rows(sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+[limit if paged else 1000,offset if paged else 0])
         evaluations=workflow.evaluations(store)
         for row in rows:
             if view=='full':
@@ -275,7 +291,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 networking_score=row.pop('networking_score')
                 if networking_score is not None:row['fit']['networking']={'score':networking_score}
             row['evaluation']=evaluations.get(row['id'])
-        return rows
+        return {'items':rows,'total':total,'offset':offset,'has_more':offset+len(rows)<total} if paged else rows
 
     @app.post('/api/jobs')
     async def add_job(body:dict):

@@ -27,3 +27,32 @@ The optional research browser is started with `tools/research_browser.py serve` 
 ## Checks
 
 Run `.venv/bin/python -m pytest`, `npm run build`, `npm run test:browser` and `npm run test:ui`. Browser checks use temporary data directories and a separate local server with workers disabled. Never point tests at production data.
+
+### Generated public-board readers
+
+When ordinary feed validation fails on a verified employer careers page, the
+company-board worker can synthesize a board-specific Python extraction function
+from role-link URL families. It accepts only an exact, validated template; generated
+code has no imports, shell, credentials, or independent network access. Public HTTP
+and browser reads use the existing restricted reader. This supports link-based
+boards with readable job details, not arbitrary site APIs or authenticated portals.
+
+Promotion requires two distinct complete job pages, matching employers, published
+locations, a repeat listing check, and cross-host isolation. A failed generated
+source can be regenerated under the same checks. Old versions and test evidence
+remain in the private `data/evidence/generated-readers/` directory.
+
+Generation has a 65-second deadline, at most three failed automatic attempts, and
+at least a day between attempts. Attempt reservations survive interruption. Company
+board discovery also stops after three unresolved checks. Sources shows failures
+and stopped checks for later review; no public board is a valid unresolved outcome.
+Pauses, application-only batches, and disabled sources remain authoritative.
+
+### Dashboard reads
+
+The UI requests page-specific state and 50-job server pages. Dashboard reads share
+one read-only SQLite snapshot, and job sorting has matching indexes. Legacy full
+state/job API responses remain available. Search treats `%` and `_` literally;
+hidden tabs stop periodic state polling. Performance checks use temporary data:
+`pytest tests/test_performance.py`, `node tests/pagination-browser.mjs`, and
+`npm run test:ui`.

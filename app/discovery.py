@@ -180,11 +180,23 @@ def parse_job_page(url,html):
     if candidates:
         node=candidates[0]
         org=node.get('hiringOrganization') or {}
-        loc=node.get('jobLocation') or {}
-        if isinstance(loc,list): loc=loc[0] if loc else {}
-        addr=loc.get('address') or {}
-        location=', '.join(str(addr[k]) for k in ('addressLocality','addressRegion','addressCountry') if addr.get(k))
-        if node.get('jobLocationType')=='TELECOMMUTE': location='Remote · '+location
+        loc=node.get('jobLocation') or []
+        locations=[]
+        for place in (loc if isinstance(loc,list) else [loc]):
+            if not isinstance(place,dict):continue
+            addr=place.get('address') or {}
+            if isinstance(addr,str):locations.append(addr);continue
+            parts=[]
+            for key in ('addressLocality','addressRegion','addressCountry'):
+                value=addr.get(key)
+                if isinstance(value,dict):value=value.get('name','')
+                if value:parts.append(str(value))
+            if parts:locations.append(', '.join(parts))
+        eligibility=node.get('applicantLocationRequirements') or []
+        for region in (eligibility if isinstance(eligibility,list) else [eligibility]):
+            if isinstance(region,dict) and region.get('name'):locations.append('Applicants: '+str(region['name']))
+        location=' · '.join(dict.fromkeys(locations))
+        if node.get('jobLocationType')=='TELECOMMUTE': location='Remote'+(' · '+location if location else '')
         return {'title':plain(node.get('title','')),'company':org.get('name',''),'description':plain(node.get('description','')),'url':url,'apply_url':url,'external_key':job_key(url),'source':'link','location':location,'posted_at':node.get('datePosted'),**salary_from_json(node.get('baseSalary'))}
     title=soup.find('h1') or soup.find('title')
     main=soup.find('main') or soup.body or soup
@@ -196,7 +208,10 @@ def parse_job_page(url,html):
 async def fetch_source(source):
     kind=source['kind']; locator=source['locator']; company=source['name']
     results=[]
-    if kind=='greenhouse':
+    if kind=='generated':
+        from .generated_readers import fetch_jobs
+        results=await fetch_jobs(source)
+    elif kind=='greenhouse':
         data=(await fetch(f'https://boards-api.greenhouse.io/v1/boards/{locator}/jobs?content=true',max_bytes=32_000_000)).json()
         for j in data.get('jobs',[]):
             # Use the same employer's public ATS form instead of a marketing
@@ -274,7 +289,8 @@ async def fetch_source(source):
             except (ValueError,Exception): continue
             await asyncio.sleep(.3)
     else: raise ValueError('Unsupported source type')
-    for j in results: j['source']=kind+':'+locator
+    source_locator=json.loads(locator)['board'] if kind=='generated' else locator
+    for j in results: j['source']=kind+':'+source_locator
     return results
 
 
@@ -289,6 +305,9 @@ async def scan(store):
         for source in sources:
             if store.get('preferences',{}).get('paused',True): break
             try:
+                if source['kind']=='generated':
+                    from .generated_readers import stopped
+                    if stopped(store,source):continue
                 jobs=await asyncio.wait_for(fetch_source(source),90)
                 if store.get('preferences',{}).get('paused',True): break
                 added=0
@@ -309,6 +328,10 @@ async def scan(store):
                         flag(store,old['id'])
                 store.execute('UPDATE source SET last_checked=?,last_error=NULL,count=? WHERE id=?',(now(),len(jobs),source['id']))
             except Exception as e:
+                if source['kind']=='generated':
+                    from .generated_readers import maintain
+                    controls={k:store.get(k) for k in ('preferences','application_drain')}
+                    await maintain(store,source['name'],json.loads(source['locator'])['board'],controls=controls,source_id=source['id'])
                 store.execute('UPDATE source SET last_checked=?,last_error=? WHERE id=?',(now(),f'{type(e).__name__}: source unavailable; retry next scan',source['id']))
             await asyncio.sleep(.2)
     await asyncio.gather(*(scan_next() for _ in range(4)))

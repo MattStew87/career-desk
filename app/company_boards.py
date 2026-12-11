@@ -50,7 +50,7 @@ def record(store,company,state,attempted=(),sources=(),reason=''):
         old=checks.get(company.casefold(),{})
         attempts=old.get('attempts',0)+1
         delay=min(7*86400,21600*2**min(attempts-1,5)) if state=='retry' else (30*86400 if state in ('ambiguous','not_found','needs_adapter') else 7*86400)
-        checks[company.casefold()]={'state':state,'checked_at':now(),'next_check':now()+delay,'attempts':attempts,'checked_urls':list(attempted),'sources':list(sources),'reason':reason}
+        checks[company.casefold()]={'state':state,'checked_at':now(),'next_check':now()+delay,'attempts':attempts,'auto_stopped':attempts>=3 and state in ('ambiguous','not_found','needs_adapter','retry'),'checked_urls':list(attempted),'sources':list(sources),'reason':reason}
         c.execute("INSERT INTO setting(key,value) VALUES('company_board_checks',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(dump(checks),))
     return checks[company.casefold()]
 
@@ -61,6 +61,7 @@ def schedule(store):
     for row in names(store):
         name=row['name'].strip()
         prior=checked.get(name.casefold(),{})
+        if prior.get('auto_stopped'):continue
         if prior.get('next_check',0)>now():
             latest=store.one('SELECT max(created_at) stamp FROM job WHERE lower(company)=lower(?)',(name,))
             if prior.get('state') in ('found','existing','excluded') or not latest or (latest['stamp'] or 0)<=prior.get('checked_at',0):continue
@@ -73,7 +74,7 @@ async def discover(store,company,*,maintenance=False):
     controls={k:store.get(k) for k in ('preferences','application_drain')}
     attempted=[]
     try:
-        return await asyncio.wait_for(_discover(store,company,maintenance,controls,attempted),75)
+        return await asyncio.wait_for(_discover(store,company,maintenance,controls,attempted),150)
     except asyncio.CancelledError:raise
     except Exception as e:
         return record(store,company,'retry',attempted,reason=type(e).__name__+': public board check incomplete')
@@ -87,7 +88,7 @@ async def _discover(store,raw,maintenance,controls,attempted):
     if excluded(store.get('profile',{}),{'company':company}):return record(store,raw,'excluded')
     known=[r for r in store.rows('SELECT id,name,enabled FROM source') if normalized(r['name'])==normalized(company)]
     if known:return record(store,raw,'existing',sources=[r['id'] for r in known],reason='Existing source retained, including its enabled/disabled choice')
-    candidates={};pages=[];visited=set();had_error=False
+    candidates={};pages=[];verified_boards=[];visited=set();had_error=False
     def collect(url,trusted=False):
         try:
             url=canonical_url(url)
@@ -135,6 +136,7 @@ async def _discover(store,raw,maintenance,controls,attempted):
                 except Exception:had_error=True
             identity=(urlsplit(final).hostname or '')+' '+(soup.title.get_text() if soup.title else '')+' '+' '.join(n.get_text(' ',strip=True) for n in soup.select('h1'))
             if normalized(company) not in normalized(identity):continue
+            if board_page(final):verified_boards.append(final)
             # ATS embeds and script configuration often hold the actual board link.
             for embedded in re.findall(r'https?://(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com)/[A-Za-z0-9_./?=&%-]+',html.replace('\\/','/')):
                 collect(embedded,True)
@@ -172,6 +174,10 @@ async def _discover(store,raw,maintenance,controls,attempted):
             if c.execute('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator'])).fetchone():continue
             sid=uid();c.execute('INSERT INTO source(id,kind,name,locator,enabled) VALUES(?,?,?,?,1)',(sid,source['kind'],company,source['locator']))
         added.append(sid)
+    if not added and verified_boards:
+        from .generated_readers import maintain
+        sid=await maintain(store,company,verified_boards[0],controls=controls,maintenance=maintenance)
+        if sid:added.append(sid)
     state='found' if added else ('retry' if had_error else ('needs_adapter' if candidates or visited else 'not_found'))
     result=record(store,raw,state,attempted,added,reason='' if added else 'No verified reusable feed found; no speculative source added')
     if added:store.event('company_board','Validated employer source added',details={'company':company,'sources':added,'checked_urls':attempted})
