@@ -49,6 +49,7 @@ try{
  await page.screenshot({path:path.join(directory,'today.png'),fullPage:true});
  const pipeline=await page.locator('.overview-counts a').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,color:getComputedStyle(n).color,background:getComputedStyle(n).backgroundColor})));
  await page.getByRole('link',{name:'View applications →'}).click();
+ await expect(page.locator('.status-summary button[data-status]').first()).toBeVisible();
  const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,color:getComputedStyle(n).color,background:getComputedStyle(n).backgroundColor})));
  expect(pipeline).toEqual(applicationGroups);
  await page.locator('.status-summary button[data-status=networking_saic]').click();
