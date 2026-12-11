@@ -241,7 +241,11 @@ async def fetch_source(source):
             if not url: continue
             results.append({'title':j.findtext('title',''),'company':'','description':plain(j.findtext('description','')),'url':url,'apply_url':url,'location':'','external_key':job_key(url)})
     elif kind=='careers':
-        from . import saic
+        from . import saic, venturefizz
+        if venturefizz.is_board(locator):
+            results=await venturefizz.fetch_jobs()
+            for j in results:j['source']=kind+':'+locator
+            return results
         if saic.is_board(locator):
             results=await saic.fetch_jobs()
             for j in results:j['source']=kind+':'+locator
