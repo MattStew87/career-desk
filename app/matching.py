@@ -47,15 +47,8 @@ def hard_exclusion(job,profile):
         return 'This engineering role is outside your software and database search.'
     if 'full-time' in profile.get('employment','').lower() and (job.get('employment_type') in ('PartTime','Intern','Contract','Temporary') or re.search(r'\b(?:intern(?:ship)?|co-?op|part[- ]time|contract(?:or)?)\b',title,re.I)):
         return 'The title specifies an internship, contract or part-time position.'
-    location=job.get('location','')
-    if location_policy.requires_remote(job,profile) and re.search(r'\b(?:hybrid|on[- ]?site|in[- ]office)\b',location,re.I) and not re.search(r'\boptional\b|remote (?:or|and)|or remote',location,re.I):
-        return 'The posted work arrangement explicitly requires hybrid or on-site work.'
-    us_scope=r'\b(?:united states|usa|u\.?s\.?|north america|namer|amer|americas|worldwide|global|anywhere|massachusetts|boston)\b'
-    other_scope=r'\b(?:emea|apac|latam|europe|eu|uk|united kingdom|canada|india|australia|new zealand|singapore|japan|germany|france|poland|portugal|spain|ireland|bulgaria|netherlands|brazil|mexico|costa rica|south korea|south africa)\b'
-    title_scope=re.search(r'(?:\(| - )(UK|EU|EMEA|APAC|Canada|India|Australia)\)?\s*$',title,re.I)
-    scope=location+(' '+title_scope[1] if title_scope else '')
-    if profile.get('country')=='United States' and re.search(other_scope,scope,re.I) and not re.search(us_scope,scope,re.I):
-        return 'The listed hiring locations are outside the United States.'
+    location_reason=location_policy.blocker(job,profile)
+    if location_reason:return location_reason
     from .company_policy import excluded
     if excluded(profile,job): return 'This employer is on your exclusion list.'
     return None
@@ -93,7 +86,7 @@ async def evaluate(store,ai,job_id):
     job=store.job(job_id)
     if not job or job['archived'] or job['submission_state']!='none' or job['status'] not in ('saved','discovered','review','matched'): return
     profile=Profile(**store.get('profile',{})).model_dump()
-    reason=location_policy.blocker(job,profile) or hard_exclusion(job,profile)
+    reason=hard_exclusion(job,profile)
     if reason:
         store.update_job(job_id,status='skipped',fit={'score':0,'decision':'skip','summary':reason,'reasons':[reason],'concerns':[]})
         store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind='review' AND state='open'",(now(),now(),job_id))

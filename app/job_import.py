@@ -79,6 +79,14 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
                 except (httpx.HTTPError,ValueError):continue
         jid=existing_job(store,job['url'])
         if not jid:
+            from .location_policy import blocker
+            reason=blocker(job,store.get('profile',{}))
+            if reason and (mid or payload.get('source')=='research'):
+                store.execute('''INSERT INTO research_listing(url,title,source,state,checked_at)
+                    VALUES(?,?,?,'location_excluded',?) ON CONFLICT(url) DO UPDATE SET
+                    state=excluded.state,checked_at=excluded.checked_at''',
+                    (url,job['title'],urlsplit(url).hostname,now()))
+                return None
             job['status']='discovered'
             job['source']='email' if mid else payload.get('source',job.get('source','manual'))
             jid,new=store.upsert_job(job)

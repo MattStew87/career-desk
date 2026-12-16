@@ -4,7 +4,7 @@ import re
 CITIES=('Boston, MA','Washington, DC')
 PATTERNS={
     'Boston, MA':r'\bboston(?:\s*,?\s*(?:ma|massachusetts))?\b',
-    'Washington, DC':r'\b(?:washington\s*,?\s*(?:d\.?c\.?|district of columbia)|district of columbia)\b',
+    'Washington, DC':r'\b(?:washington\s*,?\s*(?:d\.?c\.?|district of columbia)|district of columbia|dc metro|dmv area)\b',
 }
 
 def allowed_office(job,profile):
@@ -12,8 +12,8 @@ def allowed_office(job,profile):
     location=job.get('location') or ''
     if re.search(r'\bboston\s*,?\s*(?:uk|england|united kingdom)\b',location,re.I):return False
     adjacent={
-        'Boston, MA':r'\b(?:Cambridge|Somerville|Brookline|Newton|Quincy|Chelsea|Everett|Revere|Medford|Milton|Watertown|Dedham|Winthrop|Arlington),?\s+(?:MA|Massachusetts)\b',
-        'Washington, DC':r'\b(?:(?:Arlington|Alexandria|Falls Church|McLean|Tysons|Annandale),?\s+(?:VA|Virginia)|(?:Bethesda|Silver Spring|Chevy Chase|Takoma Park|Hyattsville),?\s+(?:MD|Maryland))\b',
+        'Boston, MA':r'\b(?:Cambridge|Somerville|Brookline|Newton|Quincy|Chelsea|Everett|Revere|Medford|Milton|Watertown|Dedham|Winthrop|Arlington|Waltham|Wellesley|Belmont|Needham|Malden),?\s+(?:MA|Massachusetts)\b',
+        'Washington, DC':r'\b(?:(?:Arlington|Alexandria|Falls Church|McLean|Tysons|Annandale|Fairfax|Vienna|Reston),?\s+(?:VA|Virginia)|(?:Bethesda|Silver Spring|Chevy Chase|Takoma Park|Hyattsville|Rockville|College Park),?\s+(?:MD|Maryland))\b',
     }
     if any(re.search(adjacent[c],location,re.I) for c in profile.get('nonremote_locations',[]) if c in adjacent):return True
     return any(city in PATTERNS and re.search(PATTERNS[city],location,re.I)
@@ -35,9 +35,23 @@ def priority(job):
 
 def blocker(job,profile,question='',form=''):
     """A required move overrides an otherwise remote listing. Optional moves do not."""
-    if not profile.get('remote_only',True):return ''
     location=job.get('location') or ''
-    remote_option=re.search(r'\bor remote\b|\bremote (?:or|and|option)\b|\bfully remote\b',location,re.I)
+    title=job.get('title') or ''
+    if not allowed_office(job,profile):
+        us_scope=r'\b(?:united states|usa|u\.?s\.?|north america|namer|amer|americas|worldwide|global|anywhere|massachusetts|boston)\b'
+        other_scope=r'\b(?:emea|apac|latam|europe|eu|uk|united kingdom|canada|romania|sweden|italy|india|australia|new zealand|singapore|japan|germany|france|poland|portugal|spain|ireland|bulgaria|netherlands|brazil|mexico|costa rica|south korea|south africa)\b'
+        title_scope=re.search(r'(?:\(| - )(UK|EU|EMEA|APAC|Canada|India|Australia)\)?\s*$',title,re.I)
+        scope=location+(' '+title_scope[1] if title_scope else '')
+        if profile.get('country','United States')=='United States' and re.search(other_scope,scope,re.I) and not re.search(us_scope,scope,re.I):
+            return 'The listed hiring locations are outside the United States.'
+        # Only match unambiguous single-market labels. Never reject a mixed
+        # location list solely because one option is outside the US.
+        if profile.get('country','United States')=='United States' and re.fullmatch(
+                r'(?:(?:remote|hybrid|on[- ]?site)\W+)?(?:toronto|bucharest|bengaluru|bangalore|milan|stockholm|sydney|london|dublin|barcelona|hyderabad|mumbai|vancouver,? bc|montreal|new delhi)(?:,? karnataka)?(?:\W+(?:remote|hybrid|on[- ]?site)\W*)?',
+                location.strip(),re.I):
+            return 'The only hiring location is outside the United States.'
+    if not profile.get('remote_only',True):return ''
+    remote_option=re.search(r'\bor remote\b|\bremote (?:or|and|option)\b|\bfully remote\b|\bremote[\s:·,(–-]+(?:in )?(?:the )?(?:us|usa|united states|north america|worldwide)\b|\b(?:us|united states) remote\b',location,re.I)
     reason='Required relocation or office attendance outside your approved areas.'
     for text in (job.get('description') or '',form):
         for sentence in re.split(r'(?<=[.!?])\s+|\n',text):
@@ -48,9 +62,9 @@ def blocker(job,profile,question='',form=''):
                 if allowed_office({'location':dest},profile):continue
                 if not re.search(r'\bto (?!relocate|move|commute|work|be)\w+',dest,re.I) and allowed_office(job,profile):continue
                 return reason
-    if allowed_office(job,profile) or remote_option:return ''
+    if allowed_office(job,profile) or remote_option or re.search(r'\boptional\b',location,re.I):return ''
     if re.search(r'\b(?:hybrid|on[- ]?site|in[- ]office)\b',location,re.I) and not re.search(r'\boptional\b',location,re.I):return reason
-    if job.get('requirements',{}).get('remote')=='no':return reason
+    if isinstance(job.get('requirements'),dict) and job['requirements'].get('remote')=='no':return reason
     if re.search(r'\b(?:relocate|move to|in.office|hybrid|work.{0,65}office)\b',question,re.I):
         if not allowed_office({'location':question},profile) and not re.search(r'\boptional\b|\bremote\b',question+' '+location,re.I):return reason
     return ''

@@ -33,3 +33,10 @@ grader without adding points to existing scores.
 [research.py](research.py) uses a ten-slot keyword rotation with five AI, four
 data and one software search. These are query slots, not quotas for applications.
 Employer feeds still supply all eligible specialties.
+
+The location filter runs before discovery saves a new role, including automated
+email and research imports. It also runs during grading and before application.
+An explicit U.S. remote option can keep a multi-location posting eligible.
+Country restrictions, known single foreign markets and mandatory relocation
+can disqualify a posting. Location data alone cannot prove that a city-only
+listing allows remote work. Ambiguous cases still need eligibility review.
