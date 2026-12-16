@@ -58,7 +58,11 @@ try{
  await expect(page.getByRole('heading',{name:'Your search at a glance'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Pipeline',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'Today’s usage'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Running now'})).toBeVisible();
- await expect(page.locator('.running-now li')).toHaveText(['Applying · Example Co','Grading · Sample Company × 2']);
+ await expect(page.locator('.run-live')).toHaveText('3 active');
+ await expect(page.locator('.running-now li strong')).toHaveText(['Applying','Grading']);
+ await expect(page.locator('.run-detail')).toHaveText(['Example Co','Sample Company × 2']);
+ const aligned=async()=>expect(await page.locator('.run-icon').evaluateAll(items=>new Set(items.map(el=>el.getBoundingClientRect().left)).size)).toBe(1);
+ await aligned();
  await expect(page.locator('.overview-usage dd')).toHaveText(['0 / ∞','0 / ∞','0 / ∞']);
  await expect(page.getByText('What is waiting',{exact:true})).toHaveCount(0);
  await expect(page.locator('.overview-usage dt')).toHaveText(['Grading','Application attempts','Confirmed applications']);
@@ -100,7 +104,7 @@ try{
  await page.getByRole('link',{name:/^Today/}).click();await page.setViewportSize({width:390,height:844});
  await expect.poll(()=>page.locator('aside').first().evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
  await expect(page.locator('.overview-usage dt')).toHaveCount(3);
- await page.screenshot({path:path.join(directory,'today-mobile.png'),fullPage:true});
+ await aligned();await page.screenshot({path:path.join(directory,'today-mobile.png'),fullPage:true});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect(errors).toEqual([]);console.log('Overview, retired controls, call reminders, professional email and mobile layout passed. Artifacts: '+directory);
 }catch(e){console.error(output);throw e}finally{await browser?.close();server.kill('SIGTERM')}

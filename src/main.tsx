@@ -97,17 +97,30 @@ const activityLabels:Record<string,string>={
 };
 
 function RunningNow({worker,online}:{worker:Row,online:boolean}){
-  const tasks=new Map<string,number>();
-  for(const lane of worker.lanes||[]){
-    const label=activityLabels[lane.kind]||pretty(lane.kind);
-    const name=lane.company?label+' · '+lane.company:label;
-    tasks.set(name,(tasks.get(name)||0)+1);
+  const groups=new Map<string,Row[]>();
+  const lanes:Row[]=worker.lanes||[];
+  for(const lane of lanes){
+    const group=groups.get(lane.kind)||[];
+    group.push(lane);
+    groups.set(lane.kind,group);
   }
+  const icons:Record<string,typeof Activity>={apply:BriefcaseBusiness,evaluate:SlidersHorizontal,scan:Search,import:Download,mail:Inbox,posting_check:CheckCircle2,company_board:Search,answer:FileText};
   return <section className="panel overview-panel running-now">
-    <h3>Running now</h3>
-    {!online?<p className="helper">Live activity unavailable.</p>:tasks.size?
-      <ul>{Array.from(tasks,([name,count])=><li key={name}>{name}{count>1?' × '+count:''}</li>)}</ul>:
-      <p className="helper">Nothing running right now.</p>}
+    <div className="run-heading"><h3>Running now</h3>
+      <span className={online&&lanes.length?'run-live':''}><Activity size={15} aria-hidden/>{!online?'Unavailable':lanes.length?lanes.length+' active':'Idle'}</span>
+    </div>
+    {online&&lanes.length?<ul>{Array.from(groups,([kind,items])=>{
+      const Icon=icons[kind]||Activity;
+      const names=new Map<string,number>();
+      for(const item of items)if(item.company)names.set(item.company,(names.get(item.company)||0)+1);
+      const details=Array.from(names,([name,n])=>n>1?name+' × '+n:name).join(', ');
+      return <li key={kind}>
+        <span className="run-icon"><Icon size={17} aria-hidden/></span>
+        <strong>{activityLabels[kind]||pretty(kind)}</strong>
+        <span className="run-detail">{details||({scan:'Job boards',mail:'Inbox',questions:'Saved answers',import:'Job listings'} as Record<string,string>)[kind]||'Background task'}</span>
+        <span className="run-count">{items.length} {items.length===1?'task':'tasks'}</span>
+      </li>
+    })}</ul>:<p className="helper">{online?'Nothing running right now.':'Live activity unavailable.'}</p>}
   </section>
 }
 
