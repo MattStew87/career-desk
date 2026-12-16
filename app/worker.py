@@ -234,6 +234,12 @@ class Worker:
                 if run['kind']=='apply':
                     job=self.store.job(run['job_id'])
                     from .experience_policy import exclusion,skip
+                    from .location_policy import blocker
+                    resolution=self.store.get('question_resolution:'+job['id']) or {}
+                    question=resolution.get('question','') if resolution.get('answer','').lower()=='no' else ''
+                    reason=blocker(job,self.store.get('profile',{}),question)
+                    if reason and not delayed and skip(self.store,job,reason,policy='location'):
+                        self.store.finish(run['id'],'cancelled',reason);continue
                     experience_reason=exclusion(job)
                     if experience_reason and skip(self.store,job,experience_reason):
                         self.store.finish(run['id'],'cancelled',experience_reason);continue

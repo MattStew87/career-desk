@@ -11,7 +11,7 @@ from test_workflow import fit_result
  ('Washington, DC · Hybrid',True),('Washington, District of Columbia',True),
  ('Washington D.C. On-site',True),('Boston, UK · Hybrid',False),
  ('Seattle, Washington · Hybrid',False),('Washington · On-site',False),
- ('Arlington, VA · Hybrid',False),('New York, NY · Hybrid',False),
+ ('Arlington, VA · Hybrid',True),('New York, NY · Hybrid',False),
  ('Massachusetts · Hybrid',False),('',False),
 ])
 def test_explicit_office_cities_only(location,allowed):

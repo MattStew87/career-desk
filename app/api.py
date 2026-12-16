@@ -347,7 +347,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         job['posting_check']=store.one('SELECT state,reason,checked_at,next_check,evidence FROM posting_check WHERE job_id=?',(jid,))
         if job['posting_check']:job['posting_check']['evidence']=json.loads(job['posting_check']['evidence'])
         job['tasks']=store.rows("SELECT * FROM task WHERE job_id=? AND state='open' ORDER BY priority,created_at",(jid,))
-        for task in job['tasks']: task['details']=json.loads(task['details'])
+        from .answer_search.groups import peers
+        for task in job['tasks']:
+            task['details']=json.loads(task['details'])
+            if task['kind']=='browser' and task['details'].get('question'):
+                task['related']=peers(store,task['id'])
         job['submission_evidence']=next((e for e in job['events'] if e['kind'] in ('submission_observation','submitted')),None)
         job['workflow_group']=store.one(f'SELECT {workflow.GROUP_SQL} name FROM job j WHERE j.id=?',(jid,))['name']
         attempt=store.one("SELECT max(created_at) stamp FROM event WHERE job_id=? AND kind='submitting'",(jid,))
@@ -420,6 +424,16 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         else: raise HTTPException(404)
         return {'ok':True}
 
+    @app.post('/api/answers/search')
+    async def answer_search(body:dict):
+        from .answer_search.ranking import rank
+        query=str(body.get('query','')).strip()[:300]
+        if not query:return []
+        rows=store.rows("SELECT a.* FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')<>'superseded'")
+        facts=[{'text':r['question']+'\nAnswer: '+r['answer']} for r in rows]
+        ranked=await asyncio.to_thread(rank,query,facts,[0]*len(rows),knowledge.terms(query))
+        return [rows[i]['id'] for score,i,_ in ranked if score>=20]
+
     @app.post('/api/answers')
     async def answer(body:dict):
         question=str(body.get('question','')).strip();value=str(body.get('answer','')).strip()
@@ -457,7 +471,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
 
     @app.post('/api/tasks/{tid}/answer')
     async def task_answer(tid:str,body:dict):
-        return workflow.queue_answer(store,tid,body.get('answer',''),body.get('question',''))
+        return workflow.queue_answer(store,tid,body.get('answer',''),body.get('question',''),related=body.get('related',[]))
 
     @app.post('/api/tasks/{tid}/clarify')
     async def task_clarify(tid:str,body:dict):

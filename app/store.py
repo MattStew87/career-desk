@@ -200,7 +200,7 @@ class Store:
             mode=json.loads(mode_row['value']) if mode_row else {}
             drain_args=()
             if mode.get('enabled'):
-                scope+=" AND (kind IN ('mail','posting_check') OR (kind IN ('apply','answer') AND job_id IN (SELECT value FROM json_each(?))))"
+                scope+=" AND (kind IN ('mail','posting_check','answer') OR (kind='apply' AND job_id IN (SELECT value FROM json_each(?))))"
                 drain_args=(dump(mode.get('job_ids',[])) if not mode.get('completed_at') else '[]',)
             prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
             if not prefs or json.loads(prefs['value']).get('paused',True):scope+=" AND kind NOT IN ('company_board','contact_email')"

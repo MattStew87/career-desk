@@ -19,6 +19,12 @@ contact_email.save(s,p,{'address':'ada@example.org','source_url':'https://exampl
 s.execute('INSERT INTO outreach_draft VALUES(?,?,?,?)',(p,j,'Hello Ada, I would like to discuss this role.',now()))
 s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('call-message','call-thread','recruiter@example.org','Call with Example Recruiter','A short introductory call.',now(),j,'interview','{}',1))
 s.task('interview','Call with Example Recruiter','Discuss role',j,due=now()+86400,details={'message_id':'call-message'})
+from app.answers import save_clean
+save_clean(s,'Would you relocate outside approved areas where only remote work is acceptable?','No')
+for title in ('First role','Second role'):
+ role,_=s.upsert_job({'company':'Sample Company','title':title,'status':'needs_you','location':'Remote'})
+ s.task('browser','Answer needed','',role,details={'question':'Have you used a hosted repository?'})
+s.set('application_drain',{'enabled':True,'completed_at':1})
 s.set('fixture_job',j);s.set('fixture_person',p)
 `,directory]);
 const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
@@ -45,6 +51,17 @@ try{
  await page.getByRole('link',{name:'View applications →'}).click();await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
  await expect(page.getByText('Why this role',{exact:true})).toHaveCount(0);await expect(page.getByText('Details to know',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Archive',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.getByRole('button').filter({hasText:'First role'}).first().click();
+ await page.getByText('Review affected roles').click();
+ await expect(page.getByText('Second role · Remote',{exact:true})).toBeVisible();
+ await page.getByRole('checkbox',{name:/Use this answer/}).check();
+ await page.getByPlaceholder(/Write naturally/).fill('No');
+ await page.getByRole('button',{name:'Answer and continue'}).click();
+ await expect(page.getByPlaceholder(/Write naturally/)).toHaveCount(0,{timeout:12000});
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.goto(url+'/#settings/answers');
+ await page.getByLabel('Search saved answers').fill('move to Austin');
+ await expect(page.locator('.answer-item strong').filter({hasText:'relocate outside'})).toBeVisible();
  await page.getByRole('link',{name:'Messages',exact:true}).click();await expect(page.getByRole('heading',{name:'Calls & follow-ups'})).toBeVisible();await expect(page.getByText('Call with Example Recruiter',{exact:true}).first()).toBeVisible();
  await page.getByRole('link',{name:'People',exact:true}).click();
  await page.getByRole('button').filter({hasText:'Ada Example'}).first().click();

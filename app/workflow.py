@@ -134,16 +134,20 @@ async def clean_answer(ai,question,value,job_id=None):
     return cleaned.strip()
 
 
-def queue_answer(store,task_id,answer,question):
+def queue_answer(store,task_id,answer,question,*,related=None):
+    from .answer_search.groups import peers
+    if related and (not isinstance(related,list) or not set(related)<={r['id'] for r in peers(store,task_id)}):
+        raise ValueError('Related questions changed. Refresh before answering.')
     task,details,job,saved,value=validate_answer(store,task_id,answer,question)
-    if details.get('options'):
-        return answer_and_continue(store,task_id,answer,question)
+    if details.get('options') or value.lower().rstrip('.!') in ('yes','no'):
+        if not details.get('options'):answer=value.rstrip('.!').capitalize()
+        return answer_and_continue(store,task_id,answer,question,related=related)
     prior=details.get('answer_submission',{})
     if prior.get('state')=='queued':
         if prior.get('value')==value:return {'ok':True,'preparing':True,'message':'Answer saved; preparing in the background.'}
         raise ValueError('Your saved answer is already being prepared')
     token=uid();stamp=now()
-    details['answer_submission']={'token':token,'value':value,'question':saved,'state':'queued'}
+    details['answer_submission']={'token':token,'related':related or [],'value':value,'question':saved,'state':'queued'}
     with store.connect(True) as c:
         c.execute("UPDATE task SET details=?,updated_at=? WHERE id=? AND state='open'",(dump(details),stamp,task_id))
         c.execute("UPDATE run SET state='cancelled' WHERE job_id=? AND kind='apply' AND state='queued'",(job['id'],))
@@ -183,15 +187,44 @@ async def prepare_answer(store,ai,task_id,answer,question):
     current=validate_answer(store,task_id,answer,question)
     if current[1].get('options')!=details.get('options'):
         raise ValueError('The question changed while your answer was being prepared. Refresh before answering.')
-    return answer_and_continue(store,task_id,cleaned.strip(),question,original_answer=value)
+    return answer_and_continue(store,task_id,cleaned.strip(),question,original_answer=value,related=details.get('answer_submission',{}).get('related',[]))
 
 
-def answer_and_continue(store,task_id,answer,question,*,original_answer=None):
+def finish_answer(store,task,job):
+    # A completed or restricted batch never gains new application work.
+    batch=store.get('application_drain',{})
+    if batch.get('enabled') and (batch.get('completed_at') or job['id'] not in batch.get('job_ids',[])):
+        with store.connect(True) as c:
+            changed=c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE id=? AND state='open'",(now(),now(),task['id']))
+            if changed.rowcount!=1:raise ValueError('Question already resolved')
+            c.execute("""UPDATE job SET status='matched',updated_at=? WHERE id=? AND status='needs_you'
+                AND archived=0 AND submission_state='none' AND NOT EXISTS
+                (SELECT 1 FROM task WHERE job_id=? AND state='open' AND kind IN ('browser','review','resume_review','submission_uncertain'))""",
+                (now(),job['id'],job['id']))
+        return {'message':'Answer saved. Application batch unchanged.'}
+    return queue_application(store,job['id'])
+
+
+def answer_and_continue(store,task_id,answer,question,*,original_answer=None,related=None):
     task,details,job,saved,value=validate_answer(store,task_id,answer,question)
     from .answers import save_clean
-    save_clean(store,saved,value)
-    result=queue_application(store,job['id'])
+    from .answer_search.groups import peers
+    targets={r['id'] for r in peers(store,task_id)}.intersection(related) if related else set()
+    aid=save_clean(store,saved,value)
+    store.set('question_resolution:'+job['id'],dict(question=saved,answer=value,sources=['answer:'+aid]))
+    result=finish_answer(store,task,job)
     from .knowledge import refresh_reviews
-    refresh_reviews(store,saved+' '+value,exclude=job['id'])
-    store.event('answer','Answer saved; application queued to continue',job['id'],{'question':saved,'answer':value,**({'original_answer':original_answer} if original_answer is not None else {})})
+    if not store.get('application_drain',{}).get('enabled'):refresh_reviews(store,saved+' '+value,exclude=job['id'])
+    store.event('answer','Answer saved',job['id'],{'question':saved,'answer':value,**({'original_answer':original_answer} if original_answer is not None else {})})
+    for tid in targets:
+        row=store.one("SELECT details FROM task WHERE id=? AND state='open'",(tid,))
+        if not row:continue
+        sibling=json.loads(row['details'])
+        if sibling.get('answer_submission'):continue
+        try:
+            other_task,_,other,q,_=validate_answer(store,tid,answer,sibling['question'])
+        except ValueError:continue
+        store.set('question_resolution:'+other['id'],dict(question=q,answer=value,sources=['answer:'+aid]))
+        finish_answer(store,other_task,other)
+        store.event('answer','Shared answer confirmed by user',other['id'],{'question':q,'answer':value})
     return {'ok':True,**result}

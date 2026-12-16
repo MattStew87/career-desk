@@ -79,3 +79,15 @@ The company becomes not_found if it has no remaining registration. A distinct
 employer board link in a saved job or lead can reopen the check. Repeated roles
 on the same board do not. Weekly expansion skips retired addresses. A site that
 silently returns a successful but stale page may still require manual review.
+
+## Project map
+
+- [Backend](app/README.md) covers evidence, discovery, applications and worker boundaries.
+- [Answer search](app/answer_search/README.md) explains matching, answer reuse and safeguards.
+- [Dashboard](src/README.md) maps the interface to the API.
+- [Tests](tests/README.md) describes the local verification workflow.
+- [Tools](tools/README.md) covers the local model installer and research browser.
+
+After installing the Python dependencies, run `.venv/bin/python tools/install_answer_model.py`
+before starting the service to enable local semantic ranking. Without the assets,
+keyword, full-text and rule matching still work.

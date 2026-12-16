@@ -41,9 +41,9 @@ def exclusion(job):
     requirements=required_years(job)
     return requirements[0]['reason'] if requirements else None
 
-def skip(store,job,reason):
+def skip(store,job,reason,*,policy='experience'):
     from .store import dump,now
-    fit={**job['fit'],'decision':'skip','summary':reason,'experience_policy':'required-years-v1'}
+    fit={**job['fit'],'decision':'skip','summary':reason,policy+'_policy':'required-years-v1' if policy=='experience' else 'office-areas-v1'}
     with store.connect(True) as c:
         changed=c.execute("UPDATE job SET status='skipped',fit=?,updated_at=? WHERE id=? AND submission_state='none' AND archived=0 AND status IN ('review','matched','queued','needs_you','saved','discovered')",(dump(fit),now(),job['id'])).rowcount
         if not changed:return False
@@ -51,7 +51,7 @@ def skip(store,job,reason):
         c.execute("UPDATE research_run SET state='cancelled',updated_at=? WHERE job_id=? AND state IN ('queued','waiting')",(now(),job['id']))
         c.execute("UPDATE networking_job SET state='released',reason=?,released_at=?,updated_at=? WHERE job_id=? AND state NOT IN ('released','no_contact')",('Stopped because this job was skipped. '+reason,now(),now(),job['id']))
         c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind IN ('review','browser','networking') AND state='open'",(now(),now(),job['id']))
-    store.event('experience_policy_skip',reason,job['id'])
+    store.event(policy+'_policy_skip',reason,job['id'])
     return True
 
 

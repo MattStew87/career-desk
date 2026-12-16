@@ -1,0 +1,40 @@
+# Answer search and reuse
+
+[knowledge.py](../knowledge.py) builds evidence from approved résumé slots, profile
+fields, ready answers and verified facts. It excludes superseded answers and separates
+permissions. Prior form responses are scoped to the current job and cannot alone
+authorize automatic resolution of a waiting question.
+
+## Ranking
+
+[ranking.py](ranking.py) combines token overlap, in-memory SQLite FTS5 ranking,
+topic tags and cosine similarity using a local quantized MiniLM encoder. Exact
+questions and explicit scope rules receive priority. Results preserve source IDs,
+with space reserved for independent evidence. The focused search returns at most
+14 excerpts and 6,500 characters. Rank is relevance, not confidence in an answer.
+The encoder uses the first 256 tokens of each excerpt. Vector and text caches are
+bounded and process-local. Restart after installing the model or to clear caches.
+No private text goes to the model download host. Answer drafting still uses the
+configured application provider.
+
+## Decisions
+
+- [rules.py](rules.py) handles narrowly phrased binary questions with explicit
+  supporting facts. Ambiguous wording goes to the normal evidence path.
+  Citizenship alone cannot establish permanent residence.
+- [groups.py](groups.py) compares open questions within one employer, checks
+  options and excludes sensitive or role-dependent wording. Sharing requires
+  explicit selection. The server rechecks peers after answer cleanup.
+- [workflow.py](../workflow.py) saves binary answers immediately. Longer typed
+  answers use one cleanup task. Saving an answer outside a running batch cannot
+  expand that batch. Submission still requires the normal worker gates.
+- [location_policy.py](../location_policy.py) checks posted arrangements, explicit
+  relocation requirements and declined office questions. Review ambiguous
+  destinations separately. A remote option can coexist with optional relocation.
+
+## Verification
+
+Run the [answer tests](../../tests/README.md) with the encoder installed. Compare
+top-three evidence against known source facts while withholding prior role answers.
+Check abstention separately with conflicting evidence, different countries and
+permission changes. Never use a high similarity score as submission approval.

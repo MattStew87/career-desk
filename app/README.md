@@ -1,0 +1,22 @@
+# Career Desk backend
+
+Start at [api.py](api.py) for dashboard requests and [store.py](store.py) for
+SQLite tables, snapshots and queue claims. [worker.py](worker.py) owns the
+persistent lanes and respects pause, provider and application batch controls.
+
+## Follow a role
+
+1. [discovery.py](discovery.py) reads job sources. [company_boards.py](company_boards.py)
+   validates employer feeds. [posting_health.py](posting_health.py) checks individual roles.
+2. [matching.py](matching.py) evaluates eligibility and fit. [location_policy.py](location_policy.py)
+   treats the selected office cities as local areas. Neighbor names require a state
+   qualifier. Check the explicit list there before expanding regional coverage.
+3. [networking.py](networking.py) handles contact research and referral holds.
+   [browser.py](browser.py) checks eligibility before actions and reserves a final
+   submission separately from recording a receipt.
+4. [workflow.py](workflow.py) validates answers. [Answer search](answer_search/README.md)
+   supplies evidence. [mail.py](mail.py) handles mailbox integration.
+
+The private data directory contains the database, profile, documents and evidence.
+Keep personal facts in the private answer bank. Use SQLite backup before bulk
+changes and restore only with writers stopped. Never run a second worker on live data.
