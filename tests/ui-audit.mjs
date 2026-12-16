@@ -82,11 +82,20 @@ try{
  await page.screenshot({path:path.join(directory,'contact.png'),fullPage:true});
 
  await page.evaluate(()=>{location.hash='settings/sources'});
+ const counts=page.locator('.source-toolbar h3');
+ await expect(counts).toHaveText('2 sources · 1 enabled · 1 disabled');
  await expect(page.locator('.source-list strong')).toHaveCount(2);
  await expect(page.getByText(/Company board checks/i)).toHaveCount(0);
  await page.getByLabel('Search sources',{exact:true}).fill('beta');
  await expect(page.locator('.source-list strong')).toHaveText(['Beta Labs']);
- await expect(page.locator('.source-list input')).not.toBeChecked();
+ const toggle=page.locator('.source-list input');
+ await expect(toggle).not.toBeChecked();
+ await expect(counts).toHaveText('1 match · 0 enabled · 1 disabled');
+ await toggle.check();
+ await expect(toggle).toBeEnabled();
+ await expect(counts).toHaveText('1 match · 1 enabled · 0 disabled');
+ await page.getByLabel('Search sources',{exact:true}).fill('');
+ await expect(counts).toHaveText('2 sources · 2 enabled · 0 disabled');
 
  const routes=['today','applications','messages','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/review','settings/sources','settings/networking','settings/answers','settings/usage'];
  for(const width of [1440,390]){
