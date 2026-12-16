@@ -314,3 +314,64 @@ async def test_indeed_login_evidence(tmp_path,text,menu,expected):
  browser=GuardedBrowser(tmp_path,{})
  browser.read=AsyncMock(return_value={'url':SITES['indeed'],'status':200,'text':text,'job_data':{'account_menu':menu}})
  assert (await browser.check('indeed'))['state']==expected
+
+@pytest.mark.parametrize('code,text,expected',[
+ (401,'','sign_in_needed'),(403,'','access_denied'),(429,'','rate_limited'),
+ (403,'Verify you are human','verification_needed'),(503,'','unavailable'),
+ (200,'Unusual activity detected','verification_needed')])
+def test_browser_distinguishes_access_errors(code,text,expected):
+ from app.research_access import access_error,connection_state
+ assert connection_state(access_error(code,text))==expected
+ assert not access_error(200,'Jobs\nExperience with CAPTCHA, fraud prevention and security verification')
+
+
+@pytest.mark.asyncio
+async def test_reuse_fresh_research_results_without_advancing_time(store):
+ client=SimpleNamespace(call=AsyncMock())
+ research=Research(store,None,Telegram(store),client)
+ result={'mode':'research','connections':[{'site':site,'state':'connected','reason':''} for site in ('indeed','linkedin')]}
+ research.record_check(result)
+ before=store.get('research_checked_at')
+ assert len(await research.connection_snapshot())==2
+ client.call.assert_not_called()
+ assert store.get('research_checked_at')==before
+ store.execute('UPDATE research_connection SET last_checked=0')
+ client.call.return_value=result
+ await research.connection_snapshot()
+ client.call.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_restricted_board_does_not_stop_other_board(store):
+ from app.research_access import ResearchUnavailable
+ research=Research(store,None,Telegram(store))
+ store.set('profile',{'nonremote_locations':['Boston, MA','Washington, DC']})
+ research.record_check({'mode':'research','connections':[{'site':site,'state':'connected','reason':''} for site in ('indeed','linkedin')]})
+ seen=[]
+ async def read(url):
+  seen.append(url)
+  if 'linkedin.com' in url:raise ResearchUnavailable('Rate limited (HTTP 429)')
+  return {'links':[]}
+ with pytest.raises(ResearchUnavailable,match='linkedin: Rate limited'):
+  await research.discover(read,{'indeed','linkedin'})
+ assert sum('linkedin.com' in url for url in seen)==1
+ assert sum('indeed.com' in url for url in seen)==3
+ assert store.one("SELECT state FROM research_connection WHERE site='linkedin'")['state']=='rate_limited'
+ assert store.one("SELECT state FROM research_connection WHERE site='indeed'")['state']=='connected'
+
+
+@pytest.mark.asyncio
+async def test_cooldown_prevents_repeat_requests_for_same_site(tmp_path,monkeypatch):
+ from app import research_access as access
+ browser=access.GuardedBrowser(tmp_path,{})
+ from unittest.mock import Mock
+ page=Mock(goto=AsyncMock(return_value=SimpleNamespace(status=429,headers={'retry-after':'1800'})),
+     wait_for_timeout=AsyncMock(),locator=lambda _:SimpleNamespace(inner_text=AsyncMock(return_value='')),close=AsyncMock())
+ browser.context=SimpleNamespace(new_page=AsyncMock(return_value=page))
+ browser.auth_blocked=set()
+ monkeypatch.setattr(access,'public_url',AsyncMock())
+ for _ in range(2):
+  assert (await browser.check('indeed'))['state']=='rate_limited'
+ page.goto.assert_awaited_once()
+ assert (await browser.check('linkedin'))['state']=='rate_limited'
+ assert page.goto.await_count==2

@@ -102,7 +102,7 @@ class Telegram:
                   f'{groups.get("agent_issue",0)} agent issues · {groups.get("unconfirmed",0)} submissions unconfirmed\n'
                   'Open the dashboard for details.')
             from .networking import settings
-            issues=self.store.rows("SELECT site FROM research_connection WHERE state IN ('sign_in_needed','verification_needed','unavailable')")
+            issues=self.store.rows("SELECT site FROM research_connection WHERE state IN ('sign_in_needed','verification_needed','unavailable','access_denied','rate_limited')")
             holds=self.store.one("SELECT count(*) n FROM networking_job WHERE state='held'")['n']
             text+=f'\n{holds} applications on referral hold'
             if issues:text+='\nResearch access needs attention: '+', '.join(x['site'] for x in issues)

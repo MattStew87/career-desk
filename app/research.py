@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import quote,urlsplit,parse_qs
 from . import networking as n
 from .store import now,uid,dump
-from .research_access import ResearchClient,ResearchUnavailable,board_host
+from .research_access import ResearchClient,ResearchUnavailable,board_host,connection_state
 from .providers import object_schema,STR
 
 CONTACT_SCHEMA=object_schema({'contacts':{'type':'array','items':object_schema({**{k:STR for k in ('name','role','company','url','reason','angle','quote')},'hiring_manager_evidence':STR,'priority':{'type':'integer','minimum':1,'maximum':5}})}})
@@ -29,6 +29,7 @@ class Research:
         async with self.lock:
             try:result=await self.client.call('check',resume=resume)
             except ResearchUnavailable as e:
+                self.store.set('research_checked_at',now())
                 self.store.set('research_error',str(e));return {'mode':'unavailable','connections':[]}
             return self.record_check(result,resume)
     def record_check(self,result,resume=False):
@@ -49,7 +50,11 @@ class Research:
             if state=='connected':
                 self.store.execute("UPDATE delivery SET state='suppressed' WHERE state='queued' AND dedup_key LIKE ?",('research-auth:'+site+':%',))
         if (resume or recovered) and any(x['state']=='connected' for x in result.get('connections',[])):
-            self.store.execute("UPDATE research_run SET state='queued',available_at=? WHERE state='waiting'",(now(),))
+            self.store.execute("""UPDATE research_run SET state='queued',available_at=?
+                WHERE state='waiting' AND (run_key NOT LIKE 'jobs:%' OR
+                (attempts<3 AND (error NOT LIKE 'Discovery restriction:%'
+                OR (instr(error,'indeed:')>0 AND ?) OR (instr(error,'linkedin:')>0 AND ?))))""",
+                (now(),int('indeed' in recovered),int('linkedin' in recovered)))
             for run in self.store.rows("SELECT id,kind,job_id,payload,error,attempts FROM run WHERE kind IN ('import','apply') AND state='waiting' AND error LIKE 'Research access:%'"):
                 if run['kind']=='import':
                     from .job_import import recoverable_import_site
@@ -91,7 +96,8 @@ class Research:
             try:
                 if not self.store.get('networking_installed',False):await asyncio.sleep(5);continue
                 self.schedule()
-                if now()-self.store.get('research_checked_at',0)>3600:await self.check()
+                restricted=self.store.one("SELECT 1 FROM research_connection WHERE state IN ('access_denied','rate_limited','unavailable','verification_needed')")
+                if now()-self.store.get('research_checked_at',0)>(900 if restricted else 3600):await self.check()
                 run=self.next_run()
                 if run:
                     async with self.lock:await self.perform(run)
@@ -121,6 +127,14 @@ class Research:
                 if self.store.get('research_browser_mode','manual')!='research':return None
                 c.execute("UPDATE research_run SET state='running',attempts=attempts+1,updated_at=? WHERE id=?",(now(),r['id']))
                 return r
+    async def connection_snapshot(self):
+        # Only explicit checks and live probes may advance the verification time.
+        rows=self.store.rows('SELECT site,state,last_checked FROM research_connection')
+        if {r['site'] for r in rows}=={'linkedin','indeed'} and all(now()-(r['last_checked'] or 0)<900 for r in rows):
+            return rows
+        result=await self.client.call('check',resume=False)
+        return self.record_check(result).get('connections',[])
+
     async def perform(self,run):
         s=n.settings(self.store);job=self.store.job(run['job_id']) if run['job_id'] else None
         if job and n.referral_label(self.store,job):
@@ -137,9 +151,7 @@ class Research:
             self.store.execute('UPDATE research_run SET pages=pages+1 WHERE id=?',(run['id'],))
             return await self.client.call('read',url=url)
         async def execute():
-            check=await self.client.call('check',resume=False)
-            self.record_check(check)
-            connected={x['site'] for x in check.get('connections',[]) if x['state']=='connected'}
+            connected={x['site'] for x in await self.connection_snapshot() if x['state']=='connected'}
             if discovery:
                 if not connected:raise ResearchUnavailable('Sign-in or verification is needed; use the global sign-in check')
                 return await self.discover(read,connected)
@@ -235,7 +247,6 @@ class Research:
             state='waiting' if blocked else 'failed' if isinstance(e,ResearchUnavailable) else 'queued' if run['attempts']<2 else 'failed'
             self.store.execute('UPDATE research_run SET state=?,error=?,available_at=?,updated_at=? WHERE id=?',(state,msg,now()+60*(run['attempts']+1),now(),run['id']))
             if job:self.store.execute("UPDATE networking_job SET state='blocked',reason=?,updated_at=? WHERE job_id=? AND state<>'released'",(msg,now(),job['id']))
-            self.store.set('research_checked_at',0)
         finally:
             self.store.execute('UPDATE research_run SET seconds=seconds+? WHERE id=?',(max(0,now()-started),run['id']))
     async def discover(self,read,connected):
@@ -250,18 +261,35 @@ class Research:
             if 'linkedin' in connected:urls.append('https://www.linkedin.com/jobs/search/?keywords='+quote(focus)+'&location='+quote(city))
             if 'indeed' in connected:urls.append('https://www.indeed.com/jobs?q='+quote(focus)+'&l='+quote(city))
         seen=set()
+        blocked=set()
+        failures=[]
+        async def fetch(url,site):
+            try:return await read(url)
+            except ResearchUnavailable as exc:
+                if 'page limit' in str(exc).lower():raise
+                blocked.add(site)
+                failures.append(site+': '+str(exc)[:130])
+                state=connection_state(str(exc))
+                if state!='unavailable' or str(exc).startswith('Site unavailable'):
+                    self.store.execute('UPDATE research_connection SET state=?,reason=?,last_checked=? WHERE site=?',
+                        (state,str(exc)[:150],now(),site))
+                return None
         for url in urls:
+            site='indeed' if 'indeed.com' in urlsplit(url).hostname else 'linkedin'
+            if site in blocked:continue
             site_seen=0
-            listing=await read(url)
+            listing=await fetch(url,site)
+            if listing is None:continue
             for link in listing['links']:
                 from .job_links import posting_url,board_job_key
                 try:u=posting_url(link['url'])
                 except ValueError:continue
                 if ML_TITLE.search(link.get('label','').split('\n')[0]):continue
-                if not board_job_key(u) or u in seen:continue
+                if not (board_job_key(u) or '').startswith(site+':') or u in seen:continue
                 if site_seen>=max(1,8//len(urls)):break
                 seen.add(u);site_seen+=1
-                posting=await read(u)
+                posting=await fetch(u,site)
+                if posting is None:break
                 self.store.execute('INSERT INTO research_listing(url,title,source,checked_at) VALUES(?,?,?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title,checked_at=excluded.checked_at',(u,posting['title'],urlsplit(u).hostname,now()))
                 from .job_import import import_posting
                 try:
@@ -269,4 +297,6 @@ class Research:
                 except (ValueError,httpx.HTTPError,ResearchUnavailable) as exc:
                     # Keep unresolved listings visible without dropping the rest of the search.
                     self.store.execute("UPDATE research_listing SET state='needs_external_link' WHERE url=?",(u,))
+        if failures:
+            raise ResearchUnavailable('Discovery restriction: '+'; '.join(failures))
         return []

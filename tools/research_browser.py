@@ -227,7 +227,7 @@ def create_app():
                     scope=application_scope(str(body.get('url','')))
                     if not scope: raise ValueError('A specific job-board posting is required')
                     check=await mode['guard'].check(scope.site)
-                    if check['state']!='connected':raise ValueError('Sign in through the shared browser before applying')
+                    if check['state']!='connected':raise ValueError(check['reason'] or 'The account could not be verified')
                     async with mode['guard'].lock:
                         return scoped_state(await mode['guard'].context.storage_state(),scope.site)
                 if action == 'read' and mode['guard']:

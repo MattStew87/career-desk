@@ -77,3 +77,14 @@ reason in the run history. It does not invalidate the account session. Only
 recognized browser access problems on the relevant board can resume after
 reconnection, with three attempts total per import. See
 `tests/test_job_alert_import.py` for reconnect and failure cases.
+
+### Browser access failures
+
+Research reuses account checks for 15 minutes. Explicit connection checks still
+consult the browser. A 403 or 429 pauses reads on that board in the current
+browser session for 15 minutes or a longer numeric Retry-After. A successful
+probe is required to show connected again. The other board can finish its
+search. Discovery attempts are capped at three per scheduled search, including
+reconnects. Account status distinguishes denied access, rate limits, explicit
+authentication requests, verification prompts and unavailable sites. Check
+`research_connection.reason` and `research_run.error` for the latest evidence.

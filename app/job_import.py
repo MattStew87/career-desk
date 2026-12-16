@@ -107,7 +107,7 @@ def recoverable_import_site(payload, error, attempts):
     if attempts>=3 or not reason.startswith((
         'sign-in','sign in','finish browser sign-in','open the browser and finish signing in',
         'research browser is unavailable or waiting for sign-in','verification needed',
-        'site verification or an access restriction')):
+        'site verification','access denied','rate limited','authentication required','site unavailable')):
         return None
     try:
         host=urlsplit(posting_url(payload['url'])).hostname or ''

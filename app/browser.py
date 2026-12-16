@@ -181,7 +181,6 @@ class BrowserRunner:
         state=self.store.secret('application_browser:'+job_id)
         if scope:
             from .research_access import ResearchClient
-            self.store.set('research_checked_at',0)
             state=await ResearchClient(self.store.root).call('application_state',url=scope.url)
         browser=await self.application_browser(job)
         context=await browser.new_context(storage_state=state,viewport={'width':1280,'height':900},accept_downloads=False,service_workers='block')

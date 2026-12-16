@@ -37,6 +37,27 @@ def allowed_request(url,method='GET',resource='document'):
 
 class ResearchUnavailable(Exception):pass
 
+
+def access_error(status,text):
+    """Report direct evidence without guessing whether account cookies expired."""
+    if status==429:return 'Rate limited (HTTP 429)'
+    if status==401:return 'Authentication required (HTTP 401)'
+    if re.search(r'(?im)^\s*(?:verify (?:that )?you are human|security verification|complete (?:the |this )?captcha|unusual activity|let.s do a quick security check)',text):
+        return 'Site verification prompt'+(' (HTTP 403)' if status==403 else '')
+    if status==403 or re.search(r'(?im)^\s*access denied\b',text):
+        return 'Access denied'+(' (HTTP 403)' if status==403 else '')
+    if status>=500:return 'Site unavailable (HTTP '+str(status)+')'
+    return ''
+
+
+def connection_state(reason):
+    if reason.startswith('Rate limited'):return 'rate_limited'
+    if reason.startswith('Access denied'):return 'access_denied'
+    if reason.startswith('Authentication required'):return 'sign_in_needed'
+    if 'verification' in reason.lower():return 'verification_needed'
+    return 'unavailable'
+
+
 class ResearchClient:
     def __init__(self,root):self.root=Path(root)
     async def call(self,action,**body):
@@ -52,6 +73,7 @@ class ResearchClient:
 
 class GuardedBrowser:
     def __init__(self,profile,env,*,headless=False):
+        self.cooldowns={}
         self.profile,self.env,self.headless=profile,env,headless;self.pw=None;self.context=None;self.lock=asyncio.Lock()
     async def start(self):
         from playwright.async_api import async_playwright
@@ -81,6 +103,11 @@ class GuardedBrowser:
     async def read(self,url):
         async with self.lock:
             if not self.context:raise ResearchUnavailable('Open the browser and finish signing in first')
+            host=urlsplit(url).hostname or ''
+            board=next((site for site in SITES if host==site+'.com' or host.endswith('.'+site+'.com')),None)
+            clock=asyncio.get_running_loop().time
+            until,reason=self.cooldowns.get(board,(0,''))
+            if clock()<until:raise ResearchUnavailable(reason)
             await public_url(url)
             if not allowed_request(url):raise ResearchUnavailable('This destination is not permitted for research')
             page=await self.context.new_page()
@@ -88,10 +115,14 @@ class GuardedBrowser:
                 response=await page.goto(url,wait_until='domcontentloaded',timeout=30000)
                 await page.wait_for_timeout(1500)
                 text=(await page.locator('body').inner_text(timeout=10000))[:20000]
-                lowered=text.lower()
                 status=response.status if response else 0
-                if status in (401,403,429) or re.search(r'verify you are human|security verification|unusual activity|access denied|captcha|let.s do a quick security check',lowered):
-                    raise ResearchUnavailable('Site verification or an access restriction needs your attention')
+                problem=access_error(status,text)
+                if problem:
+                    if board and status in (403,429):
+                        delay=response.headers.get('retry-after','')
+                        seconds=int(delay) if delay.isdigit() and len(delay)<10 else 0
+                        self.cooldowns[board]=(clock()+max(900,seconds),problem)
+                    raise ResearchUnavailable(problem)
                 if '/login' in page.url or '/auth' in page.url or '/checkpoint' in page.url:
                     raise ResearchUnavailable('Sign-in or verification is needed')
                 links=await page.locator('a[href]').evaluate_all("els => els.map(e=>({url:e.href,label:(e.innerText||'').slice(0,200)})).filter(x=>x.url.startsWith('http')).slice(0,160)")
@@ -133,6 +164,6 @@ class GuardedBrowser:
             return {'site':site,'state':'connected' if connected else 'sign_in_needed','reason':'' if connected else 'Could not verify the signed-in account'}
         except ResearchUnavailable as e:
             msg=str(e)
-            state='verification_needed' if 'verification' in msg.lower() else ('unavailable' if site=='indeed' else 'sign_in_needed')
+            state=connection_state(msg)
             return {'site':site,'state':state,'reason':msg}
         except Exception:return {'site':site,'state':'unavailable','reason':'The site could not be checked; this is not proof of sign-out'}

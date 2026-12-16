@@ -306,9 +306,10 @@ class Worker:
                     message='Research access: '+str(e)[:350]
                     self.store.finish(run['id'],'waiting',message)
                     payload=json.loads(run['payload']);mid=payload.get('message_id')
-                    self.store.task('worker','Application needs browser sign-in' if run['kind']=='apply' else 'Job alert needs browser access',str(e),job_id=run['job_id'],key='run:'+run['id'],details={'message_id':mid,'import_run_id':run['id']},priority=2)
+                    self.store.task('worker','Application needs browser access' if run['kind']=='apply' else 'Job alert needs browser access',str(e),job_id=run['job_id'],key='run:'+run['id'],details={'message_id':mid,'import_run_id':run['id']},priority=2)
                     if run['kind']=='apply' and self.store.job(run['job_id'])['submission_state']=='none':self.store.update_job(run['job_id'],status='needs_you')
-                    self.store.set('research_checked_at',0)
+                    if now()-self.store.get('research_checked_at',0)>900:
+                        self.store.set('research_checked_at',0)
                 else:raise
             except DailyLimitReached as e:
                 next_day=(datetime.now(ZoneInfo('America/New_York'))+timedelta(days=1)).replace(hour=0,minute=1,second=0,microsecond=0).timestamp()
