@@ -469,6 +469,10 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             else: result['message']='Browser view closed.'
         return result
 
+    @app.get('/api/tasks/{tid}/answer-status')
+    async def answer_status(tid:str):
+        return {'finished':await worker.wait_for_answer(tid)}
+
     @app.post('/api/tasks/{tid}/answer')
     async def task_answer(tid:str,body:dict):
         return workflow.queue_answer(store,tid,body.get('answer',''),body.get('question',''),related=body.get('related',[]))

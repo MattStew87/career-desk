@@ -12,3 +12,9 @@ Shared styles live in style.css and theme.css.
 
 Build with `npm run build`. Run `npm run test:browser` for desktop and mobile
 coverage using temporary records. Never put real application records in fixtures.
+
+While an answer is being prepared, Task opens an authenticated, cancellable
+long-poll request to the answer-status route. The worker wakes all listeners
+after processing. A task already completed returns immediately. The request
+renews after 20 seconds, and the normal detail refresh covers interruptions.
+Short answers such as Yes, No and None bypass wording cleanup entirely.

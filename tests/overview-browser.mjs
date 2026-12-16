@@ -24,6 +24,8 @@ save_clean(s,'Would you relocate outside approved areas where only remote work i
 for title in ('First role','Second role'):
  role,_=s.upsert_job({'company':'Sample Company','title':title,'status':'needs_you','location':'Remote'})
  s.task('browser','Answer needed','',role,details={'question':'Have you used a hosted repository?'})
+third,_=s.upsert_job({'company':'Sample Company','title':'Writing role','status':'needs_you','location':'Remote'})
+s.task('browser','Answer needed','',third,details={'question':'Describe a project.'})
 s.set('application_drain',{'enabled':True,'completed_at':1})
 s.set('fixture_job',j);s.set('fixture_person',p)
 `,directory]);
@@ -32,6 +34,17 @@ from pathlib import Path
 import sys,uvicorn
 from app.api import create_app
 app=create_app(Path(sys.argv[1]),run_worker=False,bootstrap=False)
+import asyncio
+from unittest.mock import AsyncMock
+app.state.ai.decide=AsyncMock(return_value={'answer':'I built a website.'})
+@app.post('/api/test/complete-answer')
+async def complete():
+ run=app.state.store.claim(('answer',))
+ assert run
+ await app.state.worker.perform(run)
+ app.state.store.finish(run['id'])
+ return {'ok':True}
+app.router.routes.insert(0,app.router.routes.pop())  # Test route before the static frontend mount.
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
 let output='',browser;server.stderr.on('data',b=>output=(output+b).slice(-3000));
@@ -58,6 +71,19 @@ try{
  await page.getByPlaceholder(/Write naturally/).fill('No');
  await page.getByRole('button',{name:'Answer and continue'}).click();
  await expect(page.getByPlaceholder(/Write naturally/)).toHaveCount(0,{timeout:12000});
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.getByRole('button').filter({hasText:'Writing role'}).first().click();
+ const waiting=page.waitForRequest(r=>r.url().endsWith('/answer-status'));
+ await page.getByPlaceholder(/Write naturally/).fill('I built a website');
+ const posted=page.waitForRequest(r=>r.url().endsWith('/answer')&&r.method()==='POST');
+ await page.getByRole('button',{name:'Answer and continue'}).click();
+ const headers=(await posted).headers();
+ await waiting;
+ await expect(page.locator('.answer-preparing')).toBeVisible();
+ await expect(page.locator('.answer-preparing .spin')).toHaveCount(0);
+ const completion=await page.request.post(url+'/api/test/complete-answer',{headers:{'x-career-csrf':headers['x-career-csrf']}});
+ expect(completion.ok()).toBe(true);
+ await expect(page.locator('.answer-preparing')).toHaveCount(0,{timeout:1500});
  await page.getByRole('button',{name:'Close',exact:true}).click();
  await page.goto(url+'/#settings/answers');
  await page.getByLabel('Search saved answers').fill('move to Austin');

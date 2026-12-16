@@ -23,6 +23,7 @@ class Worker:
         self.runner=None;self.scheduler=None;self.lockfile=None;self.active=None;self.background=None;self.extra_workers=[]
         self.mail_watch=None;self.mail_lock=asyncio.Lock()
         self.actives={}
+        self.answer_waiters={}
         from .research import Research
         self.research=Research(store,ai,telegram)
 
@@ -115,6 +116,25 @@ class Worker:
         for job in self.store.rows("SELECT id,company FROM job WHERE status='applied' AND submission_state<>'pending' AND applied_at<? AND archived=0 AND NOT EXISTS(SELECT 1 FROM task WHERE dedup_key='followup:'||job.id)",(cutoff,)):
             self.store.task('followup','Optional check-in',f'It has been {days} days since applying to {job["company"]} without a recorded status change. This is a reminder to consider contacting recruiting, not a request from the employer. Dismiss it if you do not want to follow up.',job['id'],key='followup:'+job['id'],priority=3)
 
+    async def wait_for_answer(self,tid,timeout=20):
+        # Subscribe before reading the row. Completion before the browser
+        # connects is just as valid as a notification during the wait.
+        event=asyncio.Event()
+        listeners=self.answer_waiters.setdefault(tid,set())
+        listeners.add(event)
+        try:
+            task=self.store.one("SELECT state,details FROM task WHERE id=? AND kind='browser'",(tid,))
+            if not task or task['state']!='open' or json.loads(task['details']).get('answer_submission',{}).get('state')!='queued':
+                return True
+            try:
+                await asyncio.wait_for(event.wait(),timeout)
+                return True
+            except asyncio.TimeoutError:
+                return False
+        finally:
+            listeners.discard(event)
+            if not listeners:self.answer_waiters.pop(tid,None)
+
     async def perform(self,run):
         kind=run['kind'];payload=json.loads(run['payload']);job_id=run['job_id']
         if kind=='scan': await discovery.scan(self.store)
@@ -133,6 +153,8 @@ class Worker:
         elif kind=='answer':
             from .workflow import process_saved_answer
             await process_saved_answer(self.store,self.ai,payload)
+            for listener in self.answer_waiters.get(payload['task_id'],()):
+                listener.set()
         elif kind=='evaluate': await matching.evaluate(self.store,self.ai,job_id)
         elif kind=='network_score':
             from .networking_score import backfill

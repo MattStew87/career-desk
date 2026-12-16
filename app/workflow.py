@@ -139,13 +139,14 @@ def queue_answer(store,task_id,answer,question,*,related=None):
     if related and (not isinstance(related,list) or not set(related)<={r['id'] for r in peers(store,task_id)}):
         raise ValueError('Related questions changed. Refresh before answering.')
     task,details,job,saved,value=validate_answer(store,task_id,answer,question)
-    if details.get('options') or value.lower().rstrip('.!') in ('yes','no'):
-        if not details.get('options'):answer=value.rstrip('.!').capitalize()
-        return answer_and_continue(store,task_id,answer,question,related=related)
     prior=details.get('answer_submission',{})
     if prior.get('state')=='queued':
         if prior.get('value')==value:return {'ok':True,'preparing':True,'message':'Answer saved; preparing in the background.'}
         raise ValueError('Your saved answer is already being prepared')
+    if details.get('options') or value.lower().rstrip('.!') in ('yes','no','none','n/a','not applicable') or value in ('A','B','C'):
+        if not details.get('options'):
+            answer={'yes':'Yes','no':'No'}.get(value.lower().rstrip('.!'),value)
+        return answer_and_continue(store,task_id,answer,question,related=related)
     token=uid();stamp=now()
     details['answer_submission']={'token':token,'related':related or [],'value':value,'question':saved,'state':'queued'}
     with store.connect(True) as c:

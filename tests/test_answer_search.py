@@ -71,3 +71,33 @@ def test_direct_scope():
     assert direct('Are you a US citizen?', 'Other',{},rules)['answer']=='Yes'
     assert not direct('Are you a US permanent resident?', 'Other',{},rules)
     assert not direct('Are you a US citizen or visa holder?', 'Other',{},rules)
+
+
+@pytest.mark.asyncio
+async def test_answer_completion_wakes_all_listeners(store):
+    import asyncio,json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.worker import Worker
+    tid,jid=question(store,'Example','Describe your coding work')
+    store.set('application_drain',{'enabled':True,'completed_at':1})
+    workflow.queue_answer(store,tid,'I built a website','Describe your coding work')
+    worker=Worker(store,SimpleNamespace(decide=AsyncMock(return_value={'answer':'I built a website.'})),None,None,None)
+    assert not await worker.wait_for_answer(tid,.01)
+    watchers=[asyncio.create_task(worker.wait_for_answer(tid)) for _ in range(2)]
+    await asyncio.sleep(0)
+    assert len(worker.answer_waiters[tid])==2
+    await worker.perform(store.claim(('answer',)))
+    assert all(await asyncio.wait_for(asyncio.gather(*watchers),1))
+    assert await worker.wait_for_answer(tid,.01)
+    assert not worker.answer_waiters
+    assert store.get('question_resolution:'+jid)['answer']=='I built a website.'
+
+
+@pytest.mark.parametrize('answer',['No','None','N/A','Yes','A'])
+def test_short_answers_do_not_wait_for_worker(store,answer):
+    tid,jid=question(store,'Example','Which option?')
+    store.set('application_drain',{'enabled':True,'completed_at':1})
+    workflow.queue_answer(store,tid,answer,'Which option?')
+    assert store.get('question_resolution:'+jid)['answer']==answer
+    assert not store.rows("SELECT * FROM run")
