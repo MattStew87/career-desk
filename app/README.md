@@ -60,3 +60,12 @@ greeting with My Jobs. My Jobs alone is public. Conflicting signals are unverifi
 A site restriction is distinct from an explicit sign-in prompt. The UI shows
 the check time and suppresses stale results during manual sign-in, browser
 errors or after 65 minutes. Test with `tests/test_networking.py`.
+
+### Applied AI role selection
+
+`roles.py` prioritizes application engineering with existing models, then data
+engineering and general software. The ten-search rotation stays at 5/4/1.
+Explicit ML titles and direct model-building duties are excluded at discovery,
+import, grading, worker dispatch and browser preflight. Mentions of ML coworkers
+or downstream users alone do not disqualify a data platform role. The grader
+assesses less explicit duties. Check examples in `tests/test_roles.py`.

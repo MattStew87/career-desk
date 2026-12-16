@@ -80,12 +80,14 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
         jid=existing_job(store,job['url'])
         if not jid:
             from .location_policy import blocker
-            reason=blocker(job,store.get('profile',{}))
+            from .roles import ml_exclusion
+            role_reason=ml_exclusion(job)
+            reason=role_reason or blocker(job,store.get('profile',{}))
             if reason and (mid or payload.get('source')=='research'):
                 store.execute('''INSERT INTO research_listing(url,title,source,state,checked_at)
-                    VALUES(?,?,?,'location_excluded',?) ON CONFLICT(url) DO UPDATE SET
+                    VALUES(?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET
                     state=excluded.state,checked_at=excluded.checked_at''',
-                    (url,job['title'],urlsplit(url).hostname,now()))
+                    (url,job['title'],urlsplit(url).hostname,'role_excluded' if role_reason else 'location_excluded',now()))
                 return None
             job['status']='discovered'
             job['source']='email' if mid else payload.get('source',job.get('source','manual'))

@@ -10,10 +10,10 @@ _CATALOG = (
     'Developer Tools Engineer; Developer Productivity Engineer; Developer Experience Engineer; '
     'Internal Tools Engineer; Database Engineer; PostgreSQL Engineer; '
     'Platform Engineer; DevOps Engineer; Site Reliability Engineer; Database Reliability Engineer; '
-    'AI Engineer; AI Operations Engineer; AI Automation Engineer; AI Workflow Engineer; AI Implementation Engineer; '
-    'AI Deployment Engineer; AI Data Engineer; Data Engineer—AI; AI Integration Engineer; Forward Deployed Engineer—AI; '
-    'Applied AI Engineer; AI Application Engineer; AI Product Engineer; '
-    'AI Agent Engineer; Agentic Systems Engineer; AI Enablement Engineer; '
+    'Applied AI Engineer; AI Engineer; AI Product Engineer; AI Application Engineer; LLM Application Engineer; '
+    'AI Agent Engineer; AI Integration Engineer; AI Operations Engineer; AI Automation Engineer; AI Workflow Engineer; AI Implementation Engineer; '
+    'AI Deployment Engineer; AI Data Engineer; Data Engineer—AI; Forward Deployed Engineer—AI; '
+    'Agentic Systems Engineer; AI Enablement Engineer; '
     'AI Acceleration Engineer; AI Solutions Engineer; AI Technical Consultant; '
     'AI Solutions Architect; AI Systems Architect; AI Systems Design Architect; '
     'AI Automation Architect; Internal Tools Engineer—AI; Business Systems Engineer—AI; '
@@ -22,7 +22,11 @@ _CATALOG = (
     'Blockchain Parser Developer; Data Ingestion Engineer—Blockchain; Onchain Analytics Engineer'
 )
 PRIORITIES = (
-    'Priority 1 is hands-on AI engineering, including applied AI, agents, integrations and AI infrastructure. '
+    'Priority 1 is applied AI product engineering. Favor shipping features that connect existing models to '
+    'company data, search, APIs and tools, with testing and reliability in production. '
+    'Skip machine learning roles, including ML platforms, training, fine-tuning, model research and inference optimization, '
+    'even under AI or generic software titles. Using a hosted model, evaluating application outputs or working '
+    'alongside ML teams is fine. Judge the duties assigned to the applicant. '
     'Priority 2 is data engineering and adjacent data infrastructure, platforms, ingestion, pipelines, ETL and storage. '
     'Priority 3 is general software engineering, including backend and full stack. '
     'Give the first two families substantially more weight than general software when grading role fit. '
@@ -33,14 +37,14 @@ EXCLUSIONS = (
     'Explicit Senior, Staff, Principal, Lead and engineering management; sales, pitching, '
     'presales or advisory-only roles; training/adoption-only AI enablement; '
     'general Analytics Engineer unless relevant AI or blockchain data infrastructure; '
-    'Data Analyst; BI/reporting; frontend-focused; ML research/model training'
+    'Data Analyst; BI/reporting; frontend-focused; machine learning engineering, MLOps, model development, training and optimization'
 )
 ROLE_GUIDANCE = PRIORITIES + ' ' + (
     'Prefer hands-on software, data and AI implementation: skills, plugins, MCP servers, '
     'reusable workflow automation, data feeds into/out of AI and useful downstream actions. '
     'Highest interest: hands-on AI engineering and adjacent AI automation/agent implementation. '
     'Prioritize roles like ClickHouse AI Operations Engineer and Phantom AI Engineer: build internal AI tools, '
-    'agents, MCP/API integrations, reusable workflows and reliable AI infrastructure across teams. '
+    'agents, MCP/API integrations, knowledge search and reliable AI applications across teams. '
     'AI Engineer is an explicit target title; judge the actual work, not the company branding. '
     'Search broadly by responsibilities, not exact titles. '
     'Software and data engineering remain eligible, including general roles across industries: ingestion, ETL/ELT, '
@@ -56,10 +60,44 @@ AI_TITLE = re.compile(r'\b(?:ai|artificial intelligence|agentic|llm|generative a
 CRYPTO_DOMAIN = re.compile(r'\b(?:crypto(?:currency|currencies)?|blockchain|on[- ]?chain|web3|defi|solana|ethereum|bitcoin)\b', re.I)
 
 
+ML_TITLE = re.compile(
+    r'\b(?:machine[-\s]+learning|ml|mle|ml[- ]?ops|deep learning|reinforcement learning|'
+    r'pre[- ]?training|post[- ]?training|fine[- ]?tuning|model (?:training|optimization|development|research)|'
+    r'(?:ai|llm|gpu) inference|inference (?:engineer|systems|optimization)|'
+    r'(?:ai|llm) research (?:engineer|scientist))\b', re.I)
+MODEL_DUTY = re.compile(
+    r'\b(?:train(?:ing)?|pre[- ]?train(?:ing)?|fine[- ]?tun(?:e|ing)|post[- ]?train(?:ing)?|'
+    r'(?:build|develop|design)(?:ing)?(?: and train)?)\s+(?:(?:our|new|custom|large|production|predictive|'
+    r'generative|ranking|recommendation|foundation|state-of-the-art|language|neural|deep|learning|'
+    r'machine|ml|ai|transformer|multimodal|vision|audio|speech|the|a|your own)\s+){0,6}'
+    r'(?:llms?|neural networks?|models?)\b(?![- ](?:based|powered|integrations?|apis?|tools?|applications?|workflows?))', re.I)
+
+
+def ml_exclusion(job):
+    """Reject ML positions and explicit model-building duties, not incidental references."""
+    from html import unescape
+    if ML_TITLE.search(job.get('title') or ''):
+        return 'Machine learning roles are excluded from the applied AI search.'
+    text=unescape(re.sub(r'<[^>]+>', '\n', job.get('description') or ''))
+    for line in re.split(r'[.!?\n]', text):
+        match=MODEL_DUTY.search(line)
+        if not match:continue
+        before=line[:match.start()].strip(' •-*').lower()
+        if re.search(r'\b(?:not|never|without|no|optional|preferred|nice to have|collaborate with|partner with)\b',before):continue
+        if before and not re.search(r"\b(?:you|you’ll|you'll|responsibilities|responsible for|expected to|own|will|must)\b",before):continue
+        if re.match(r'(build|develop|design)\w* (?:a |the )?models?$',match.group(),re.I):continue
+        return 'This position requires building or training models.'
+    return None
+
+
 def is_ai_role(job):
     """AI in the role title or concrete AI implementation duties, not employer branding."""
+    return not ml_exclusion(job) and _ai_implementation(job)
+
+
+def _ai_implementation(job):
     title = job.get('title') or ''
-    if AI_TITLE.search(title) or re.search(r'\b(?:machine learning|ML|MCP)\b', title, re.I):
+    if AI_TITLE.search(title) or re.search(r'\b(?:MCP|RAG)\b', title, re.I):
         return True
     # A generic backend/FDE/internal-tools title can still build AI systems.
     # Require an implementation verb and a specific AI deliverable in one clause.
@@ -69,11 +107,12 @@ def is_ai_role(job):
         r'\b(?:build|building|develop|developing|deploy|deploying|implement|implementing|integrate|integrating|maintain|maintaining|design|designing)\b'
         r'[^.!?\n]{0,100}\b(?:AI[- ](?:powered|driven|enabled)\s+(?:tools|agents|applications|workflows|solutions)|'
         r'AI\s+(?:agents|applications|workflows|integrations|automation|solutions)|LLM(?:s|[- ](?:powered|based))?|'
-        r'MCP\s+(?:servers|integrations)|agentic\s+(?:systems|workflows)|retrieval[- ]augmented generation)\b',
+        r'MCP\s+(?:servers|integrations)|agentic\s+(?:systems|workflows)|RAG (?:systems|pipelines|applications)|retrieval[- ]augmented generation)\b',
         description, re.I))
 
 
 def title_candidate(title):
+    if ML_TITLE.search(title):return False
     return bool(re.search(
         r'engineer|developer|software|backend|database|postgres|platform|infrastructure|internal tools|\bsre\b|devops|full[- ]?stack',
         title, re.I,
@@ -98,7 +137,8 @@ SOFTWARE_TITLE = re.compile(r'\b(?:software|back[- ]?end|full[- ]?stack|develope
 
 def family(job):
     title=job.get('title') or ''
-    if is_ai_role(job):return 'ai'
+    if ml_exclusion(job):return 'other'
+    if _ai_implementation(job):return 'ai'
     if DATA_TITLE.search(title) or DATA_WORK.search(job.get('description') or ''):return 'data'
     if SOFTWARE_TITLE.search(title):return 'software'
     return 'other'

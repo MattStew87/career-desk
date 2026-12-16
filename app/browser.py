@@ -504,6 +504,9 @@ class BrowserRunner:
         p=Preferences(**self.store.get('preferences',{}))
         job=self.store.job(job_id)
         if not job: raise ValueError('Job not found')
+        from .roles import ml_exclusion
+        excluded=ml_exclusion(job)
+        if excluded:problems.append(excluded)
         if p.paused and not human: problems.append('Worker is paused')
         from .location_policy import blocker
         resolution=self.store.get('question_resolution:'+job_id) or {}

@@ -30,6 +30,9 @@ When profile.apply_with_missing_terms=true, omitted hours, full-time wording, be
 
 
 def hard_exclusion(job,profile):
+    from .roles import ml_exclusion
+    reason=ml_exclusion(job)
+    if reason:return reason
     years=experience_policy.exclusion(job)
     if years:return years
     title=job['title'].strip()

@@ -262,6 +262,10 @@ class Worker:
                     reason=blocker(job,self.store.get('profile',{}),question)
                     if reason and not delayed and skip(self.store,job,reason,policy='location'):
                         self.store.finish(run['id'],'cancelled',reason);continue
+                    from .roles import ml_exclusion
+                    ml_reason=ml_exclusion(job)
+                    if ml_reason and skip(self.store,job,ml_reason,policy='role'):
+                        self.store.finish(run['id'],'cancelled',ml_reason);continue
                     experience_reason=exclusion(job)
                     if experience_reason and skip(self.store,job,experience_reason):
                         self.store.finish(run['id'],'cancelled',experience_reason);continue

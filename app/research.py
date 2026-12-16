@@ -235,7 +235,7 @@ class Research:
             self.store.execute('UPDATE research_run SET seconds=seconds+? WHERE id=?',(max(0,now()-started),run['id']))
     async def discover(self,read,connected):
         from . import discovery,matching
-        from .roles import search_focus
+        from .roles import search_focus, ML_TITLE
         focus=search_focus(int(now()//10800))
         urls=[]
         if 'linkedin' in connected:urls.append('https://www.linkedin.com/jobs/search/?keywords='+quote(focus)+'&f_WT=2&location=United%20States')
@@ -252,6 +252,7 @@ class Research:
                 from .job_links import posting_url,board_job_key
                 try:u=posting_url(link['url'])
                 except ValueError:continue
+                if ML_TITLE.search(link.get('label','').split('\n')[0]):continue
                 if not board_job_key(u) or u in seen:continue
                 if site_seen>=max(1,8//len(urls)):break
                 seen.add(u);site_seen+=1

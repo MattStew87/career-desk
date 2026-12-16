@@ -112,3 +112,40 @@ def test_role_priority_does_not_reorder_pipeline_stages(store):
     application = store.enqueue('apply', regular)
     mail = store.enqueue('mail')
     assert [store.claim()['id'] for _ in range(3)] == [mail, application, evaluation]
+
+@pytest.mark.parametrize('title',[
+    'Machine Learning Engineer, Assistance Engineering','AI/ML Engineer','Applied ML Engineer',
+    'ML Infrastructure Engineer','MLOps Engineer','Software Engineer, Machine-Learning',
+    'Research Engineer, Post-Training','LLM Inference Engineer','AI Model Optimization Engineer'])
+def test_ml_is_excluded_even_with_ai_title(title):
+    posting=job(title,description='Build AI agents.')
+    assert not roles.title_candidate(title)
+    assert not roles.is_ai_role(posting)
+    assert roles.family(posting)=='other'
+    assert matching.hard_exclusion(posting,{})
+
+
+@pytest.mark.parametrize('description',[
+    'You will train large language models.', 'Fine-tune foundation models.',
+    'Build and train machine learning models.', 'Develop predictive models for ranking.'])
+def test_ai_title_does_not_override_training_duties(description):
+    assert matching.hard_exclusion(job('AI Engineer',description=description),{})
+
+
+@pytest.mark.parametrize('title,description,expected',[
+    ('Software Engineer','Build retrieval-augmented generation features using existing models.','ai'),
+    ('Applied AI Engineer','Build LLM-powered tools without training models.','ai'),
+    ('Data Engineer','Build ingestion pipelines for the machine learning team.','data'),
+    ('Software Engineer','Collaborate with ML engineers who train models.','software')])
+def test_applied_work_and_incidental_ml_remain_eligible(title,description,expected):
+    posting=job(title,description=description)
+    assert not matching.hard_exclusion(posting,{})
+    assert roles.family(posting)==expected
+
+
+def test_prior_match_cannot_submit_ml_role(store):
+    from app.browser import BrowserRunner
+    jid,_=store.upsert_job(job('ML Engineer',status='matched',url='https://example.org/job'))
+    with pytest.raises(ValueError,match='Machine learning roles'):
+        BrowserRunner(store,None,None).reserve_submission(jid,'https://example.org/job',human=True)
+    assert store.job(jid)['submission_state']=='none'
