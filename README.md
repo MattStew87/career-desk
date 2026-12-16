@@ -58,3 +58,24 @@ state/job API responses remain available. Search treats `%` and `_` literally;
 hidden tabs stop periodic state polling. Performance checks use temporary data:
 `pytest tests/test_performance.py`, `node tests/pagination-browser.mjs`, and
 `npm run test:ui`.
+
+### Moved employer boards
+
+Cribl and Prime Intellect use Ashby. Ramp also uses Ashby while its legacy
+Greenhouse entry stays disabled. Prime Intellect posting IDs are matched against
+legacy career URLs to preserve application history.
+
+During enabled discovery, a board-level HTTP 404 or 410 on a supported employer
+feed triggers one replacement search (90 seconds, at most three candidates).
+A timeout, rate limit, server error or empty jobs list alone never retires a board.
+A replacement needs matching employer identity, readable listings, locations,
+descriptions and HTTPS job and application links. Disabled registrations are
+preserved. A verified replacement uses the same registration and enters the
+normal job scan on its next pass.
+
+Without a replacement, the old registration moves to private source_repair event
+history. The event includes the previous row, failure status and search evidence.
+The company becomes not_found if it has no remaining registration. A distinct
+employer board link in a saved job or lead can reopen the check. Repeated roles
+on the same board do not. Weekly expansion skips retired addresses. A site that
+silently returns a successful but stale page may still require manual review.

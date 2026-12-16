@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 from app.store import Store,now
 from app import networking as n,contact_email
-s=Store(Path(sys.argv[1]));s.set('profile',{'name':'Example Candidate'});s.set('preferences',{'paused':True})
+s=Store(Path(sys.argv[1]));s.set('profile',{'name':'Example Candidate'});s.set('preferences',{'paused':True,'daily_volume_uncapped':True})
 j,_=s.upsert_job({'company':'Example Co','title':'Software Engineer','status':'matched','description':'Build useful systems.'})
 s.update_job(j,fit={'decision':'match','score':85,'networking':{'score':90},'summary':'Useful match','concerns':['Some unknown hours']})
 s.set('networking_installed',True);n.ensure(s,j)
@@ -36,6 +36,9 @@ try{
  await page.goto(url);await page.getByLabel('Dashboard password',{exact:true}).fill('overview-test-password');await page.getByLabel('Confirm password',{exact:true}).fill('overview-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
  await expect(page.getByRole('heading',{name:'Your search at a glance'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Pipeline',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'Today’s usage'})).toBeVisible();
+ await expect(page.locator('.overview-usage dd')).toHaveText(['0 / ∞','0 / ∞','0 / ∞']);
+ await expect(page.getByText('What is waiting',{exact:true})).toHaveCount(0);
+ await expect(page.locator('.overview-usage dt')).toHaveText(['Grading','Application attempts','Confirmed applications']);
  for(const name of ['Add job','Add person','Snooze','Archive'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
  await expect(page.getByText('Call with Example Recruiter',{exact:true})).toHaveCount(0);
  await page.screenshot({path:path.join(directory,'today.png'),fullPage:true});
@@ -47,7 +50,10 @@ try{
  await page.getByRole('button').filter({hasText:'Ada Example'}).first().click();
  await expect(page.getByRole('link',{name:'ada@example.org',exact:true})).toBeVisible();
  await page.screenshot({path:path.join(directory,'contact.png'),fullPage:true});
- await page.getByRole('link',{name:/^Today/}).click();await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(directory,'today-mobile.png'),fullPage:true});
+ await page.getByRole('link',{name:/^Today/}).click();await page.setViewportSize({width:390,height:844});
+ await expect.poll(()=>page.locator('aside').first().evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+ await expect(page.locator('.overview-usage dt')).toHaveCount(3);
+ await page.screenshot({path:path.join(directory,'today-mobile.png'),fullPage:true});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect(errors).toEqual([]);console.log('Overview, retired controls, call reminders, professional email and mobile layout passed. Artifacts: '+directory);
 }catch(e){console.error(output);throw e}finally{await browser?.close();server.kill('SIGTERM')}

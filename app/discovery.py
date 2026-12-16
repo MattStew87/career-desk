@@ -308,7 +308,21 @@ async def scan(store):
                 if source['kind']=='generated':
                     from .generated_readers import stopped
                     if stopped(store,source):continue
-                jobs=await asyncio.wait_for(fetch_source(source),90)
+                try:
+                    jobs=await asyncio.wait_for(fetch_source(source),90)
+                except httpx.HTTPStatusError as error:
+                    from . import company_boards,regional_boards,venturefizz,saic
+                    status=error.response.status_code
+                    locator=source['locator']
+                    employer=source['kind'] in ('ashby','greenhouse','lever','lever_eu')
+                    if source['kind']=='careers':
+                        employer=not (regional_boards.board(locator) or venturefizz.is_board(locator)
+                                      or saic.is_board(locator) or company_boards.aggregate(locator))
+                    if source['kind']=='generated':
+                        employer=str(error.request.url)==json.loads(locator)['board']
+                    if employer and status in (404,410) and await company_boards.replace_missing(store,source,status):
+                        continue
+                    raise
                 if store.get('preferences',{}).get('paused',True): break
                 added=0
                 for j in jobs:
@@ -332,7 +346,9 @@ async def scan(store):
                     from .generated_readers import maintain
                     controls={k:store.get(k) for k in ('preferences','application_drain')}
                     await maintain(store,source['name'],json.loads(source['locator'])['board'],controls=controls,source_id=source['id'])
-                store.execute('UPDATE source SET last_checked=?,last_error=? WHERE id=?',(now(),f'{type(e).__name__}: source unavailable; retry next scan',source['id']))
+                label=f'HTTP {e.response.status_code}' if isinstance(e,httpx.HTTPStatusError) else type(e).__name__
+                store.execute('UPDATE source SET last_checked=?,last_error=? WHERE id=? AND enabled=1 AND kind=? AND locator=?',
+                              (now(),f'{label}: source unavailable; retry next scan',source['id'],source['kind'],source['locator']))
             await asyncio.sleep(.2)
     await asyncio.gather(*(scan_next() for _ in range(4)))
     from . import early_discovery
@@ -401,13 +417,14 @@ async def expand_sources(store):
     except Exception:
         store.set('source_expansion_error','The public hiring index was unavailable; saved job and email links were still checked.')
     existing={(s['kind'],s['locator'].lower()) for s in store.rows('SELECT kind,locator FROM source')}
+    retired=store.get('retired_boards',{})
     checked_at=store.get('source_candidates_checked',{})
     checked_at={key:stamp for key,stamp in checked_at.items() if now()-stamp<7*86400}
     added=0;checked=0;pending=[];validation_limit=asyncio.Semaphore(4)
     for key,source in candidates.items():
         if key in existing:continue
         checked_key=':'.join(key)
-        if checked_key in checked_at:continue
+        if checked_key in retired or checked_key in checked_at:continue
         if checked>=25:break
         checked+=1
         checked_at[checked_key]=now()
@@ -429,6 +446,8 @@ async def expand_sources(store):
     sources={(s['kind'],s['locator'].lower()):s for s in store.rows('SELECT kind,locator,enabled FROM source')}
     for item in statuses:
         matched=[sources.get((c['kind'],c['locator'].lower())) for c in item.pop('candidates',[])]
+        if not any(matched):
+            matched=store.rows('SELECT enabled FROM source WHERE lower(name)=lower(?)',(item['name'],))
         if any(s and s['enabled'] for s in matched):item['state']='Validated source enabled'
         elif any(matched):item['state']='Source exists; disabled by your settings'
     store.set('company_watchlist',sorted(statuses,key=lambda x:x['name'].casefold()))

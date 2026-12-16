@@ -1,5 +1,6 @@
 """Bounded public-page reader; no accounts, write requests or model calls."""
 import asyncio
+import httpx
 import re
 from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
@@ -35,6 +36,8 @@ async def read(url, *, browser=False, require_links=False):
             page=await context.new_page()
             response=await page.goto(url,wait_until='domcontentloaded',timeout=15000)
             await page.wait_for_timeout(700)
+            if response and response.status in (404,410):
+                httpx.Response(response.status,request=httpx.Request('GET',page.url)).raise_for_status()
             if not response or response.status>=400:raise ValueError('Public page unavailable')
             html=await page.content()
             title=(await page.title()).lower()

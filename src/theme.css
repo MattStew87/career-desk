@@ -254,7 +254,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .portal-add{display:grid;gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid var(--border,#dfe5eb)}
 @media(max-width:600px){.portal-list li{align-items:flex-start;flex-direction:column;gap:10px}.portal-actions{flex-wrap:wrap}.employer-portals{padding:18px}}
 
-.overview{display:grid;gap:22px;max-width:1180px}.overview-panel{padding:24px}.overview-panel h3{margin:0 0 16px}.overview-columns{display:grid;grid-template-columns:1fr 1fr;gap:22px}.overview-counts{display:flex;flex-wrap:wrap;gap:12px}.overview-counts a{display:grid;gap:8px;min-width:120px;padding:16px;border:1px solid var(--border,#ddd);border-radius:10px;color:inherit;text-decoration:none}.overview-counts strong{font-size:26px}.overview-reasons{list-style:none;padding:0}.overview-reasons li,.overview-usage>div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--border,#eee)}.overview-links{display:flex;flex-wrap:wrap;gap:16px;margin-top:18px}.overview-usage dd{font-weight:600}@media(max-width:800px){.overview-columns{grid-template-columns:1fr}.overview-panel{padding:18px}}
+.overview{display:grid;gap:22px;max-width:1180px}.overview-panel{padding:24px}.overview-panel h3{margin:0 0 16px}.overview-counts{display:flex;flex-wrap:wrap;gap:12px}.overview-counts a{display:grid;gap:8px;min-width:120px;padding:16px;border:1px solid var(--border,#ddd);border-radius:10px;color:inherit;text-decoration:none}.overview-counts strong{font-size:26px}.overview-usage>div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--border,#eee)}.overview-usage dd{font-weight:600}@media(max-width:800px){.overview-panel{padding:18px}}
 
 .overview .section-title{padding:0;background:none;border:0;min-height:0;margin-bottom:18px}.overview .section-title h3{margin:0}.overview .section-title h2{font-size:23px}.overview .section-title p{margin:8px 0 0}.person-email{margin:18px 0}.person-email h3{margin:0 0 8px}
 
@@ -271,3 +271,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 
 .badge.networking_saic {background:var(--amber-bg);color:var(--amber-ink)}
 :is(.status-summary button,.overview-counts a)[data-status=networking_saic] {--status-bg:var(--amber-bg);--status-color:var(--amber-ink)}
+
+@media(min-width:1050px){
+  .overview-usage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 22px}
+  .overview-usage>div{display:grid;align-content:space-between;gap:8px;border:0;padding:0 20px}
+  .overview-usage>div:first-child{padding-left:0}
+  .overview-usage>div+div{border-left:1px solid var(--border,#eee)}
+  .overview-usage dd{margin:0;font-size:22px;font-variant-numeric:tabular-nums}
+}
+.overview-usage+.helper{margin-bottom:0}
+.overview-usage dd{margin-inline-start:0;white-space:nowrap}
+.overview-links{display:flex;flex-wrap:wrap;gap:16px;margin-top:18px}

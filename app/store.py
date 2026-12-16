@@ -226,6 +226,9 @@ class Store:
         key = values.get('external_key') or values.get('url') or f"manual:{uid()}"
         with self.connect(True) as c:
             found = c.execute("SELECT id,status FROM job WHERE external_key=? OR (url<>'' AND url=?)", (key, values.get('url', ''))).fetchone()
+            if not found and key.startswith('ashby:') and values.get('url','').startswith('https://jobs.ashbyhq.com/PrimeIntellect/'):
+                legacy='https://primeintellect.one/careers/'+key.split(':',1)[1]
+                found=c.execute("SELECT id,status FROM job WHERE external_key=? OR url=?", (legacy,legacy)).fetchone()
             if found:
                 c.execute("UPDATE job SET last_seen=? WHERE id=?", (now(), found['id']))
                 return found['id'], False

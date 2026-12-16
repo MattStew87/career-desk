@@ -1,5 +1,6 @@
 """Discover reusable public employer sources without model calls or live code execution."""
 import asyncio
+from contextlib import nullcontext
 import json
 import re
 from urllib.parse import quote,urljoin,urlsplit
@@ -42,15 +43,17 @@ def paused(store):
     return store.get('preferences',{}).get('paused',True) or store.get('application_drain',{}).get('enabled')
 
 
-def record(store,company,state,attempted=(),sources=(),reason=''):
+def record(store,company,state,attempted=(),sources=(),reason='',*,connection=None,hints=None):
+    if state=='not_found' and hints is None:hints=hiring_links(store,company)
     # Merge under a write transaction so concurrent maintenance checks cannot lose results.
-    with store.connect(True) as c:
+    with (nullcontext(connection) if connection is not None else store.connect(True)) as c:
         r=c.execute("SELECT value FROM setting WHERE key='company_board_checks'").fetchone()
         checks=json.loads(r[0]) if r else {}
         old=checks.get(company.casefold(),{})
         attempts=old.get('attempts',0)+1
         delay=min(7*86400,21600*2**min(attempts-1,5)) if state=='retry' else (30*86400 if state in ('ambiguous','not_found','needs_adapter') else 7*86400)
         checks[company.casefold()]={'state':state,'checked_at':now(),'next_check':now()+delay,'attempts':attempts,'auto_stopped':state in ('ambiguous','not_found','needs_adapter') or (attempts>=3 and state=='retry'),'checked_urls':list(attempted),'sources':list(sources),'reason':reason}
+        if hints is not None:checks[company.casefold()]['hiring_links']=hints
         c.execute("INSERT INTO setting(key,value) VALUES('company_board_checks',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(dump(checks),))
     return checks[company.casefold()]
 
@@ -61,6 +64,10 @@ def schedule(store):
     for row in names(store):
         name=row['name'].strip()
         prior=checked.get(name.casefold(),{})
+        if prior.get('state')=='not_found' and 'hiring_links' in prior:
+            if set(hiring_links(store,name))-set(prior['hiring_links']):
+                store.enqueue('company_board',payload={'company':name},priority=30)
+            continue
         if prior.get('auto_stopped') or prior.get('state') in ('ambiguous','not_found','needs_adapter'):continue
         if prior.get('next_check',0)>now():
             latest=store.one('SELECT max(created_at) stamp FROM job WHERE lower(company)=lower(?)',(name,))
@@ -72,6 +79,11 @@ async def discover(store,company,*,maintenance=False):
     """maintenance is an explicit one-off source-only audit, never set by the worker."""
     if not maintenance and paused(store):return
     prior=store.get('company_board_checks',{}).get(company.casefold(),{})
+    if not maintenance and prior.get('state')=='not_found' and 'hiring_links' in prior:
+        hints=set(hiring_links(store,company))-set(prior['hiring_links'])
+        if hints:
+            await replace_missing(store,None,None,company,prior)
+            return store.get('company_board_checks',{}).get(company.casefold())
     if not maintenance and (prior.get('auto_stopped') or prior.get('state') in ('ambiguous','not_found','needs_adapter')):return prior
     controls={k:store.get(k) for k in ('preferences','application_drain')}
     attempted=[]
@@ -90,6 +102,34 @@ async def _discover(store,raw,maintenance,controls,attempted):
     if excluded(store.get('profile',{}),{'company':company}):return record(store,raw,'excluded')
     known=[r for r in store.rows('SELECT id,name,enabled FROM source') if normalized(r['name'])==normalized(company)]
     if known:return record(store,raw,'existing',sources=[r['id'] for r in known],reason='Existing source retained, including its enabled/disabled choice')
+    candidates,verified_boards,visited,had_error=await candidates_for(store,raw,company,attempted)
+    added=[]
+    for source in sorted(candidates.values(),key=lambda s:s['kind']=='careers')[:3]:
+        existing=store.one('SELECT id,enabled FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator']))
+        if existing:return record(store,raw,'existing',attempted,[existing['id']],reason='Already configured; disabled sources are never re-enabled')
+        attempted.append(source['kind']+':'+source['locator'])
+        try:jobs=await asyncio.wait_for(fetch_source({**source,'validation_limit':2}),25)
+        except Exception:had_error=True;continue
+        if not jobs:continue
+        if source['kind']=='careers' and not all(normalized(j.get('company',''))==normalized(company) for j in jobs):continue
+        with store.connect(True) as c:
+            current={k:json.loads(r[0]) if (r:=c.execute('SELECT value FROM setting WHERE key=?',(k,)).fetchone()) else None for k in controls}
+            if current!=controls or (not maintenance and paused(store)):raise RuntimeError('Run controls changed')
+            if c.execute('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator'])).fetchone():continue
+            sid=uid();c.execute('INSERT INTO source(id,kind,name,locator,enabled) VALUES(?,?,?,?,1)',(sid,source['kind'],company,source['locator']))
+        added.append(sid)
+    if not added and verified_boards:
+        from .generated_readers import maintain
+        sid=await maintain(store,company,verified_boards[0],controls=controls,maintenance=maintenance)
+        if sid:added.append(sid)
+    state='found' if added else ('retry' if had_error else ('needs_adapter' if candidates or visited else 'not_found'))
+    result=record(store,raw,state,attempted,added,reason='' if added else 'No verified reusable feed found; no speculative source added')
+    if added:store.event('company_board','Validated employer source added',details={'company':company,'sources':added,'checked_urls':attempted})
+    return result
+
+
+async def candidates_for(store,raw,company,attempted,missing=None,hints=()):
+    from .discovery import source_from_url
     candidates={};pages=[];verified_boards=[];visited=set();had_error=False
     def collect(url,trusted=False):
         try:
@@ -98,16 +138,25 @@ async def _discover(store,raw,maintenance,controls,attempted):
             kind,locator=source_from_url(url)
         except (ValueError,TypeError):return
         if kind in ('greenhouse','ashby','lever','lever_eu') and re.fullmatch(r'[\w-]{1,80}',locator) and locator not in ('embed','hatchit'):
+            if missing:
+                if kind==missing['kind'] and locator.lower()==missing['locator'].lower():return
+                if normalized(locator)!=normalized(company):return
             # A shared recruiter/VC feed must not be relabeled as one employer.
             key=normalized(locator);name=normalized(company)
             if key==name or (min(len(key),len(name))>=4 and (key in name or name in key)):
                 candidates[(kind,locator.casefold())]={'kind':kind,'locator':locator,'name':company}
         elif trusted and urlsplit(url).scheme=='https' and url not in pages:pages.append(url)
-    for job in store.rows('SELECT url,apply_url FROM job WHERE lower(company)=lower(?) LIMIT 20',(raw,)):
+    for link in hints:collect(link,True)
+    for job in ([] if missing else store.rows('SELECT url,apply_url FROM job WHERE lower(company)=lower(?) LIMIT 20',(raw,))):
         for url in (job['apply_url'],job['url']):collect(url,True)
-    for lead in store.rows('SELECT details FROM company_lead WHERE lower(name)=lower(?)',(raw,)):
+    for lead in ([] if missing else store.rows('SELECT details FROM company_lead WHERE lower(name)=lower(?)',(raw,))):
         for url in json.loads(lead['details']).get('links',[])[:10]:
             collect(url,normalized(company) in normalized(urlsplit(url).hostname or ''))
+    if missing and missing['kind']=='generated':
+        pages.append(urljoin(json.loads(missing['locator'])['board'],'/'))
+    if missing and missing['kind']=='careers':
+        pages=[url for url in pages if url.rstrip('/')!=missing['locator'].rstrip('/')]
+        if not candidates:pages.append(urljoin(missing['locator'],'/'))
     if not candidates and not pages:
         search='https://www.bing.com/search?format=rss&q='+quote('"'+company+'" official careers jobs')
         attempted.append(search)
@@ -138,6 +187,7 @@ async def _discover(store,raw,maintenance,controls,attempted):
                 except Exception:had_error=True
             identity=(urlsplit(final).hostname or '')+' '+(soup.title.get_text() if soup.title else '')+' '+' '.join(n.get_text(' ',strip=True) for n in soup.select('h1'))
             if normalized(company) not in normalized(identity):continue
+            if missing and normalized(company) not in normalized(urlsplit(final).hostname or ''):continue
             if board_page(final):verified_boards.append(final)
             # ATS embeds and script configuration often hold the actual board link.
             for embedded in re.findall(r'https?://(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com)/[A-Za-z0-9_./?=&%-]+',html.replace('\\/','/')):
@@ -161,26 +211,111 @@ async def _discover(store,raw,maintenance,controls,attempted):
                 root=urlsplit(final).scheme+'://'+urlsplit(final).netloc+'/'
                 if root not in visited and root not in pages:pages.append(root)
         except Exception:had_error=True
-    added=[]
-    for source in sorted(candidates.values(),key=lambda s:s['kind']=='careers')[:3]:
-        existing=store.one('SELECT id,enabled FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator']))
-        if existing:return record(store,raw,'existing',attempted,[existing['id']],reason='Already configured; disabled sources are never re-enabled')
-        attempted.append(source['kind']+':'+source['locator'])
-        try:jobs=await asyncio.wait_for(fetch_source({**source,'validation_limit':2}),25)
-        except Exception:had_error=True;continue
-        if not jobs:continue
-        if source['kind']=='careers' and not all(normalized(j.get('company',''))==normalized(company) for j in jobs):continue
-        with store.connect(True) as c:
-            current={k:json.loads(r[0]) if (r:=c.execute('SELECT value FROM setting WHERE key=?',(k,)).fetchone()) else None for k in controls}
-            if current!=controls or (not maintenance and paused(store)):raise RuntimeError('Run controls changed')
-            if c.execute('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator'])).fetchone():continue
-            sid=uid();c.execute('INSERT INTO source(id,kind,name,locator,enabled) VALUES(?,?,?,?,1)',(sid,source['kind'],company,source['locator']))
-        added.append(sid)
-    if not added and verified_boards:
-        from .generated_readers import maintain
-        sid=await maintain(store,company,verified_boards[0],controls=controls,maintenance=maintenance)
-        if sid:added.append(sid)
-    state='found' if added else ('retry' if had_error else ('needs_adapter' if candidates or visited else 'not_found'))
-    result=record(store,raw,state,attempted,added,reason='' if added else 'No verified reusable feed found; no speculative source added')
-    if added:store.event('company_board','Validated employer source added',details={'company':company,'sources':added,'checked_urls':attempted})
-    return result
+    return candidates,verified_boards,visited,had_error
+
+
+def hiring_links(store,company):
+    """Collapse job URLs to board identities so another role cannot restart a failed search."""
+    from .discovery import source_from_url
+    links=set()
+    def add(url):
+        if not url:return
+        try:
+            kind,locator=source_from_url(url)
+            if kind=='careers':
+                if board_page(locator) and normalized(company) in normalized(urlsplit(locator).hostname or ''):
+                    links.add(locator.split('?')[0].rstrip('/'))
+            elif normalized(locator)==normalized(company):
+                host={'greenhouse':'job-boards.greenhouse.io','ashby':'jobs.ashbyhq.com',
+                      'lever':'jobs.lever.co','lever_eu':'jobs.eu.lever.co'}[kind]
+                links.add('https://'+host+'/'+locator)
+        except (TypeError,ValueError,KeyError):pass
+    for row in store.rows('SELECT url,apply_url FROM job WHERE lower(company)=lower(?) ORDER BY created_at DESC LIMIT 40',(company,)):
+        add(row['url']);add(row['apply_url'])
+    for row in store.rows("SELECT details FROM company_lead WHERE lower(name)=lower(?) AND state='new' ORDER BY created_at DESC LIMIT 20",(company,)):
+        for url in json.loads(row['details']).get('links',[])[:10]:add(url)
+    return sorted(links)
+
+
+async def replace_missing(store,source,status,raw=None,prior=None):
+    from .discovery import fetch_source
+    from .company_policy import excluded
+    if source:raw=source['name']
+    company=company_name(raw)
+    if not company or paused(store) or excluded(store.get('profile',{}),{'company':company}):return False
+    controls={k:store.get(k) for k in ('preferences','application_drain')}
+    attempted=[]
+    hints=hiring_links(store,raw)
+    if source:
+        hosts={'greenhouse':'job-boards.greenhouse.io','ashby':'jobs.ashbyhq.com',
+               'lever':'jobs.lever.co','lever_eu':'jobs.eu.lever.co'}
+        host=hosts.get(source['kind'])
+        old_url=('https://'+host+'/'+source['locator'] if host else
+                 json.loads(source['locator'])['board'] if source['kind']=='generated' else source['locator'])
+        hints=sorted(set(hints)|{old_url.rstrip('/')})
+    previous=set((prior or {}).get('hiring_links',[]))
+    fresh=sorted(set(hints)-previous-({old_url.rstrip('/')} if source else set()))
+    missing=source or {'kind':'unregistered','locator':''}
+    reason='No verified replacement found'
+    async def search():
+        nonlocal reason
+        candidates,_,_,errors=await candidates_for(store,raw,company,attempted,missing,fresh)
+        if errors:reason='Some public pages could not be read'
+        for candidate in sorted(candidates.values(),key=lambda s:s['kind']=='careers')[:3]:
+            key=(candidate['kind'],candidate['locator'])
+            if store.one('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',key):continue
+            attempted.append(':'.join(key))
+            try:jobs=await asyncio.wait_for(fetch_source(candidate),25)
+            except Exception as exc:
+                reason='Candidate unavailable ('+type(exc).__name__+')'
+                continue
+            if jobs and all(normalized(j.get('company',''))==normalized(company)
+                            and all((j.get(k) or '').strip() for k in ('title','location','description'))
+                            and all((j.get(k) or '').startswith('https://') for k in ('url','apply_url')) for j in jobs):
+                return candidate,len(jobs)
+            reason='Candidate empty or missing verified job details'
+    try:result=await asyncio.wait_for(search(),90)
+    except Exception as exc:
+        result=None
+        reason='Replacement search incomplete ('+type(exc).__name__+')'
+    with store.connect(True) as c:
+        if paused(store) or any(store.get(k)!=v for k,v in controls.items()):return False
+        if source:
+            row=c.execute('SELECT * FROM source WHERE id=?',(source['id'],)).fetchone()
+            if not row or dict(row)!=source:return False
+        elif (store.get('company_board_checks',{}).get(raw.casefold())!=prior or
+              any(normalized(r['name'])==normalized(company) for r in c.execute('SELECT name FROM source'))):
+            return False
+        if result:
+            candidate,count=result
+            if c.execute('SELECT id FROM source WHERE kind=? AND lower(locator)=lower(?)',(candidate['kind'],candidate['locator'])).fetchone():
+                result=None
+                reason='Replacement already configured'
+        if result and not source:
+            c.execute('INSERT INTO source(id,kind,name,locator,enabled,count,last_checked) VALUES(?,?,?,?,1,?,?)',
+                      (uid(),candidate['kind'],raw,candidate['locator'],count,now()))
+        elif result:
+            c.execute('UPDATE source SET kind=?,locator=?,count=?,last_error=NULL,last_checked=? WHERE id=?',
+                      (candidate['kind'],candidate['locator'],count,now(),source['id']))
+            reason='Verified replacement board'
+        elif source:
+            # Archive the entire registration in the event below, in this transaction.
+            c.execute('DELETE FROM source WHERE id=?',(source['id'],))
+        ids=[r['id'] for r in c.execute('SELECT id,name FROM source') if normalized(r['name'])==normalized(company)]
+        state='found' if result else ('existing' if ids else 'not_found')
+        message=f'HTTP {status}. {reason}' if status else reason
+        record(store,raw,state,attempted,ids,message,connection=c,hints=sorted(previous.union(hints)))
+        if source:
+            retired=store.get('retired_boards',{})
+            retired[source['kind']+':'+source['locator'].lower()]=now()
+            c.execute("INSERT OR REPLACE INTO setting(key,value) VALUES('retired_boards',?)",(dump(retired),))
+        details={'previous':source,'status':status,'attempted':attempted,'replacement':result[0] if result else None}
+        c.execute('INSERT INTO event(id,kind,text,details,created_at) VALUES(?,?,?,?,?)',
+                  (uid(),'source_repair',raw+' · '+message,dump(details),now()))
+        watch=store.get('company_watchlist',[])
+        for item in watch:
+            if normalized(item['name'])==normalized(company):
+                item['state']='Validated source enabled' if result else ('No validated engineering feed yet' if not ids else item['state'])
+                item['checked_at']=now()
+                c.execute("UPDATE setting SET value=? WHERE key='company_watchlist'",(dump(watch),))
+    return True
