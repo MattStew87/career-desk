@@ -40,3 +40,7 @@ An explicit U.S. remote option can keep a multi-location posting eligible.
 Country restrictions, known single foreign markets and mandatory relocation
 can disqualify a posting. Location data alone cannot prove that a city-only
 listing allows remote work. Ambiguous cases still need eligibility review.
+
+Keep roles with missing, placeholder or broad location fields when there is no
+contradictory evidence. An unknown location can stay in review. It does not
+establish remote eligibility or authorize a relocation commitment.

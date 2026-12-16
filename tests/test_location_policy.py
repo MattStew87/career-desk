@@ -80,3 +80,12 @@ async def test_research_location_before_import(store,monkeypatch):
  assert await job_import.import_posting(store,None,dict(url=url,source='research')) is None
  assert not store.rows('SELECT * FROM job')
  assert store.one('SELECT state FROM research_listing')['state']=='location_excluded'
+
+
+@pytest.mark.parametrize('location',['','N/A','Other','LOCATION','United States','US, Canada','Remote possible'])
+def test_missing_or_broad_location_is_not_an_exclusion(location):
+ profile=Profile(nonremote_locations=list(location_policy.CITIES)).model_dump()
+ job=dict(title='Data Engineer',company='Example',location=location,description='')
+ assert not matching.hard_exclusion(job,profile)
+ assert location_policy.blocker(job,profile)==''
+ assert location_policy.blocker(dict(job,description='You must relocate to Denver.'),profile)
