@@ -80,7 +80,8 @@ def test_state_scopes_omit_heavy_data_but_keep_settings_and_messages(client):
     assert not today['company_board_checks'] and today['groups']==full['groups']
     assert 'body' not in today['tasks'][0]
     assert len(json.dumps(full))>5*len(json.dumps(today))
-    assert client.get('/api/state?scope=settings/sources').json()['company_board_checks']==full['company_board_checks']
+    assert not client.get('/api/state?scope=settings/sources').json()['company_board_checks']
+    assert full['company_board_checks']==s.get('company_board_checks')
     assert client.get('/api/state?scope=messages').json()['tasks'][0]['details']['message_id']=='receipt'
 
 

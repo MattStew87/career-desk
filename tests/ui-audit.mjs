@@ -13,6 +13,7 @@ s=Store(Path(sys.argv[1]));s.set('profile',{'name':'Example Candidate'});s.set('
 j,_=s.upsert_job({'company':'Example Co','title':'Software Engineer','status':'matched','description':'Build useful systems.'})
 s.update_job(j,fit={'decision':'match','score':85,'networking':{'score':90},'summary':'Useful match','concerns':['Some unknown hours']})
 s.set('networking_installed',True);n.ensure(s,j)
+s.execute("INSERT INTO source(id,name,kind,locator,enabled) VALUES('one','Alpha Labs','lever','alpha',1),('two','Beta Labs','lever','beta',0)")
 s.set('company_board_checks',{'example co':{'state':'found','checked_at':now(),'reason':'Validated public feed'},'unknown co':{'state':'needs_adapter','checked_at':now(),'reason':'No supported public reader'}})
 p,_=n.add_person(s,{'name':'Ada Example','company':'Example Co','role':'Hiring manager','url':'https://example.org/ada','sources':[{'url':'https://example.org/ada','quote':'Ada Example leads the team.'}]},j)
 s.execute("UPDATE networking_job SET state='held',held_at=? WHERE job_id=?",(now(),j))
@@ -81,11 +82,11 @@ try{
  await page.screenshot({path:path.join(directory,'contact.png'),fullPage:true});
 
  await page.evaluate(()=>{location.hash='settings/sources'});
- await page.getByText('Company board checks · 2 checked · 1 covered',{exact:true}).click();
- await expect(page.getByText('Reader needed',{exact:false})).toBeVisible();
- await page.getByLabel('Search sources',{exact:true}).fill('unknown');
- await expect(page.getByText('unknown co',{exact:true})).toBeVisible();
- await expect(page.getByText('example co',{exact:true})).toHaveCount(0);
+ await expect(page.locator('.source-list strong')).toHaveCount(2);
+ await expect(page.getByText(/Company board checks/i)).toHaveCount(0);
+ await page.getByLabel('Search sources',{exact:true}).fill('beta');
+ await expect(page.locator('.source-list strong')).toHaveText(['Beta Labs']);
+ await expect(page.locator('.source-list input')).not.toBeChecked();
 
  const routes=['today','applications','messages','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/review','settings/sources','settings/networking','settings/answers','settings/usage'];
  for(const width of [1440,390]){

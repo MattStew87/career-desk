@@ -45,8 +45,9 @@ remain in the private `data/evidence/generated-readers/` directory.
 Generation has a 65-second deadline. A completed check that finds no usable board
 or cannot validate job details stops immediately. Only temporary failures get up
 to three attempts, at least a day apart. Attempt reservations survive interruption. Company
-board discovery stops after the first definitive missing or unsupported result. Sources shows failures
-and stopped checks for later review; no public board is a valid unresolved outcome.
+board discovery stops after the first definitive missing or unsupported result.
+The worker retains company check history privately. Sources shows registered
+boards and separate automatic reader test results.
 Pauses, application-only batches, and disabled sources remain authoritative.
 
 ### Dashboard reads
