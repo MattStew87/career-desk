@@ -32,13 +32,13 @@ class Research:
                 self.store.set('research_error',str(e));return {'mode':'unavailable','connections':[]}
             return self.record_check(result,resume)
     def record_check(self,result,resume=False):
-        recovered=False
+        recovered=set()
         self.store.set('research_browser_mode',result['mode'])
         self.store.set('research_checked_at',now())
         for item in result.get('connections',[]):
             site,state=item['site'],item['state']
             old=self.store.one('SELECT * FROM research_connection WHERE site=?',(site,))
-            recovered=recovered or (state=='connected' and (old or {}).get('state')!='connected')
+            if state=='connected' and (old or {}).get('state')!='connected':recovered.add(site)
             incident=(old or {}).get('incident') or uid()
             if state=='connected':incident=None
             self.store.execute('INSERT INTO research_connection(site,state,reason,incident,last_checked,last_success) VALUES(?,?,?,?,?,?) ON CONFLICT(site) DO UPDATE SET state=excluded.state,reason=excluded.reason,incident=excluded.incident,last_checked=excluded.last_checked,last_success=coalesce(excluded.last_success,research_connection.last_success)',(site,state,item['reason'],incident,now(),now() if state=='connected' else None))
@@ -50,7 +50,12 @@ class Research:
                 self.store.execute("UPDATE delivery SET state='suppressed' WHERE state='queued' AND dedup_key LIKE ?",('research-auth:'+site+':%',))
         if (resume or recovered) and any(x['state']=='connected' for x in result.get('connections',[])):
             self.store.execute("UPDATE research_run SET state='queued',available_at=? WHERE state='waiting'",(now(),))
-            for run in self.store.rows("SELECT id,kind,job_id FROM run WHERE kind IN ('import','apply') AND state='waiting' AND error LIKE 'Research access:%'"):
+            for run in self.store.rows("SELECT id,kind,job_id,payload,error,attempts FROM run WHERE kind IN ('import','apply') AND state='waiting' AND error LIKE 'Research access:%'"):
+                if run['kind']=='import':
+                    from .job_import import recoverable_import_site
+                    site=recoverable_import_site(json.loads(run['payload']),run['error'],run['attempts'])
+                    if not site or (not resume and site not in recovered):continue
+                    if not any(x['site']==site and x['state']=='connected' for x in result['connections']):continue
                 if run['kind']=='apply':
                     job=self.store.job(run['job_id'])
                     if not job or job['archived'] or job['submission_state']!='none' or job['status'] not in ('matched','queued','applying','needs_you'):continue

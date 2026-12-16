@@ -69,3 +69,11 @@ Explicit ML titles and direct model-building duties are excluded at discovery,
 import, grading, worker dispatch and browser preflight. Mentions of ML coworkers
 or downstream users alone do not disqualify a data platform role. The grader
 assesses less explicit duties. Check examples in `tests/test_roles.py`.
+
+### Job alert import recovery
+
+An inaccessible destination or incomplete posting ends the import with its
+reason in the run history. It does not invalidate the account session. Only
+recognized browser access problems on the relevant board can resume after
+reconnection, with three attempts total per import. See
+`tests/test_job_alert_import.py` for reconnect and failure cases.

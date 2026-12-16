@@ -1,6 +1,6 @@
 import base64,gzip,json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock,Mock
 import httpx,pytest
 from app.store import Store,now,dump
 from app import discovery
@@ -136,3 +136,40 @@ async def test_global_sign_in_resumes_only_matching_unsent_board_applications(st
  store.finish(rid,'waiting','Research access: sign in');store.update_job(jid,submission_state='pending',status='uncertain')
  research.record_check({'mode':'research','connections':[{'site':'indeed','state':'connected','reason':''}]},True)
  assert store.one('SELECT state FROM run WHERE id=?',(rid,))['state']=='waiting'
+
+@pytest.mark.parametrize('reason,attempts',[
+ ('The job page did not expose a reliable title, employer and full description',1),
+ ('This destination is not permitted for research',1),('The job page returned HTTP 404',1),
+ ('Sign-in needed',3)])
+def test_reconnect_does_not_requeue_invalid_or_exhausted_imports(store,reason,attempts):
+ rid=store.enqueue('import',payload={'url':URL})
+ store.finish(rid,'waiting','Research access: '+reason)
+ store.execute('UPDATE run SET attempts=? WHERE id=?',(attempts,rid))
+ Research(store,None,Telegram(store)).record_check({'mode':'research','connections':[{'site':'indeed','state':'connected','reason':''}]},True)
+ assert store.one('SELECT state FROM run WHERE id=?',(rid,))['state']=='waiting'
+
+
+def test_only_recovery_of_relevant_board_restarts_import(store):
+ rid=store.enqueue('import',payload={'url':wrapper(URL)})
+ store.finish(rid,'waiting','Research access: Sign-in needed')
+ research=Research(store,None,Telegram(store))
+ linked={'site':'linkedin','state':'connected','reason':''}
+ indeed={'site':'indeed','state':'connected','reason':''}
+ research.record_check({'mode':'research','connections':[linked]},True)
+ assert store.one('SELECT state FROM run WHERE id=?',(rid,))['state']=='waiting'
+ research.record_check({'mode':'research','connections':[linked,indeed]})
+ assert store.one('SELECT state FROM run WHERE id=?',(rid,))['state']=='queued'
+
+@pytest.mark.asyncio
+async def test_unreadable_posting_does_not_invalidate_login(store,monkeypatch):
+ import asyncio
+ from app.worker import Worker
+ worker=Worker(store,None,None,None,Telegram(store))
+ store.set('research_checked_at',123)
+ rid=store.enqueue('import',payload={'url':URL})
+ worker.perform=AsyncMock(side_effect=ResearchUnavailable('The job page did not expose a reliable title, employer and full description'))
+ monkeypatch.setattr(store,'claim',Mock(side_effect=[store.claim(('import',)),asyncio.CancelledError()]))
+ with pytest.raises(asyncio.CancelledError):await worker.loop(('import',))
+ assert store.one('select state from run where id=?',(rid,))['state']=='failed'
+ assert store.get('research_checked_at')==123
+ assert not store.one("select id from task where dedup_key=?",('run:'+rid,))

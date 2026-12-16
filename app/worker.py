@@ -298,6 +298,11 @@ class Worker:
                 raise
             except ResearchUnavailable as e:
                 if run and run['kind'] in ('import','apply'):
+                    if run['kind']=='import':
+                        from .job_import import recoverable_import_site
+                        if not recoverable_import_site(json.loads(run['payload']),str(e),run['attempts']):
+                            self.store.finish(run['id'],'failed','Posting import: '+str(e)[:350])
+                            continue
                     message='Research access: '+str(e)[:350]
                     self.store.finish(run['id'],'waiting',message)
                     payload=json.loads(run['payload']);mid=payload.get('message_id')

@@ -99,3 +99,20 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
         store.event('job_alert_import',('Job link imported from email' if mid else 'Job link imported')+' · '+label,jid,{'source_url':source,'posting_url':url,'application_method':method,'message_id':mid})
     store.execute("INSERT INTO research_listing(url,title,source,external_url,job_id,state,checked_at) VALUES(?,?,?,?,?,'resolved',?) ON CONFLICT(url) DO UPDATE SET external_url=excluded.external_url,job_id=excluded.job_id,state='resolved',checked_at=excluded.checked_at",(url,store.job(jid)['title'],urlsplit(url).hostname,store.job(jid)['apply_url'],jid,now()))
     return jid
+
+
+def recoverable_import_site(payload, error, attempts):
+    """Only a known board login failure can benefit from reconnecting."""
+    reason=error.removeprefix('Research access: ').lower()
+    if attempts>=3 or not reason.startswith((
+        'sign-in','sign in','finish browser sign-in','open the browser and finish signing in',
+        'research browser is unavailable or waiting for sign-in','verification needed',
+        'site verification or an access restriction')):
+        return None
+    try:
+        host=urlsplit(posting_url(payload['url'])).hostname or ''
+    except (KeyError,TypeError,ValueError):
+        return None
+    if host in ('linkedin.com','www.linkedin.com'):return 'linkedin'
+    if re.fullmatch(r'(?:[a-z]+\.)?indeed\.(?:com|co\.uk|ca)',host):return 'indeed'
+    return None
