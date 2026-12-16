@@ -89,12 +89,36 @@ const orderedGroups=(rows:Row[])=>{const groups=(rows||[]).filter(g=>!g.archived
 const jobHint=(j:Row)=>['networking_hold','networking_saic'].includes(j.workflow_group)?'Waiting for you to release the referral hold':j.workflow_group==='finding_contacts'?'Contact research must finish before applying':j.evaluation?.message||(j.submission_state==='pending'&&j.workflow_group==='unconfirmed'?'Checking for a confirmation email':j.blocker||({saved:'Queue scoring to check this role',discovered:'Waiting for a fit check',review:'Waiting for your decision',matched:'Queued for the agent',queued:'Queued for the agent',applying:'Agent is completing the application',needs_you:'Waiting for your input',uncertain:'Agent investigation; no answer needed',applied:'Application received',interview:'Interview stage',assessment:'Assessment requested',offer:'Offer received',rejected:'Employer declined',withdrawn:'Withdrawn',skipped:'Not pursuing'} as Row)[j.status]);
 function GroupBadge({group,previousScore,status}:any){return <span className={'badge '+group}>{group==='scoring'&&typeof previousScore==='number'?'Re-scoring':group==='applied'&&['interview','assessment','offer'].includes(status)?pretty(status):groupLabels[group]||pretty(group)}</span>}
 
+const activityLabels:Record<string,string>={
+  apply:'Applying',evaluate:'Grading',scan:'Finding jobs',import:'Importing jobs',
+  posting_check:'Checking postings',company_board:'Checking job boards',mail:'Checking email',
+  contact_email:'Finding contact emails',network_score:'Reviewing contacts',
+  questions:'Reviewing questions',answer:'Processing answers',portal:'Checking portals'
+};
+
+function RunningNow({worker,online}:{worker:Row,online:boolean}){
+  const tasks=new Map<string,number>();
+  for(const lane of worker.lanes||[]){
+    const label=activityLabels[lane.kind]||pretty(lane.kind);
+    const name=lane.company?label+' · '+lane.company:label;
+    tasks.set(name,(tasks.get(name)||0)+1);
+  }
+  return <section className="panel overview-panel running-now">
+    <h3>Running now</h3>
+    {!online?<p className="helper">Live activity unavailable.</p>:tasks.size?
+      <ul>{Array.from(tasks,([name,count])=><li key={name}>{name}{count>1?' × '+count:''}</li>)}</ul>:
+      <p className="helper">Nothing running right now.</p>}
+  </section>
+}
+
 function Today({state}:any){
+  const online=Boolean(state.worker.heartbeat && Date.now()/1000-state.worker.heartbeat<90);
   const c=state.capacity;
   const counts=orderedGroups(state.groups);
   return <div className="overview">
-    <div className="section-title"><div><h2>Your search at a glance</h2><p className="helper">{state.preferences.paused?'Applications are paused.':'Applications are enabled.'} {state.worker.heartbeat&&Date.now()/1000-state.worker.heartbeat<90?'Worker is online.':'Worker heartbeat is unavailable.'}</p></div></div>
+    <div className="section-title"><div><h2>Your search at a glance</h2><p className="helper">{state.preferences.paused?'Applications are paused.':'Applications are enabled.'} {online?'Worker is online.':'Worker heartbeat is unavailable.'}</p></div></div>
     <section className="panel overview-panel"><div className="section-title"><h3>Pipeline</h3><a href="#applications">View applications →</a></div><div className="overview-counts">{counts.map((g:Row)=><a href={'#applications/'+g.name} key={g.name} data-status={g.name}><strong>{g.count.toLocaleString()}</strong><span>{groupLabels[g.name]||pretty(g.name)}</span></a>)}{!counts.length&&<p>No applications yet.</p>}</div></section>
+    <RunningNow worker={state.worker} online={online}/>
     <section className="panel overview-panel"><div className="section-title"><h3>Today’s usage</h3><a href="#settings/usage">Full usage →</a></div>{c&&<dl className="overview-usage">{[['Grading',c.evaluations,c.evaluation_limit],['Application attempts',c.submissions,c.submission_limit],['Confirmed applications',c.confirmed,0]].map(([label,count,limit]:any)=><div key={label}><dt>{label}</dt><dd>{count||0}{limit===0?<span aria-label="out of unlimited"> / ∞</span>:limit>0?` / ${limit}`:''}</dd></div>)}</dl>}<p className="helper">Attempts may still be awaiting confirmation. Daily totals reset at midnight Eastern.</p></section>
   </div>
 }

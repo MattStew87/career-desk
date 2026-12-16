@@ -27,6 +27,8 @@ for title in ('First role','Second role'):
 third,_=s.upsert_job({'company':'Sample Company','title':'Writing role','status':'needs_you','location':'Remote'})
 s.task('browser','Answer needed','',third,details={'question':'Describe a project.'})
 s.set('application_drain',{'enabled':True,'completed_at':1})
+s.set('worker_heartbeat',now())
+s.set('worker_lanes',[{'kind':'apply','company':'Example Co'},{'kind':'evaluate','company':'Sample Company'},{'kind':'evaluate','company':'Sample Company'}])
 s.set('fixture_job',j);s.set('fixture_person',p)
 `,directory]);
 const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
@@ -55,6 +57,8 @@ try{
  await page.goto(url);await page.getByLabel('Dashboard password',{exact:true}).fill('overview-test-password');await page.getByLabel('Confirm password',{exact:true}).fill('overview-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
  await expect(page.getByRole('heading',{name:'Your search at a glance'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Pipeline',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'Today’s usage'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Running now'})).toBeVisible();
+ await expect(page.locator('.running-now li')).toHaveText(['Applying · Example Co','Grading · Sample Company × 2']);
  await expect(page.locator('.overview-usage dd')).toHaveText(['0 / ∞','0 / ∞','0 / ∞']);
  await expect(page.getByText('What is waiting',{exact:true})).toHaveCount(0);
  await expect(page.locator('.overview-usage dt')).toHaveText(['Grading','Application attempts','Confirmed applications']);
