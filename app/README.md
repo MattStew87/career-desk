@@ -52,3 +52,11 @@ receipt for up to 15 additional seconds of polling delays. It leaves the queue
 paused and never clicks again during that wait. A proven CAPTCHA-only attempt
 stays in Agent Issues without a manual request. Ambiguous sends remain
 unconfirmed. See the paused submission and challenge tests in tests/test_repairs.py.
+
+### Indeed connection status
+
+The research browser checks the account menu, sign-out control or a personalized
+greeting with My Jobs. My Jobs alone is public. Conflicting signals are unverified.
+A site restriction is distinct from an explicit sign-in prompt. The UI shows
+the check time and suppresses stale results during manual sign-in, browser
+errors or after 65 minutes. Test with `tests/test_networking.py`.

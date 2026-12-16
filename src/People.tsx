@@ -2,11 +2,16 @@ import React,{useEffect,useState} from 'react';
 type Props={state:any;api:any;act:any;openJob?:any};
 export function ResearchAccess({state,api,act,always=false}:Props&{always?:boolean}){
  const [busy,setBusy]=useState(false);const data=state.networking||{};const connections=data.connections||[];
- const issues=connections.filter((c:any)=>c.state!=='connected');
+ const status=(c:any)=>{
+   if(data.browser_mode==='manual')return 'check pending';
+   if(data.error||!c?.last_checked||Date.now()/1000-c.last_checked>3900)return 'not verified';
+   return c.state==='unavailable'?'not verified':c.state.replaceAll('_',' ');
+ };
+ const issues=['linkedin','indeed'].filter(site=>status(connections.find((c:any)=>c.site===site))!=='connected');
  async function open(){const tab=window.open('about:blank','career-research');setBusy(true);const r=await act(()=>api('/research/manual','POST'),'');if(r&&tab)tab.location.href=r.url;else tab?.close();setBusy(false)}
  async function check(){setBusy(true);await act(async()=>{const r=await api('/research/check','POST');if(!r.connections?.length)throw new Error(r.mode==='manual'?'Finish signing in first.':'The research browser could not be checked.');const bad=r.connections.filter((c:any)=>c.state!=='connected');return {message:bad.length?'Still needs attention: '+bad.map((c:any)=>c.site).join(', '):'Both sites verified. Eligible research can continue.'}},'Sign-in check completed');setBusy(false)}
  if(!always&&!issues.length&&!data.error&&data.browser_mode!=='manual')return null;
- return <section className={"research-access panel "+(issues.length||data.error?"needs-attention":"connected")} aria-label="Research account access"><div><strong>Research accounts</strong><p>{data.error||(data.browser_mode==='manual'?'Browser open for sign-in. Research waits until you select I’m signed back in.':'One sign-in check covers all waiting research. Referral holds stay in place.')}</p><div className="button-row">{['linkedin','indeed'].map(site=>{const c=connections.find((c:any)=>c.site===site);return <span className={"badge connection-state "+(c?.state||"unknown")} key={site}>{site==='linkedin'?'LinkedIn':'Indeed'} · {(c?.state||'Not checked').replaceAll('_',' ')}</span>})}</div></div><div className="button-row"><button className="subtle" disabled={busy} onClick={open}>Open browser</button><button className="primary" disabled={busy} onClick={check}>{busy?'Please wait…':'I’m signed back in'}</button></div></section>
+ return <section className={"research-access panel "+(issues.length||data.error?"needs-attention":"connected")} aria-label="Research account access"><div><strong>Research accounts</strong><p>{data.error||(data.browser_mode==='manual'?'Browser open for sign-in. Research waits until you select I’m signed back in.':'One sign-in check covers all waiting research. Referral holds stay in place.')}</p><div className="button-row">{['linkedin','indeed'].map(site=>{const c=connections.find((c:any)=>c.site===site);return <span className={"badge connection-state "+status(c).replaceAll(' ','_')} key={site}>{site==='linkedin'?'LinkedIn':'Indeed'} · {status(c)}{c?.last_checked&&data.browser_mode!=='manual'?' · checked '+new Date(c.last_checked*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):''}</span>})}</div></div><div className="button-row"><button className="subtle" disabled={busy} onClick={open}>Open browser</button><button className="primary" disabled={busy} onClick={check}>{busy?'Please wait…':'I’m signed back in'}</button></div></section>
 }
 export {People} from './PeopleWorkspace';
 export function JobNetworking({job,api,act,reload,onClose}:any){

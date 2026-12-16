@@ -99,6 +99,12 @@ class GuardedBrowser:
                     const textOf=selector=>(document.querySelector(selector)?.innerText||'').trim();
                     return {quick_apply:!!document.querySelector('[data-indeed-apply-jobid], .indeed-apply-button'),title:textOf('h1'),company:textOf('[data-testid="inlineHeader-companyName"], [data-testid="company-name"], .job-details-jobs-unified-top-card__company-name'),location:textOf('[data-testid="job-location"], .job-details-jobs-unified-top-card__primary-description-container'),description:textOf('#jobDescriptionText, .jobs-description-content__text'),json_ld:Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0,10).map(e=>e.textContent.slice(0,64000)),buttons:Array.from(document.querySelectorAll('button')).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,80)};
                 }''')
+                if url==SITES['indeed']:
+                    # Only boolean account controls leave the browser, never account identifiers.
+                    job_data['account_menu']=await page.locator(
+                        'button[aria-label*="account menu" i]:visible, button[aria-label*="profile menu" i]:visible, '
+                        '#gnav-main-container [data-gnav-element-name="AccountMenu"]:visible'
+                    ).count()>0
                 return {'url':page.url,'title':await page.title(),'text':text,'links':links,'status':status,'job_data':job_data}
             except Exception:
                 if page in self.auth_blocked:raise ResearchUnavailable('Sign-in or verification is needed') from None
@@ -109,8 +115,24 @@ class GuardedBrowser:
     async def check(self,site):
         try:
             data=await self.read(SITES[site]);t=data['text'].lower()
-            connected=(site=='linkedin' and ('messaging' in t and ('my network' in t or 'network' in t))) or (site=='indeed' and ('hello,' in t or 'sign out' in t or 'my jobs' in t))
+            if site=='indeed':
+                host=urlsplit(data['url']).hostname or ''
+                if not (host=='indeed.com' or host.endswith('.indeed.com')) or data.get('status')!=200:
+                    return {'site':site,'state':'unavailable','reason':'Indeed account page could not be verified'}
+                lines={line.strip() for line in t.splitlines()}
+                login=bool(lines & {'sign in','log in','sign in / create account'})
+                personal=any(re.fullmatch(r'hello,\s+.{1,80}',line) for line in lines)
+                account=('sign out' in lines or data.get('job_data',{}).get('account_menu')
+                         or (personal and 'my jobs' in lines))
+                if login and not account:
+                    return {'site':site,'state':'sign_in_needed','reason':'Indeed shows its sign-in prompt'}
+                if login or not account:
+                    return {'site':site,'state':'unavailable','reason':'Indeed login status could not be verified'}
+                return {'site':site,'state':'connected','reason':''}
+            connected='messaging' in t and 'network' in t
             return {'site':site,'state':'connected' if connected else 'sign_in_needed','reason':'' if connected else 'Could not verify the signed-in account'}
         except ResearchUnavailable as e:
-            msg=str(e);return {'site':site,'state':'verification_needed' if 'verification' in msg.lower() else 'sign_in_needed','reason':msg}
+            msg=str(e)
+            state='verification_needed' if 'verification' in msg.lower() else ('unavailable' if site=='indeed' else 'sign_in_needed')
+            return {'site':site,'state':state,'reason':msg}
         except Exception:return {'site':site,'state':'unavailable','reason':'The site could not be checked; this is not proof of sign-out'}

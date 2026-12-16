@@ -302,3 +302,15 @@ def test_access_restriction_is_not_a_signout(store):
  research.record_check({'mode':'research','connections':[{'site':'indeed','state':'verification_needed','reason':'Access restricted'}]})
  payload=store.one('SELECT payload FROM delivery')['payload']
  assert 'needs verification' in payload and 'needs sign-in' not in payload
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('text,menu,expected',[
+ ('My Jobs',False,'unavailable'),('Hello, there',False,'unavailable'),
+ ('Sign in\nMy Jobs',False,'sign_in_needed'),('My Jobs',True,'connected'),
+ ('Hello, Example\nMy Jobs',False,'connected'),('Sign out',False,'connected'),
+ ('Sign in\nSign out',True,'unavailable')])
+async def test_indeed_login_evidence(tmp_path,text,menu,expected):
+ from app.research_access import GuardedBrowser,SITES
+ browser=GuardedBrowser(tmp_path,{})
+ browser.read=AsyncMock(return_value={'url':SITES['indeed'],'status':200,'text':text,'job_data':{'account_menu':menu}})
+ assert (await browser.check('indeed'))['state']==expected
