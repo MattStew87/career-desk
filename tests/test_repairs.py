@@ -318,3 +318,35 @@ async def test_waiting_questions_recheck_changed_facts_once_and_require_sources(
     assert await revisit_waiting(store,ai)==1
     assert store.job(jid)['status']=='matched'
     assert not store.rows("SELECT * FROM task WHERE state='open'")
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('late_receipt', [True, False])
+async def test_paused_one_off_waits_for_site_without_resubmitting(tmp_path,application_site,monkeypatch,late_receipt):
+    from app import captcha
+    from test_application import prepared_store
+    url,handler=application_site
+    db,jid,doc=prepared_store(tmp_path,url)
+    db.set('preferences',{**db.get('preferences',{}),'paused':True})
+    db.update_job(jid,document_id=doc['id'])
+    runner=BrowserRunner(db,None,Gmail(db),allow_local=True)
+    monkeypatch.setattr(captcha,'solve',AsyncMock(side_effect=AssertionError))
+    try:
+        page=(await runner.session(jid))['page']
+        await page.set_content("""<form onsubmit="event.preventDefault();window.clicks=(window.clicks||0)+1">
+            <button type="submit">Submit application</button></form>""")
+        target=next(c['id'] for c in (await runner.observe(jid))['controls'] if c['tag']=='button')
+        original=runner.confirmed
+        checks=[]
+        async def observe_receipt(job_id):
+            checks.append(job_id)
+            if late_receipt and len(checks)==4:
+                await page.set_content('<p>Thank you for applying</p>')
+            return await original(job_id)
+        runner.confirmed=observe_receipt
+        result=await runner.action(jid,{'action':'submit','target':target},human=True)
+        assert len(checks)==(4 if late_receipt else 8)
+        assert await page.evaluate('window.clicks')==1
+        assert db.get('preferences')['paused']
+        assert result==('confirmed' if late_receipt else 'validation')
+        captcha.solve.assert_not_awaited()
+    finally:await runner.close()

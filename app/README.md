@@ -44,3 +44,11 @@ listing allows remote work. Ambiguous cases still need eligibility review.
 Keep roles with missing, placeholder or broad location fields when there is no
 contradictory evidence. An unknown location can stay in review. It does not
 establish remote eligibility or authorize a relocation commitment.
+
+### One-off submissions while paused
+
+After an explicitly authorized click, the browser watches for a delayed site
+receipt for up to 15 additional seconds of polling delays. It leaves the queue
+paused and never clicks again during that wait. A proven CAPTCHA-only attempt
+stays in Agent Issues without a manual request. Ambiguous sends remain
+unconfirmed. See the paused submission and challenge tests in tests/test_repairs.py.

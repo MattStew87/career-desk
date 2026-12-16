@@ -389,6 +389,16 @@ class BrowserRunner:
             return str(path.relative_to(self.store.root))
         except Exception:return None
 
+    async def wait_for_site_receipt(self,job_id):
+        """Observe an authorized click without restarting automation or clicking again."""
+        for delay in (1,2,3,4,5):
+            job=self.store.job(job_id)
+            if job['submission_state']=='confirmed':return True
+            if job['archived'] or job['submission_state']!='pending':return False
+            await asyncio.sleep(delay)
+            if await self.confirmed(job_id):return True
+        return self.store.job(job_id)['submission_state']=='confirmed'
+
     async def confirmed(self,job_id,*,retained=False):
         observation=await self.observe(job_id,retained=retained)
         scope=self.sessions[job_id].get('scope')
@@ -845,6 +855,9 @@ class BrowserRunner:
                     if await self.confirmed(job_id): return 'confirmed'
                 for _ in range(3):
                     if await self.complete_email_verification(job_id,submitted_at): return 'confirmed'
+                    if human and self.store.get('preferences',{}).get('paused'):
+                        if await self.wait_for_site_receipt(job_id):return 'confirmed'
+                        break
                     challenge='blocked' if s.get('scope') and not s['scope'].external else await captcha.solve(self,job_id)
                     if await self.confirmed(job_id): return 'confirmed'
                     if challenge in ('blocked','denied'): break
@@ -876,7 +889,7 @@ class BrowserRunner:
                 if not changed:return 'waiting'
                 self.store.execute("UPDATE event SET kind='submission_prevented',text='Verification stopped the form before an application request was sent' WHERE id=?",(reservation,))
                 self.store.event('submission_blocked','Site verification did not finish; the complete write-request record contains no application submission.',job_id,{'reason':'verification','write_requests':writes})
-                await self.wait_for_user(job_id,'Site verification did not finish','The CAPTCHA blocked this attempt before an application request was sent. The agent reached its verification limit. This application is stuck at CAPTCHA. Diagnostic evidence is retained; no answer or manual completion is requested.')
+                await self.wait_for_user(job_id,'Site verification did not finish','Stuck at CAPTCHA. Site verification did not finish. No application request was sent. No action is needed from you.')
                 return 'waiting'
             if stage=='click_returned' and not failure and recovery.employer_application_limit(evidence):
                 self.store.update_job(job_id,status='needs_you',submission_state='none')
