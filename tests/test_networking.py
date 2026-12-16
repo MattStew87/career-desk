@@ -296,3 +296,9 @@ async def test_job_discovery_includes_city_exceptions_without_general_people_sea
  assert len(urls)==6
  assert all(any(city in unquote(u) for u in urls) for city in ['Boston, MA','Washington, DC'])
  assert all('/people/' not in u for u in urls)
+
+def test_access_restriction_is_not_a_signout(store):
+ research=Research(store,None,Telegram(store))
+ research.record_check({'mode':'research','connections':[{'site':'indeed','state':'verification_needed','reason':'Access restricted'}]})
+ payload=store.one('SELECT payload FROM delivery')['payload']
+ assert 'needs verification' in payload and 'needs sign-in' not in payload

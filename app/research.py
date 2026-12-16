@@ -43,7 +43,9 @@ class Research:
             if state=='connected':incident=None
             self.store.execute('INSERT INTO research_connection(site,state,reason,incident,last_checked,last_success) VALUES(?,?,?,?,?,?) ON CONFLICT(site) DO UPDATE SET state=excluded.state,reason=excluded.reason,incident=excluded.incident,last_checked=excluded.last_checked,last_success=coalesce(excluded.last_success,research_connection.last_success)',(site,state,item['reason'],incident,now(),now() if state=='connected' else None))
             if state in ('sign_in_needed','verification_needed') and n.settings(self.store).sign_in_alerts:
-                self.telegram.queue_research('research-auth:'+site+':'+incident,site.title()+' needs sign-in. Open Career Desk → Open browser, sign in, then select I’m signed back in. Affected research and applications will be checked together.')
+                message=(' needs verification or is restricting access. This does not confirm a sign-out.' if state=='verification_needed'
+                         else ' needs sign-in. Open Career Desk → Open browser, sign in, then select I’m signed back in. Affected research and applications will be checked together.')
+                self.telegram.queue_research('research-auth:'+site+':'+incident,site.title()+message)
             if state=='connected':
                 self.store.execute("UPDATE delivery SET state='suppressed' WHERE state='queued' AND dedup_key LIKE ?",('research-auth:'+site+':%',))
         if (resume or recovered) and any(x['state']=='connected' for x in result.get('connections',[])):

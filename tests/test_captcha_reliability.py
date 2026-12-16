@@ -74,3 +74,18 @@ async def test_browser_dynamic_tiles_are_reobserved_before_verifying(store,instr
             assert 'replacement squares' in instructions[1]
             assert 'Click Verify' in instructions[2]
         finally:await chrome.close()
+
+@pytest.mark.asyncio
+async def test_passive_attribution_does_not_hide_verification():
+    from playwright.async_api import async_playwright
+    async with async_playwright() as pw:
+        browser=await pw.chromium.launch(executable_path='/usr/bin/google-chrome')
+        try:
+            page=await browser.new_page()
+            await page.route('https://www.google.com/recaptcha/**',lambda route:route.fulfill(
+                content_type='text/html',body='protected by reCAPTCHA' if route.request.url.endswith('/anchor') else 'Verify you are human'))
+            await page.set_content('<div class="grecaptcha-badge"><iframe height="60" src="https://www.google.com/recaptcha/api2/anchor"></iframe></div>')
+            assert await captcha.visible_widget(page) is None
+            await page.set_content('<div class="grecaptcha-badge"><iframe height="60" src="https://www.google.com/recaptcha/api2/anchor"></iframe></div><iframe src="https://www.google.com/recaptcha/api2/bframe"></iframe>')
+            assert (await captcha.visible_widget(page))[2]=='Verify you are human'
+        finally:await browser.close()

@@ -25,6 +25,12 @@ async def visible_widget(page):
                 verified=True;continue
             if IMAGE_TASK.search(text) or re.search(r'click.*verify|verify.*human|not a robot|human verification|i am human',text,re.I):
                 found.append((bool(IMAGE_TASK.search(text)),frame,element,text))
+            elif (not await checkbox.count() and box['height']<=80
+                  and await element.evaluate("el => !!el.closest('.grecaptcha-badge')")
+                  and ' '.join(text.lower().split())=='protected by recaptcha'):
+                # Passive attribution is not an interactive prompt. Leave the
+                # provider running and continue inspecting all other frames.
+                continue
             else:unknown=True
         except Exception: unknown=True
     if not found:
