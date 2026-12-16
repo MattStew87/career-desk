@@ -233,9 +233,8 @@ class Research:
             self.store.execute('UPDATE research_run SET seconds=seconds+? WHERE id=?',(max(0,now()-started),run['id']))
     async def discover(self,read,connected):
         from . import discovery,matching
-        from .roles import TARGETS
-        titles=TARGETS.split('; ')
-        focus=titles[int(now()//10800)%len(titles)]
+        from .roles import search_focus
+        focus=search_focus(int(now()//10800))
         urls=[]
         if 'linkedin' in connected:urls.append('https://www.linkedin.com/jobs/search/?keywords='+quote(focus)+'&f_WT=2&location=United%20States')
         if 'indeed' in connected:urls.append('https://www.indeed.com/jobs?q='+quote(focus)+'&l=Remote')

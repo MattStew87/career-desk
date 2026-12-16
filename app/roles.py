@@ -2,7 +2,7 @@
 import re
 
 
-TARGETS = (
+_CATALOG = (
     'Data Engineer; Data Pipeline Engineer; ETL Engineer; '
     'Backend Engineer; Backend Software Engineer; Software Engineer—Backend; '
     'Software Engineer—Data Platform; Software Engineer—Data Infrastructure; '
@@ -21,15 +21,21 @@ TARGETS = (
     'Crypto Backend Engineer; Blockchain Indexing Engineer; Protocol Data Engineer; '
     'Blockchain Parser Developer; Data Ingestion Engineer—Blockchain; Onchain Analytics Engineer'
 )
-# Retained for saved profiles that add optional titles; all agreed families are primary.
-SECONDARY = ''
+PRIORITIES = (
+    'Priority 1 is hands-on AI engineering, including applied AI, agents, integrations and AI infrastructure. '
+    'Priority 2 is data engineering and adjacent data infrastructure, platforms, ingestion, pipelines, ETL and storage. '
+    'Priority 3 is general software engineering, including backend and full stack. '
+    'Give the first two families substantially more weight than general software when grading role fit. '
+    'Other specialties are lower priority unless their actual responsibilities put them in a higher family. '
+    'Preserve qualification, eligibility and seniority requirements.'
+)
 EXCLUSIONS = (
     'Explicit Senior, Staff, Principal, Lead and engineering management; sales, pitching, '
     'presales or advisory-only roles; training/adoption-only AI enablement; '
     'general Analytics Engineer unless relevant AI or blockchain data infrastructure; '
     'Data Analyst; BI/reporting; frontend-focused; ML research/model training'
 )
-ROLE_GUIDANCE = (
+ROLE_GUIDANCE = PRIORITIES + ' ' + (
     'Prefer hands-on software, data and AI implementation: skills, plugins, MCP servers, '
     'reusable workflow automation, data feeds into/out of AI and useful downstream actions. '
     'Highest interest: hands-on AI engineering and adjacent AI automation/agent implementation. '
@@ -79,17 +85,47 @@ def crypto_related(job):
     return any(CRYPTO_DOMAIN.search(job.get(field) or '') for field in ('title', 'company', 'description'))
 
 
+DATA_TITLE = re.compile(
+    r'\b(?:data[- ](?:engineer\w*|pipeline\w*|ingestion|platform\w*|infrastructure|infra|warehous\w*|'
+    r'integration\w*|storage|systems?|processing|streaming|quality|lake\w*)|big data|databases?|'
+    r'postgres(?:ql)?|etl|elt|blockchain (?:indexing|parser)|onchain analytics)\b',re.I)
+DATA_WORK = re.compile(
+    r'\b(?:build|design|develop|maintain|own|operat|implement|scal)\w*\b[^.!?\n]{0,85}'
+    r'\b(?:data (?:pipelines?|infrastructure|platforms?|warehouses?|ingestion|lakes?)|'
+    r'(?:etl|elt|streaming|ingestion) pipelines?)\b',re.I)
+SOFTWARE_TITLE = re.compile(r'\b(?:software|back[- ]?end|full[- ]?stack|developer (?:tools|productivity|experience)|internal tools|forward[- ]deployed)\b',re.I)
+
+
+def family(job):
+    title=job.get('title') or ''
+    if is_ai_role(job):return 'ai'
+    if DATA_TITLE.search(title) or DATA_WORK.search(job.get('description') or ''):return 'data'
+    if SOFTWARE_TITLE.search(title):return 'software'
+    return 'other'
+
+
 def evaluation_priority(job):
-    """Lower sorts first, within a queue stage; no model calls are needed."""
+    """Rank families first and prefer remote arrangements within each family."""
     from .location_policy import priority
-    title = job['title']
-    if is_ai_role(job):
-        return -5 + priority(job)
-    if (AI_TITLE.search(title) or (title_candidate(title) and crypto_related(job))
-            or re.search(r'back[- ]?end|database|postgres|data (?:engineer|pipeline|ingestion|warehouse|platform|infrastructure)|\b(?:etl|elt)\b|protocol data|developer (?:tools|productivity|experience)|internal tools|forward[- ]deployed|\bplatform engineer\b|\bdevops\b|\bsre\b|site reliability', title, re.I)):
-        rank = 0
-    elif re.search(r'software|full[- ]?stack|platform|infrastructure', title, re.I):
-        rank = 10
-    else:
-        rank = 20
-    return rank + priority(job)
+    return {'ai':0,'data':100,'software':200,'other':300}[family(job)]+priority(job)
+
+
+def split_titles(titles):
+    groups={key:[] for key in ('ai','data','software','other')}
+    for title in dict.fromkeys(titles):
+        if title:groups[family({'title':title})].append(title)
+    return groups
+
+
+TITLES=split_titles(_CATALOG.split('; ')+['Software Engineer','Full Stack Engineer'])
+TARGETS='; '.join(TITLES['ai']+TITLES['data'])
+SECONDARY='; '.join(TITLES['software']+TITLES['other'])
+
+
+def search_focus(slot):
+    """Rotate independently through each family without increasing search volume."""
+    cycle=('ai','data','ai','data','ai','software','data','ai','data','ai')
+    turns,offset=divmod(slot,len(cycle))
+    key=cycle[offset]
+    index=turns*cycle.count(key)+cycle[:offset].count(key)
+    return TITLES[key][index%len(TITLES[key])]

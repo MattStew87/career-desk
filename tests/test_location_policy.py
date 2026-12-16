@@ -51,6 +51,6 @@ def test_remote_hybrid_onsite_priority_within_role():
  with pytest.raises(ValueError):Profile(nonremote_locations=['New York, NY'])
 
 
-def test_remote_preference_precedes_office_role_family_priority():
- assert matching.evaluation_priority({'title':'Full Stack Engineer','location':'Remote US'}) < matching.evaluation_priority({'title':'AI Engineer','location':'Boston Hybrid'})
- assert matching.evaluation_priority({'title':'Full Stack Engineer','location':'Boston Hybrid'}) < matching.evaluation_priority({'title':'AI Engineer','location':'Boston On-site'})
+def test_role_family_precedes_location_for_eligible_jobs():
+ assert matching.evaluation_priority({'title':'Full Stack Engineer','location':'Remote US'}) > matching.evaluation_priority({'title':'AI Engineer','location':'Boston Hybrid'})
+ assert matching.evaluation_priority({'title':'Full Stack Engineer','location':'Boston Hybrid'}) > matching.evaluation_priority({'title':'AI Engineer','location':'Boston On-site'})

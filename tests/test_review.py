@@ -59,10 +59,10 @@ async def test_scan_filters_deduplicates_and_prioritizes_without_models(store,mo
     assert await discovery.scan(store)==3
     assert 1<maximum<=4
     assert await discovery.scan(store)==0
-    # All named role families are primary peers; generic software titles follow.
+    # General software precedes unrelated infrastructure operations.
     titles=[store.job(store.claim()['job_id'])['title'] for _ in range(3)]
-    assert set(titles[:2])=={'Backend Engineer','SRE'}
-    assert titles[2]=='Software Engineer'
+    assert set(titles[:2])=={'Backend Engineer','Software Engineer'}
+    assert titles[2]=='SRE'
     assert not store.rows('SELECT * FROM usage')
 
 
@@ -84,7 +84,7 @@ async def test_email_import_queues_one_priority_evaluation(store,monkeypatch):
     run={'kind':'import','job_id':None,'payload':dump({'url':'https://example.com/job'})}
     await worker.perform(run);await worker.perform(run)
     assert len(store.rows('SELECT * FROM run'))==1
-    assert store.claim()['priority']==0
+    assert store.claim()['priority']==matching.evaluation_priority({'title':'Backend Engineer','location':'Remote US'})
 
 
 def test_html_job_alert_preserves_link_targets():

@@ -51,17 +51,24 @@ def test_ai_roles_precede_other_eligible_families_without_crypto_boost():
                 job('Developer Tools Engineer'), job('PostgreSQL Engineer'),
                 job('Platform Engineer'), job('DevOps Engineer'), job('SRE'),
                 job('Site Reliability Engineer'), job('Database Reliability Engineer')]
-    assert len({matching.evaluation_priority(p) for p in postings}) == 1
-    assert matching.evaluation_priority(job('AI Workflow Engineer')) < matching.evaluation_priority(postings[0])
+    assert [roles.family(p) for p in postings]==[
+        'data','data','data','software','data','data','software','software','data',
+        'other','other','other','other','data']
+    assert roles.family(job('Backend Engineer',description='Build scalable data pipelines.'))=='data'
+    assert roles.family(job('Software Engineer',description='Develop AI agents.'))=='ai'
+    assert roles.family(job('Software Engineer',description='We use AI tools for coding.'))=='software'
 
 
-def test_all_roles_page_titles_are_primary_search_defaults():
-    assert roles.SECONDARY == ''
-    for title in roles.TARGETS.split('; '):
+def test_ordered_search_defaults():
+    from collections import Counter
+    assert Counter(roles.family(job(roles.search_focus(i))) for i in range(10))=={'ai':5,'data':4,'software':1}
+    assert set(roles.search_focus(i) for i in range(500))==set(sum([roles.TITLES[k] for k in ('ai','data','software')],[]))
+    assert 'Priority 2' in matching.MATCH_PROMPT
+    for title in (roles.TARGETS+'; '+roles.SECONDARY).split('; '):
         posting=job(title)
-        assert discovery.title_candidate(title), title
-        assert matching.hard_exclusion(posting, Profile().model_dump()) is None, title
-        assert matching.evaluation_priority(posting) == (-5 if roles.is_ai_role(posting) else 0), title
+        assert discovery.title_candidate(title),title
+        assert matching.hard_exclusion(posting,Profile().model_dump()) is None,title
+        assert (roles.family(posting) in ('ai','data'))==(title in roles.TARGETS.split('; '))
 
 
 @pytest.mark.asyncio
@@ -76,7 +83,7 @@ async def test_discovery_queues_ai_and_crypto_alongside_backend(store, monkeypat
         job(t, source='ashby:example', external_key=t) for t in titles
     ]))
     assert await discovery.scan(store) == 4
-    assert [store.job(store.claim()['job_id'])['title'] for _ in range(4)] == [titles[1],titles[0],titles[2],titles[3]]
+    assert [store.job(store.claim()['job_id'])['title'] for _ in range(4)] == [titles[1],titles[2],titles[3],titles[0]]
     assert not store.rows('SELECT * FROM usage')
 
 

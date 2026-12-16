@@ -20,3 +20,16 @@ persistent lanes and respects pause, provider and application batch controls.
 The private data directory contains the database, profile, documents and evidence.
 Keep personal facts in the private answer bank. Use SQLite backup before bulk
 changes and restore only with writers stopped. Never run a second worker on live data.
+
+## Role priorities
+
+[roles.py](roles.py) ranks hands-on AI first, data engineering and data infrastructure
+second, software engineering third and other specialties last. Concrete engineering
+duties can promote a generic title. Remote work comes first within each family.
+Explicit manual priorities, pipeline stages, eligibility rules and referral holds
+still apply. [matching.py](matching.py) supplies the same preference order to the
+grader without adding points to existing scores.
+
+[research.py](research.py) uses a ten-slot keyword rotation with five AI, four
+data and one software search. These are query slots, not quotas for applications.
+Employer feeds still supply all eligible specialties.
