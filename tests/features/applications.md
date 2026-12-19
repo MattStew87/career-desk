@@ -13,6 +13,9 @@ contact history and saved limits. `npm run test:ui` covers retrying a failed
 detail request. The daily browser fixture checks the evidence countdown
 and both manual outcomes. Use `tests/test_performance.py` to guard read-only
 detail access, bounded query counts and stable ordering.
+Compare the stage counts with filtered results for queued, blocked and
+pending jobs. Search for literal percent signs, underscores and backslashes.
+Check score order across pages, including a partial last page and empty results.
 
 On a daily-session Agent Issue, use Open form and copy previously recorded answers. In
 Get a draft, paste a question and select Draft answer. Check the response
@@ -49,6 +52,9 @@ simple answers such as Yes or No skip rewriting and save on one click.
   second tab. Check that attempts and the screenshot follow the manual card,
   before Form answers. Open Recorded answers with Enter, search at five
   entries, edit one, collapse and reopen. Confirm no write before Save.
+  Its inner card should have a distinct outline when open and closed.
+  In Needs Answer check the yellow panel and its right edge before and
+  after preview, including at phone width.
 - Applying hides receipt controls. In Unconfirmed, enter fewer than ten
   trimmed characters and check the countdown. Double-click Confirmed received
   with valid evidence on mobile. Expect one write and Applied. On desktop use

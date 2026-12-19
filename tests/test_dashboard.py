@@ -43,10 +43,14 @@ def test_stale_clarification_does_not_overwrite_a_new_question(client):
     assert json.loads(s.one('SELECT details FROM task WHERE id=?',(tid,))['details'])=={'question':'New?'}
 
 
-def test_clarification_retrieves_existing_application_answers(client):
+def test_clarification_retrieves_existing_application_answers(client,monkeypatch):
     s=client.app.state.store
+    monkeypatch.setattr('app.knowledge.approved_resumes',lambda store,email:[{'id':'1','text':'Experience building mobile apps.'}])
     jid,_=s.upsert_job({'company':'Example','title':'Engineer','status':'needs_you'})
-    s.update_job(jid,answers={'Current job title':{'value':'Co-Founder & Software Engineer','sources':['resume:1']}})
+    s.update_job(jid,answers={
+        'Current job title':{'value':'Co-Founder & Software Engineer','sources':['resume:1']},
+        'Previous job title':{'value':'Obsolete title','sources':['resume:2']},
+    })
     question='What is your current or previous job title?'
     tid=s.task('browser','Answer needed','No title was supplied',jid,details={'question':question})
     client.app.state.ai.decide=AsyncMock(return_value={'explanation':'Your application already records Co-Founder & Software Engineer.'})
@@ -54,6 +58,7 @@ def test_clarification_retrieves_existing_application_answers(client):
     assert result.status_code==200,result.text
     facts=client.app.state.ai.decide.call_args.args[2]['relevant_facts']
     assert 'Co-Founder & Software Engineer' in json.dumps(facts)
+    assert 'Obsolete title' not in json.dumps(facts)
 
 
 def record(s,stamp,*,provider='api',purpose='application',model='gpt-6-luna',legacy=False):

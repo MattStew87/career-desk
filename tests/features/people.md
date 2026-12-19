@@ -14,6 +14,10 @@ and the short conversation request. An unsupported draft must not overwrite
 a valid one. Confirm history, job links and independent scrolling. The notes editor is gone.
 Existing notes stay in storage.
 
+Filter already loaded contacts by name, company, role and status. Typing
+and clearing a filter must not fetch the list again. Switch jobs and verify
+the new list is scoped to the selected job.
+
 Check the LinkedIn and Indeed controls in Settings → Connections and Networking.
 Check professional email evidence and any delivery warnings.
 Verify that unavailable access remains visible on People. Use fixture accounts

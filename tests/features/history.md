@@ -30,3 +30,11 @@ redirect and the saved limits in `node tests/pagination-browser.mjs`.
 On Usage & backup check outcomes and model activity. The full backup download
 stays disabled until acknowledged and disables again on uncheck. Test archive
 contents only in `tests/test_core.py` with synthetic credentials.
+
+Check a new profile for blank location, unset work eligibility and no assumed
+salary. Saving an existing profile keeps those choices and leaves the retired
+background text in private storage. It stays out of the editor and model input.
+Run `.venv/bin/python -m pytest tests/test_resume_pair.py tests/test_dashboard.py`.
+Verify evidence from both current PDFs reaches matching and answers, shared
+passages appear once, and replacing a PDF excludes its stale citations. The
+job still receives only its selected résumé.

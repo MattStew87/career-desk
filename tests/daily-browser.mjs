@@ -15,7 +15,7 @@ from app.store import now
 app=api.create_app(Path(sys.argv[1]),bootstrap=False)
 s=app.state.store
 s.set('preferences',{'paused':True,'daily_volume_uncapped':True,'hn_enabled':False,'telegram_enabled':False})
-s.set('profile',{'name':'Example Candidate','auto_submit':True,'apply_with_missing_terms':True})
+s.set('profile',{'name':'Example Candidate','salary_default':115000,'country':'United States','auto_submit':True,'apply_with_missing_terms':True})
 s.set('source_expansion_at',now())
 from app.answers import save_clean
 save_clean(s,'Have you ever worked for or been employed by any company other than Sample Co?','No')
@@ -69,11 +69,11 @@ try{
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
    }
  }
- await page.screenshot({path:path.join(directory,'evidence','sample.png'),clip:{x:0,y:0,width:12,height:8}});
  await page.goto(url);
  for(const label of ['Dashboard password','Confirm password'])await page.getByLabel(label,{exact:true}).fill('daily-test-password');
  await button('Create workspace').click();
  await check('idle');
+ await page.screenshot({path:path.join(directory,'evidence','sample.png'),clip:{x:0,y:0,width:12,height:8}});
  await button('Start session').click();
  await button('Pause').click();
  await button('Resume').click();

@@ -21,7 +21,15 @@ AGENTS.md
 *.key
 *.sqlite3
 *.sqlite3-*
+*.sqlite
+*.sqlite-*
 *.db
+*.db-*
+*.p12
+*.pfx
+*.docx
+*.pdf
+*.har
 
 # Host-specific deployment scripts and bundled executable
 tools/deploy_networking.py

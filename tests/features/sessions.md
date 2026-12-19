@@ -16,8 +16,9 @@ approval can require a new review. The Review list highlights a whole row,
 including its checkbox, and omits explanations. Open a role and expand its
 short requirement flags to read the original evidence.
 
-Check the timestamp and counts for the latest batch on Today. Expand the list
-to see each role’s current status. An active batch groups unfinished
+Check the timestamp on Today. Active work shows progress counts. A finished
+batch hides the count strip and the number beside the disclosure. Expand
+the list to see each role’s current status. An active batch groups unfinished
 roles. A finished single-role batch shows its result directly. The daily
 fixture simulates that final state. Review tests exercise live approvals.
 
