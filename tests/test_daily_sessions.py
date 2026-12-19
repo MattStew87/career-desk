@@ -1,0 +1,238 @@
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app import matching, sessions, roles
+from app.sessions.schema import activate
+from app.sessions.engine import tick, dashboard
+from app.store import now
+from test_core import store, client
+from test_workflow import fit_result
+
+
+def setup(store):
+    store.set('preferences',{'paused':True,'min_score':60,'daily_volume_uncapped':True})
+    store.set('profile',{'apply_with_missing_terms':True,'auto_submit':True})
+    activate(store)
+
+
+def start(store):
+    sessions.action(store,'start',{'id':dashboard(store)['id']})
+    run=store.claim(('scan',))
+    assert run
+    store.finish(run['id'])
+
+
+def posting(i):
+    return dict(title='AI Engineer', company='Example '+str(i),url=f'https://example.org/jobs/{i}',
+                status='discovered',location='Remote US',description='Build AI agents for internal teams.')
+
+
+def candidate(store,i,score=80,decision='match'):
+    jid,new=store.upsert_job(posting(i))
+    if new:
+        store.update_job(jid,fit=fit_result(score=score,role_track='ai',decision=decision),status='review' if decision=='review' else 'matched')
+    return jid
+
+
+def approve(store,ids):
+    sessions.action(store,'approve',{'id':dashboard(store)['id'],'jobs':ids})
+
+
+def test_retire_and_reenter_only_when_observed(store):
+    old,_=store.upsert_job(posting(1))
+    store.update_job(old,status='needs_you',answers={'test':'old'},fit={'manual_approved':True})
+    store.task('browser','Q','',old,details={'question':'Example?'})
+    protected=[]
+    for index,status in enumerate(('applied','rejected','uncertain','needs_you','skipped','review'),2):
+        j,_=store.upsert_job(posting(index))
+        store.update_job(j,status=status,fit={'score':87})
+        if status=='review':store.event('submitting','Reserved',j)
+        protected.append(j)
+    setup(store)
+    assert activate(store)=={}
+    assert store.job(old)['archived'] and store.job(old)['answers']=={'test':'old'}
+    assert all(not store.job(j)['archived'] for j in protected)
+    start(store)
+    assert dashboard(store)['searched']==0
+    new,added=store.upsert_job(posting(1))
+    assert new!=old and added
+    assert not store.job(new)['answers'] and not store.job(new)['fit']
+    assert store.job(new)['created_at']==store.job(old)['created_at']
+    for index in range(1,8):
+        assert not store.upsert_job(posting(index))[1]
+    assert dashboard(store)['searched']==1
+
+
+def test_shortlist_parallel_approval_and_next(store,monkeypatch):
+    setup(store)
+    start(store)
+    ids=[candidate(store,i,61+i%38) for i in range(46)]
+    outsider=ids[0]
+    assert not store.enqueue('apply',outsider)
+    tick(store)
+    b=dashboard(store)
+    assert b['state']=='review' and len(b['items'])==40 and b['items'][0]['score']==98
+    picks=[j['id'] for j in b['items'][:3]]
+    with pytest.raises(ValueError):approve(store,[picks[0],outsider])
+    assert store.job(picks[0])['archived']
+    approve(store,picks)
+    with pytest.raises(ValueError):approve(store,picks)
+    monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
+    tick(store)
+    sessions.action(store,'pause',{'id':b['id']})
+    assert not store.claim(('apply',))
+    with store.connect() as c, pytest.raises(ValueError):sessions.authorize(c,picks[0])
+    sessions.action(store,'resume',{'id':b['id']})
+    with ThreadPoolExecutor(2) as pool:
+        runs=list(pool.map(lambda _:store.claim(('apply',)),range(2)))
+    assert len({r['job_id'] for r in runs})==2
+    for r in runs+[store.claim(('apply',))]:
+        assert r['job_id'] in picks
+        store.update_job(r['job_id'],status='needs_you')
+        store.finish(r['id'])
+    tick(store)
+    assert dashboard(store)['state']=='finished'
+    start(store)
+    for i in range(46):candidate(store,i)
+    tick(store)
+    b2=dashboard(store)
+    assert len(b2['items'])==6
+    assert not set(j['id'] for j in b2['items']) & set(j['id'] for j in b['items'])
+
+
+@pytest.mark.asyncio
+async def test_grading_and_review_gate(store):
+    setup(store)
+    start(store)
+    for i,track,quote in [(1,'ai','Build AI agents'),(2,'outside','Build AI agents'),(3,'ai','invented')]:
+        jid,_=store.upsert_job(posting(i))
+        ai=SimpleNamespace(decide=AsyncMock(return_value=fit_result(role_track=track,core_duty_quote=quote,decision='review')))
+        await matching.evaluate(store,ai,jid)
+        assert store.job(jid)['status']==('review' if i==1 else 'skipped')
+    tick(store)
+    assert not store.rows("SELECT * FROM task WHERE state='open'")
+    approve(store,[dashboard(store)['items'][0]['id']])
+    assert store.one("SELECT 1 FROM task WHERE kind='review' AND state='open'")
+    assert not store.claim(('apply',))
+
+
+def test_protected_report(client):
+    s=client.app.state.store
+    jid,_=s.upsert_job(dict(posting(2),status='needs_you'))
+    setup(s)
+    assert client.get('/api/state?scope=today').json()['batch']['state']=='idle'
+    assert client.post('/api/worker/start').status_code>=400
+    endpoint=f'/api/jobs/{jid}/reported'
+    assert client.post(endpoint,json={'outcome':'received'}).status_code>=400
+    assert client.post(endpoint,json={'outcome':'pending'}).is_success
+    assert s.job(jid)['submission_state']=='pending'
+    assert not s.enqueue('apply',jid)
+    assert client.post(endpoint,json={'outcome':'pending'}).status_code>=400
+    assert client.post(f'/api/jobs/{jid}/reconcile',json={'outcome':'received','evidence':'Portal confirmed receipt'}).is_success
+
+
+def test_freshness():
+    row={'posted_at':'invalid','created_at':now()-21*86400}
+    assert sessions.rank(row,now())[:2]==(0,'First seen')
+    row['posted_at']='2026-01-01'
+    assert sessions.rank(row,1767225600+7*86400)[:2]==(2.5,'Posted')
+
+
+@pytest.mark.parametrize('title,text,yes',[
+    ('Software Engineer','Build data pipelines.',True),
+    ('Support Engineer','Automate ticket resolution.',True),
+    ('Support Engineer','Answer tickets and reset passwords.',False),
+    ('Software Engineer','Use a coding assistant to build mobile games.',False),
+    ('Machine Learning Engineer','Build AI agents.',False),
+    ('Database Reliability Engineer','Administer Postgres clusters.',False),
+    ('Analytics Engineer','Manage dbt transformations.',True),
+])
+def test_track_gate(title,text,yes):
+    assert roles.plausible(dict(title=title,description=text))==yes
+
+
+def test_restart_safe_reservation_and_explicit_resume(client,monkeypatch):
+    s=client.app.state.store
+    browser=client.app.state.browser
+    setup(s)
+    start(s)
+    first=candidate(s,1)
+    second=candidate(s,2)
+    tick(s)
+    approve(s,[first])
+    monkeypatch.setattr(browser,'preflight',lambda *args,**kw:None)
+    with pytest.raises(ValueError):browser.reserve_submission(second,'https://example.org',human=True)
+    client.app.state.worker.recover()
+    assert s.get('preferences')['paused']
+    with pytest.raises(ValueError):browser.reserve_submission(first,'https://example.org',human=True)
+    sessions.action(s,'resume',{'id':dashboard(s)['id']})
+    browser.reserve_submission(first,'https://example.org')
+    with pytest.raises(ValueError):browser.reserve_submission(first,'https://example.org')
+    assert len(s.rows("SELECT 1 FROM event WHERE kind='submitting'"))==1
+    client.app.state.worker.recover()
+    assert s.job(first)['status']=='uncertain'
+    assert not s.claim(('apply',))
+
+
+def test_limit_carryover_and_previous_review(store):
+    setup(store)
+    start(store)
+    jid=candidate(store,1,decision='review')
+    tick(store)
+    approve(store,[jid])
+    tick(store)
+    prev=dashboard(store)
+    assert prev['state']=='finished' and prev['blocked']==1
+    sessions.action(store,'approve_review',{'id':prev['id'],'job_id':jid})
+    assert store.job(jid)['fit']['manual_approved']
+    store.set('preferences',{'paused':False,'daily_limit':1})
+    store.event('submitting','Earlier attempt',candidate_id(store))
+    tick(store)
+    assert store.get('preferences')['paused']
+    assert dashboard(store)['reason']=='Daily limit reached'
+    assert not store.claim(('apply',))
+
+
+def candidate_id(store):
+    return store.upsert_job(dict(posting('unrelated'),status='applied'))[0]
+
+
+def test_mail_stays_available_while_imports_and_legacy_tasks_wait(store):
+    setup(store)
+    jid=candidate_id(store)
+    for kind in ('import','posting_check','company_board','network_score','evaluate','scan','mail'):
+        store.enqueue(kind,jid if kind!='mail' else None)
+    assert store.claim()['kind']=='mail'
+    assert not store.claim()
+
+
+def test_repeat_click_and_stale_approval_rejected(store):
+    setup(store)
+    start(store)
+    a=candidate(store,1)
+    tick(store)
+    old=dashboard(store)['id']
+    sessions.action(store,'finish',{'id':old})
+    with pytest.raises(ValueError):approve(store,[a])
+    start(store)
+    with pytest.raises(ValueError):sessions.action(store,'finish',{'id':old})
+    assert dashboard(store)['state']=='searching'
+
+
+def test_saic_hold_blocks_application_without_lookup(store,monkeypatch):
+    setup(store)
+    store.set('employer_referrals',{'saic':'Sample referral'})
+    store.set('employer_referral_min_scores',{'saic':75})
+    start(store)
+    jid=candidate(store,1,score=75)
+    store.update_job(jid,company='SAIC')
+    tick(store)
+    approve(store,[jid])
+    monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
+    tick(store)
+    assert dashboard(store)['items'][0]['stage']=='networking_saic'
+    assert not store.claim(('apply',))
+    assert not store.one('SELECT 1 FROM research_run WHERE job_id=?',(jid,))

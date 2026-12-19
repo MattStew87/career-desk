@@ -21,6 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from . import sessions
+from .sessions.engine import dashboard
 from . import networking, discovery, documents, workflow, intake, models, knowledge, clarification, usage, recovery, matching, company_policy
 from .browser import BrowserRunner
 from .browser_view import BrowserView
@@ -197,7 +199,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                     if draft: t['details']['message_id']=draft['message_id']
             if scope not in ('full','messages'):
                 tasks=[{'kind':t['kind'],'attention_group':t['attention_group'],'details':{'question':bool(t['details'].get('question'))}} for t in tasks]
-            return {'profile':Profile(**store.get('profile',{})).model_dump(),'preferences':Preferences(**store.get('preferences',{})).model_dump(),
+            batch=None
+            if store.get('daily_sessions'):
+                batch=dashboard(store) if scope in ('today','full') else store.one('SELECT id,state FROM daily_batch ORDER BY started DESC LIMIT 1') or {'state':'idle'}
+            return {'batch':batch,
+                'profile':Profile(**store.get('profile',{})).model_dump(),'preferences':Preferences(**store.get('preferences',{})).model_dump(),
                 'networking':networking.snapshot(store),
                 'application_drain':{k:v for k,v in store.get('application_drain',{}).items() if k!='job_ids'},
                 'posting_checks':store.one("SELECT count(*) n FROM posting_check p JOIN job j ON j.id=p.job_id WHERE p.state IN ('pending','unknown') AND j.archived=0 AND j.submission_state='none' AND j.status NOT IN ('skipped','rejected','withdrawn')")['n'],
@@ -244,8 +250,17 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         store.execute("UPDATE run SET available_at=? WHERE state='queued' AND kind IN ('evaluate','apply')",(now(),))
         return {'ok':True}
 
+    @app.post('/api/batches/{action}')
+    async def batch_action(action:str,body:dict):
+        if action in ('approve','continue','approve_review'):
+            missing=[x['label'] for x in readiness(store) if not x['ok']]
+            if missing:raise ValueError('Finish setup first. '+', '.join(missing))
+        return sessions.action(store,action,body)
+
     @app.post('/api/worker/{action}')
     async def worker_action(action:str):
+        if store.get('daily_sessions') and action!='mail':
+            raise ValueError('Use Today to start or pause your daily session')
         p=Preferences(**store.get('preferences',{}))
         if action=='start':
             missing=[x['label'] for x in readiness(store) if not x['ok']]
@@ -335,6 +350,13 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         job['networking']=networking.job_info(store,jid)
         job['answers']=display_answers(job['answers'])
         job['browser_view']=browser_view.status(jid)
+        job['daily']=bool(store.get('daily_sessions'))
+        if job['daily']:
+            batch=store.one("SELECT * FROM daily_batch ORDER BY started DESC LIMIT 1")
+            job['last_batch']=batch['id'] if batch else None
+            job['can_continue']=not batch or batch['state']=='finished'
+            job['in_batch']=bool(store.one(f"SELECT 1 WHERE ? IN ({sessions.MEMBERS})",(jid,)))
+            job['previously_approved']=bool(store.one("SELECT 1 FROM batch_item WHERE job_id=? AND approved=1",(jid,)))
         job['recovery']=recovery.summary(store,jid)
         job['progress']=recovery.progress(store,job)
         job['review_blockers']=matching.review_blockers(job['fit'],Profile(**store.get('profile',{})).model_dump(),Preferences(**store.get('preferences',{})),job) if job['status']=='review' else []
@@ -349,6 +371,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         job['tasks']=store.rows("SELECT * FROM task WHERE job_id=? AND state='open' ORDER BY priority,created_at",(jid,))
         from .answer_search.groups import peers
         for task in job['tasks']:
+            task['manualOnly']=job['daily']
             task['details']=json.loads(task['details'])
             if task['kind']=='browser' and task['details'].get('question'):
                 task['related']=peers(store,task['id'])
@@ -380,6 +403,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
     @app.post('/api/jobs/{jid}/{action}')
     async def job_action(jid:str,action:str,body:dict={}):
         job=require_job(jid)
+        if store.get('daily_sessions'):
+            if action=='reported':
+                return sessions.report(store,jid,body)
+            if action in ('approve','resume','evaluate') and not store.one(f"SELECT 1 WHERE ? IN ({sessions.MEMBERS})",(jid,)):
+                raise ValueError('This job is outside the active approved batch')
         if action=='evaluate':
             if job['archived'] or job['submission_state']!='none' or job['status'] not in ('saved','discovered','review','matched','needs_you'):
                 raise ValueError('Only an unsubmitted, active job can be evaluated')

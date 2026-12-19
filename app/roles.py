@@ -2,58 +2,49 @@
 import re
 
 
-_CATALOG = (
-    'Data Engineer; Data Pipeline Engineer; ETL Engineer; '
-    'Backend Engineer; Backend Software Engineer; Software Engineer—Backend; '
-    'Software Engineer—Data Platform; Software Engineer—Data Infrastructure; '
-    'Data Platform Engineer; Data Infrastructure Engineer; '
-    'Developer Tools Engineer; Developer Productivity Engineer; Developer Experience Engineer; '
-    'Internal Tools Engineer; Database Engineer; PostgreSQL Engineer; '
-    'Platform Engineer; DevOps Engineer; Site Reliability Engineer; Database Reliability Engineer; '
-    'Applied AI Engineer; AI Engineer; AI Product Engineer; AI Application Engineer; LLM Application Engineer; '
-    'AI Agent Engineer; AI Integration Engineer; AI Operations Engineer; AI Automation Engineer; AI Workflow Engineer; AI Implementation Engineer; '
-    'AI Deployment Engineer; AI Data Engineer; Data Engineer—AI; Forward Deployed Engineer—AI; '
-    'Agentic Systems Engineer; AI Enablement Engineer; '
-    'AI Acceleration Engineer; AI Solutions Engineer; AI Technical Consultant; '
-    'AI Solutions Architect; AI Systems Architect; AI Systems Design Architect; '
-    'AI Automation Architect; Internal Tools Engineer—AI; Business Systems Engineer—AI; '
-    'Blockchain Data Engineer; Onchain Data Engineer; Crypto Data Engineer; Blockchain Infrastructure Engineer; '
-    'Crypto Backend Engineer; Blockchain Indexing Engineer; Protocol Data Engineer; '
-    'Blockchain Parser Developer; Data Ingestion Engineer—Blockchain; Onchain Analytics Engineer'
-)
+VERSION = 2
+TITLES = {
+    'ai': [
+        'Applied AI Engineer','AI Engineer','Workflow Automation Engineer','AI Application Engineer',
+        'AI Product Engineer','LLM Engineer','AI Agent Engineer','Agentic Systems Engineer',
+        'AI Automation Engineer','AI Workflow Engineer','AI Integration Engineer',
+        'Business Systems Engineer','Integrations Engineer','GTM Engineer','Support Engineer (AI & Automations)',
+        'Internal Tools Engineer','AI Operations Engineer','AI Enablement Engineer','AI Acceleration Engineer',
+        'AI Platform Engineer','Agent Infrastructure Engineer','AI Productivity Engineer',
+        'Developer Productivity Engineer','Developer Tools Engineer','Developer Experience Engineer',
+        'Forward Deployed Engineer','AI Implementation Engineer','AI Deployment Engineer',
+        'AI Solutions Engineer','AI Technical Consultant','AI Solutions Architect','AI Automation Architect',
+    ],
+    'data': [
+        'Data Engineer','Data Infrastructure Engineer','Data Platform Engineer','Data Pipeline Engineer',
+        'ETL Engineer','Data Integration Engineer','Streaming Data Engineer',
+        'Software Engineer, Data Platform','Software Engineer, Data Infrastructure',
+        'Analytics Engineer','Data Analytics Engineer','FinOps Data Engineer','AI Data Engineer',
+    ],
+}
+TARGETS = '; '.join(TITLES['ai'])
+SECONDARY = '; '.join(TITLES['data'])
 PRIORITIES = (
-    'Priority 1 is applied AI product engineering. Favor shipping features that connect existing models to '
-    'company data, search, APIs and tools, with testing and reliability in production. '
-    'Skip machine learning roles, including ML platforms, training, fine-tuning, model research and inference optimization, '
-    'even under AI or generic software titles. Using a hosted model, evaluating application outputs or working '
-    'alongside ML teams is fine. Judge the duties assigned to the applicant. '
-    'Priority 2 is data engineering and adjacent data infrastructure, platforms, ingestion, pipelines, ETL and storage. '
-    'Priority 3 is general software engineering, including backend and full stack. '
-    'Give the first two families substantially more weight than general software when grading role fit. '
-    'Other specialties are lower priority unless their actual responsibilities put them in a higher family. '
-    'Preserve qualification, eligibility and seniority requirements.'
+    'Priority 1 is applied AI and workflow automation. Prefer internal business processes, enterprise API '
+    'integrations and tools with or without AI. Customer implementations and software using existing models '
+    'also qualify. Priority 2 is production data pipelines and shared data infrastructure, equally. '
+    'Judge primary deliverables. Generic software, platform, consulting and developer tools require evidence '
+    'of one of these two responsibilities. Skip work outside them, regardless of title or employer.'
 )
 EXCLUSIONS = (
-    'Explicit Senior, Staff, Principal, Lead and engineering management; sales, pitching, '
-    'presales or advisory-only roles; training/adoption-only AI enablement; '
-    'general Analytics Engineer unless relevant AI or blockchain data infrastructure; '
-    'Data Analyst; BI/reporting; frontend-focused; machine learning engineering, MLOps, model development, training and optimization'
+    'Senior, staff, principal, lead or management. Model training, predictive modeling, ML research, GPU '
+    'infrastructure, QA automation, industrial controls, routine support, administration, sales, presales, '
+    'advisory work or training. Reporting, dashboards, standalone databases and database product development.'
 )
-ROLE_GUIDANCE = PRIORITIES + ' ' + (
-    'Prefer hands-on software, data and AI implementation: skills, plugins, MCP servers, '
-    'reusable workflow automation, data feeds into/out of AI and useful downstream actions. '
-    'Highest interest: hands-on AI engineering and adjacent AI automation/agent implementation. '
-    'Prioritize roles like ClickHouse AI Operations Engineer and Phantom AI Engineer: build internal AI tools, '
-    'agents, MCP/API integrations, knowledge search and reliable AI applications across teams. '
-    'AI Engineer is an explicit target title; judge the actual work, not the company branding. '
-    'Search broadly by responsibilities, not exact titles. '
-    'Software and data engineering remain eligible, including general roles across industries: ingestion, ETL/ELT, '
-    'pipelines, orchestration, warehousing and data quality, plus AI and crypto data workflows. '
-    'Customer collaboration is fine when building; '
-    'Solutions, Consultant, Enablement and Architect titles must involve implementation, not sales or pitching. '
-    'Architect alone is not a seniority exclusion; actual scope must fit. Include associate, Engineer I/II '
-    'and suitable mid-level roles; consider Platform Engineer, DevOps, SRE and Database Reliability Engineer. '
-    'These are work preferences, not claims of experience.'
+ROLE_GUIDANCE = (
+    'Favor identifying bottlenecks, automating internal tasks, integrating tools, trusted agent data feeds, '
+    'retrieval, context and memory, orchestration, function calling, model routing, structured outputs, '
+    'permissions, approvals, MCP, skills, evaluation, tracing, production reliability, caching and cost. '
+    'Building ticket resolution workflows qualifies. Answering tickets or just using coding assistants does not. '
+    'Include ingestion, batch and streaming ETL, shared datasets, warehouses, lakes, orchestration, retries, '
+    'backfills, validation, reconciliation, distributed processing and storage optimization. Analytics and '
+    'FinOps qualify when building production pipelines. Prefer eligible new graduates, entry, junior and '
+    'associate roles after checking requirements. Consider Engineer II and mid-level for strong fits only.'
 )
 
 AI_TITLE = re.compile(r'\b(?:ai|artificial intelligence|agentic|llm|generative ai)\b', re.I)
@@ -92,7 +83,11 @@ def ml_exclusion(job):
 
 def is_ai_role(job):
     """AI in the role title or concrete AI implementation duties, not employer branding."""
-    return not ml_exclusion(job) and _ai_implementation(job)
+    if ml_exclusion(job):return False
+    fit=job.get('fit')
+    if isinstance(fit,dict) and fit.get('role_track') in ('ai','data'):
+        return fit['role_track']=='ai'
+    return _ai_implementation(job)
 
 
 def _ai_implementation(job):
@@ -116,7 +111,7 @@ def title_candidate(title):
     return bool(re.search(
         r'engineer|developer|software|backend|database|postgres|platform|infrastructure|internal tools|\bsre\b|devops|full[- ]?stack',
         title, re.I,
-    ) or (AI_TITLE.search(title) and re.search(r'\b(?:architect|consultant)\b', title, re.I)))
+    ) or (re.search(r'\b(?:AI|data|automation|integration)\b',title,re.I) and re.search(r'\b(?:architect|consultant)\b', title, re.I)))
 
 
 def crypto_related(job):
@@ -138,7 +133,10 @@ SOFTWARE_TITLE = re.compile(r'\b(?:software|back[- ]?end|full[- ]?stack|develope
 def family(job):
     title=job.get('title') or ''
     if ml_exclusion(job):return 'other'
-    if _ai_implementation(job):return 'ai'
+    fit=job.get('fit')
+    if isinstance(fit,dict) and fit.get('role_track') in ('ai','data'):return fit['role_track']
+    if title.strip() in TITLES['data']:return 'data'
+    if _ai_implementation(job) or WORKFLOW.search(job.get('description') or ''):return 'ai'
     if DATA_TITLE.search(title) or DATA_WORK.search(job.get('description') or ''):return 'data'
     if SOFTWARE_TITLE.search(title):return 'software'
     return 'other'
@@ -150,22 +148,27 @@ def evaluation_priority(job):
     return {'ai':0,'data':100,'software':200,'other':300}[family(job)]+priority(job)
 
 
-def split_titles(titles):
-    groups={key:[] for key in ('ai','data','software','other')}
-    for title in dict.fromkeys(titles):
-        if title:groups[family({'title':title})].append(title)
-    return groups
-
-
-TITLES=split_titles(_CATALOG.split('; ')+['Software Engineer','Full Stack Engineer'])
-TARGETS='; '.join(TITLES['ai']+TITLES['data'])
-SECONDARY='; '.join(TITLES['software']+TITLES['other'])
-
 
 def search_focus(slot):
-    """Rotate independently through each family without increasing search volume."""
-    cycle=('ai','data','ai','data','ai','software','data','ai','data','ai')
-    turns,offset=divmod(slot,len(cycle))
-    key=cycle[offset]
-    index=turns*cycle.count(key)+cycle[:offset].count(key)
-    return TITLES[key][index%len(TITLES[key])]
+    # Rotate each catalog independently. A batch can choose any mix of the two.
+    track = 'ai' if slot%2==0 else 'data'
+    return TITLES[track][(slot//2)%len(TITLES[track])]
+
+
+WORKFLOW = re.compile(
+    r'\b(?:automat\w{1,6} (?:\w+ ){0,4}(?:operations|tasks|processes|workflows|tickets|resolution|work)|'
+    r'(?:workflow|business process|support|ticket|sales|internal) automation|'
+    r'(?:build|develop|implement|own|integrate)\w* [^.!?\n]{0,70}(?:internal tools|enterprise integrations|'
+    r'agent workflows|MCP servers|knowledge retrieval|business systems|AI applications))\b',re.I)
+
+
+def plausible(job):
+    """Cheap screen for costly grading. Ambiguous titles still need duty evidence."""
+    title=job.get('title','')
+    text=job.get('description') or ''
+    if ml_exclusion(job) or re.search(r'\b(?:industrial controls|QA automation|test automation|database administrator|GPU infrastructure)\b',title,re.I):
+        return False
+    return bool(AI_TITLE.search(title) or any(t.lower() in title.lower() for t in TITLES['ai']+TITLES['data'])
+                or re.search(r'\b(?:data (?:platform|warehous\w*|infrastructure|pipelines?|processing|streaming)|ETL|analytics engineering)\b',title,re.I)
+                or WORKFLOW.search(text) or DATA_WORK.search(text) or _ai_implementation(job)
+                or re.search(r'\b(?:data (?:pipelines?|platform|warehouse|infrastructure)|retrieval.augmented|RAG|LLMs?|MCP|agentic|dbt|Airflow|data lake|Kafka|AI agents?)\b',text,re.I))

@@ -43,7 +43,8 @@ class Store:
         self.vault = Fernet(key.read_bytes())
         self.path = self.root / "career.sqlite3"
         with self.connect() as con:
-            con.executescript(SCHEMA)
+            from .sessions.schema import SCHEMA as SESSION_SCHEMA
+            con.executescript(SCHEMA+SESSION_SCHEMA)
             if 'purpose' not in {r[1] for r in con.execute('PRAGMA table_info(document)')}:
                 con.execute("ALTER TABLE document ADD COLUMN purpose TEXT NOT NULL DEFAULT 'resume'")
             columns={r[1] for r in con.execute('PRAGMA table_info(document)')}
@@ -178,6 +179,9 @@ class Store:
 
     def enqueue(self, kind: str, job_id=None, payload=None, *, delay=0, priority=None):
         with self.connect(True) as c:
+            from .sessions import enabled, member
+            if kind=='apply' and enabled(c) and not member(c,job_id):
+                return None
             old = c.execute("SELECT id FROM run WHERE kind=? AND job_id IS ? AND payload=? AND state IN ('queued','running')", (kind, job_id, dump(payload or {}))).fetchone()
             if old:
                 return old[0]
@@ -193,6 +197,8 @@ class Store:
             from .company_policy import company_key
             c.create_function('career_company_key',1,company_key,deterministic=True)
             scope=' AND kind IN ('+','.join('?' for _ in kinds)+')' if kinds else ''
+            from .sessions import claim_filter
+            scope+=claim_filter(c)
             cooling=c.execute("SELECT value FROM setting WHERE key='provider_cooldown'").fetchone()
             if cooling and json.loads(cooling['value']).get('until',0)>now():
                 scope+=" AND kind NOT IN ('apply','evaluate','network_score','answer','questions')"
@@ -229,12 +235,16 @@ class Store:
             if not found and key.startswith('ashby:') and values.get('url','').startswith('https://jobs.ashbyhq.com/PrimeIntellect/'):
                 legacy='https://primeintellect.one/careers/'+key.split(':',1)[1]
                 found=c.execute("SELECT id,status FROM job WHERE external_key=? OR url=?", (legacy,legacy)).fetchone()
-            if found:
+            from .sessions import enabled, collect
+            staging=values.get('status')=='discovered' and enabled(c)
+            if found and not staging:
                 c.execute("UPDATE job SET last_seen=? WHERE id=?", (now(), found['id']))
                 return found['id'], False
             job_id = uid()
             fields = {'id':job_id,'external_key':key,'company':'','title':'','url':'','apply_url':'','description':'','location':'','source':'manual','status':'saved','salary_min':None,'salary_max':None,'currency':'USD','salary_period':'year','fit':'{}','requirements':'{}','answers':'{}','notes':'','created_at':now(),'updated_at':now(),'last_seen':now(),'applied_at':None,'posted_at':None,'document_id':None,'submission_state':'none','archived':0}
             fields.update({k:v for k,v in values.items() if k in fields and k!='id'})
+            if staging:
+                return collect(c,values,key,found,fields)
             c.execute(f"INSERT INTO job ({','.join(fields)}) VALUES ({','.join('?' for _ in fields)})",tuple(fields.values()))
         self.event('added', 'Added to applications' if values.get('applied_at') else 'Job saved', job_id)
         from .networking import referral_label,ensure_referral

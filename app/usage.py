@@ -6,20 +6,20 @@ from . import models
 
 
 def outcomes(store):
-    from .roles import AI_TITLE,crypto_related
     groups={};costs={}
     for u in store.rows('SELECT u.*,d.estimated_cost,d.cached_tokens FROM usage u LEFT JOIN usage_detail d ON d.usage_id=u.id WHERE u.job_id IS NOT NULL'):
         estimate=u['estimated_cost'] if u['estimated_cost'] is not None else models.estimate(u['model'],u['input_tokens'],u['output_tokens'],u.get('cached_tokens') or 0)
         c=costs.setdefault(u['job_id'],{'cost':0,'unpriced':0})
         if estimate is None:c['unpriced']+=1
         else:c['cost']+=estimate
-    for job in store.rows('SELECT * FROM job'):
-        family='AI implementation' if AI_TITLE.search(job['title']) else 'Blockchain infrastructure' if crypto_related(job) else 'Software and data platform'
+    for job in store.rows("""SELECT id,source,submission_state,status,json_extract(fit,'$.role_track') track
+        FROM job WHERE archived=0 OR id NOT IN (SELECT job_id FROM batch_item)"""):
+        family={'ai':'Applied AI and automation','data':'Data engineering and infrastructure'}.get(job['track'],'Earlier or unclassified roles')
         source=job['source'].split(':')[0]
         cost=costs.get(job['id'],{}).get('cost',0);unpriced=costs.get(job['id'],{}).get('unpriced',0)
         for kind,key in [('source',source),('family',family)]:
             g=groups.setdefault((kind,key),{'kind':kind,'name':key,'jobs':0,'confirmed':0,'interviews':0,'rejected':0,'cost':0,'unpriced':0})
-            g['jobs']+=1;g['confirmed']+=job['submission_state']=='confirmed';g['interviews']+=job['status'] in ('interview','assessment','offer');g['rejected']+=job['status']=='rejected';g['cost']+=cost;g['unpriced']+=unpriced
+            g['jobs']+=1;g['confirmed']+=job['submission_state'] in ('confirmed','confirmed_manual');g['interviews']+=job['status'] in ('interview','assessment','offer');g['rejected']+=job['status']=='rejected';g['cost']+=cost;g['unpriced']+=unpriced
     return [{**g,'cost_per_confirmed':g['cost']/g['confirmed'] if g['confirmed'] else None} for g in groups.values()]
 
 TZ=ZoneInfo('America/New_York')

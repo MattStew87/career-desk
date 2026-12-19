@@ -44,7 +44,7 @@ def capacity(store):
     p=Preferences(**store.get('preferences',{}))
     usage=store.one("SELECT count(*) calls,coalesce(sum(purpose='match'),0) evaluations FROM usage WHERE purpose!='research' AND created_at>=?",(start,))
     submitted=store.one("SELECT count(DISTINCT job_id) n FROM event WHERE kind='submitting' AND created_at>=?",(start,))['n']
-    confirmed=store.one("SELECT count(*) n FROM job WHERE applied_at>=? AND submission_state='confirmed'",(start,))['n']
+    confirmed=store.one("SELECT count(*) n FROM job WHERE applied_at>=? AND submission_state IN ('confirmed','confirmed_manual')",(start,))['n']
     return {**usage,'evaluation_limit':0 if p.daily_volume_uncapped else p.daily_match_limit,'call_limit':p.daily_model_call_limit,
             'submissions':submitted,'confirmed':confirmed,'submission_limit':0 if p.daily_volume_uncapped else p.daily_limit,'reset_at':reset,'paused':p.paused}
 
@@ -90,6 +90,10 @@ def queue_application(store,job_id):
         c.execute("UPDATE job SET status='matched',fit=?,updated_at=? WHERE id=?",(dump(fit),now(),job_id))
         c.execute("UPDATE run SET state='cancelled' WHERE job_id=? AND kind='evaluate' AND state='queued'",(job_id,))
         c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind IN ('review','browser') AND state='open'",(now(),now(),job_id))
+    if store.get('daily_sessions'):
+        from .sessions import MEMBERS
+        if not store.one(f'SELECT 1 WHERE ? IN ({MEMBERS})',(job_id,)):
+            return {'message':'Saved. Resume this approved job from Applications when ready.'}
     from .networking import ensure
     ensure(store,job_id)
     store.enqueue('apply',job_id)

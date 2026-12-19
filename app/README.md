@@ -21,18 +21,13 @@ The private data directory contains the database, profile, documents and evidenc
 Keep personal facts in the private answer bank. Use SQLite backup before bulk
 changes and restore only with writers stopped. Never run a second worker on live data.
 
-## Role priorities
+## Daily sessions
 
-[roles.py](roles.py) ranks hands-on AI first, data engineering and data infrastructure
-second, software engineering third and other specialties last. Concrete engineering
-duties can promote a generic title. Remote work comes first within each family.
-Explicit manual priorities, pipeline stages, eligibility rules and referral holds
-still apply. [matching.py](matching.py) supplies the same preference order to the
-grader without adding points to existing scores.
-
-[research.py](research.py) uses a ten-slot keyword rotation with five AI, four
-data and one software search. These are query slots, not quotas for applications.
-Employer feeds still supply all eligible specialties.
+[Sessions](sessions/README.md) owns the shortlist, approval and recovery rules.
+[roles.py](roles.py) defines the two target catalogs. Search alternates their
+keywords across batches. Employer boards cover both tracks on every search.
+[matching.py](matching.py) checks the primary duties against posting evidence.
+Keep matching and résumé routing covered by the role and résumé tests.
 
 The location filter runs before discovery saves a new role, including automated
 email and research imports. It also runs during grading and before application.
@@ -45,14 +40,6 @@ Keep roles with missing, placeholder or broad location fields when there is no
 contradictory evidence. An unknown location can stay in review. It does not
 establish remote eligibility or authorize a relocation commitment.
 
-### One-off submissions while paused
-
-After an explicitly authorized click, the browser watches for a delayed site
-receipt for up to 15 additional seconds of polling delays. It leaves the queue
-paused and never clicks again during that wait. A proven CAPTCHA-only attempt
-stays in Agent Issues without a manual request. Ambiguous sends remain
-unconfirmed. See the paused submission and challenge tests in tests/test_repairs.py.
-
 ### Indeed connection status
 
 The research browser checks the account menu, sign-out control or a personalized
@@ -60,15 +47,6 @@ greeting with My Jobs. My Jobs alone is public. Conflicting signals are unverifi
 A site restriction is distinct from an explicit sign-in prompt. The UI shows
 the check time and suppresses stale results during manual sign-in, browser
 errors or after 65 minutes. Test with `tests/test_networking.py`.
-
-### Applied AI role selection
-
-`roles.py` prioritizes application engineering with existing models, then data
-engineering and general software. The ten-search rotation stays at 5/4/1.
-Explicit ML titles and direct model-building duties are excluded at discovery,
-import, grading, worker dispatch and browser preflight. Mentions of ML coworkers
-or downstream users alone do not disqualify a data platform role. The grader
-assesses less explicit duties. Check examples in `tests/test_roles.py`.
 
 ### Job alert import recovery
 

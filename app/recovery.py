@@ -219,6 +219,7 @@ def restart_reason(store,jid):
     return 'The site explicitly required an emailed code before submission, and no later code-entry or receipt evidence exists.'
 
 def schedule_restart(store,jid,reason,*,delay=60):
+    if store.get('daily_sessions'):return False
     eligible=restart_reason(store,jid)
     if not eligible: return False
     if 'explicitly rejected this submission' in eligible:

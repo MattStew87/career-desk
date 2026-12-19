@@ -60,15 +60,15 @@ def test_ai_roles_precede_other_eligible_families_without_crypto_boost():
 
 
 def test_ordered_search_defaults():
-    from collections import Counter
-    assert Counter(roles.family(job(roles.search_focus(i))) for i in range(10))=={'ai':5,'data':4,'software':1}
-    assert set(roles.search_focus(i) for i in range(500))==set(sum([roles.TITLES[k] for k in ('ai','data','software')],[]))
+    assert set(roles.TITLES)=={'ai','data'}
+    assert set(roles.search_focus(i) for i in range(64))==set(roles.TITLES['ai']+roles.TITLES['data'])
+    assert 'Software Engineer' not in roles.TITLES['ai']+roles.TITLES['data']
     assert 'Priority 2' in matching.MATCH_PROMPT
     for title in (roles.TARGETS+'; '+roles.SECONDARY).split('; '):
         posting=job(title)
         assert discovery.title_candidate(title),title
         assert matching.hard_exclusion(posting,Profile().model_dump()) is None,title
-        assert (roles.family(posting) in ('ai','data'))==(title in roles.TARGETS.split('; '))
+        assert roles.plausible(posting)
 
 
 @pytest.mark.asyncio

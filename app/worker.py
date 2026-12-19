@@ -28,6 +28,10 @@ class Worker:
         self.research=Research(store,ai,telegram)
 
     def recover(self):
+        if self.store.get('daily_sessions'):
+            from .sessions import _pause
+            with self.store.connect(True) as c:
+                _pause(c,True)
         from .mail import merge_booking_reminders
         merge_booking_reminders(self.store)
         company_policy.migrate_daily_policy(self.store)
@@ -59,7 +63,8 @@ class Worker:
         while True:
             try:
                 p=Preferences(**self.store.get('preferences',{})); stamp=now()
-                if stamp-self.store.get('posting_checks_scheduled',0)>=300:
+                daily=self.store.get('daily_sessions')
+                if (not daily or not p.paused) and stamp-self.store.get('posting_checks_scheduled',0)>=300:
                     from . import posting_health, company_boards
                     posting_health.schedule(self.store)
                     company_boards.schedule(self.store)
@@ -68,19 +73,12 @@ class Worker:
                     self.store.set('posting_checks_scheduled',stamp)
                 self.store.set('worker_heartbeat',stamp)
                 drain=self.store.get('application_drain',{})
-                if not p.paused:
-                    if not drain.get('enabled') and self.ai_ready() and stamp-self.store.get('questions_rechecked_at',0)>=300:
-                        self.store.enqueue('questions',priority=-3);self.store.set('questions_rechecked_at',stamp)
-                    if not drain.get('enabled') and stamp-self.store.get('scan_scheduled',0)>=p.scan_minutes*60:
-                        self.store.enqueue('scan');self.store.set('scan_scheduled',stamp)
-                    if all(x['ok'] for x in readiness(self.store)):
-                        ready = self.store.rows("SELECT id,title,company,description,location,created_at FROM job WHERE status='matched' AND archived=0 AND submission_state='none'")
-                        for job in sorted(ready, key=lambda j: (matching.evaluation_priority(j),j['created_at']))[:50]:
-                            if drain.get('enabled') and (drain.get('completed_at') or job['id'] not in drain.get('job_ids',[])):continue
-                            self.store.enqueue('apply',job['id'])
-                    if drain.get('enabled'):
-                        from .overnight import finish_if_idle
-                        finish_if_idle(self.store)
+                if daily:
+                    from .sessions.engine import tick
+                    tick(self.store)
+                elif drain.get('enabled') and not p.paused:
+                    from .overnight import finish_if_idle
+                    finish_if_idle(self.store)
                 if self.store.secret('gmail_tokens'):
                     watching=self.store.get('submission_mail_watch_until',0)>stamp
                     if watching and (self.mail_watch is None or self.mail_watch.done()):
@@ -137,7 +135,8 @@ class Worker:
 
     async def perform(self,run):
         kind=run['kind'];payload=json.loads(run['payload']);job_id=run['job_id']
-        if kind=='scan': await discovery.scan(self.store)
+        if kind=='scan':
+            await discovery.scan(self.store)
         elif kind=='posting_check':
             from .posting_health import check
             await check(self.store,job_id)
@@ -175,6 +174,9 @@ class Worker:
                 try:
                     confirmed=await asyncio.wait_for(self.browser.confirmed(job_id,retained=True),8)
                     if not confirmed and hasattr(self.browser,'complete_email_verification'):
+                        from .sessions import authorize
+                        with self.store.connect() as c:
+                            authorize(c,job_id)
                         attempt=self.store.one("SELECT max(created_at) stamp FROM event WHERE job_id=? AND kind='submitting'",(job_id,))
                         if attempt['stamp'] and now()-attempt['stamp']<600:
                             session['busy']=True
@@ -189,10 +191,11 @@ class Worker:
             if self.ai_ready():
                 try: await classify_pending(self.store,self.ai)
                 except ProviderUnavailable: pass
-            recovery.recover_verification_blocks(self.store)
+            if not self.store.get('daily_sessions'):
+                recovery.recover_verification_blocks(self.store)
             try: await self.gmail.organize()
             except Exception: self.store.set('gmail_label_error','Email monitoring is working, but filing messages failed. The next inbox check will retry.')
-            if not Preferences(**self.store.get('preferences',{})).paused:
+            if not self.store.get('daily_sessions') and not Preferences(**self.store.get('preferences',{})).paused:
                 for job in self.store.rows("SELECT id FROM job WHERE submission_state='pending' AND archived=0"):
                     session=getattr(self.browser,'sessions',{}).get(job['id'])
                     if session and (session.get('busy') or self.browser.manual_active(job['id'])): continue
@@ -281,11 +284,18 @@ class Worker:
                 if delayed:
                     self.store.execute("UPDATE run SET state='queued',attempts=attempts-1,available_at=? WHERE id=?",(now()+60,run['id']))
                     await asyncio.sleep(.1);continue
+                if run['kind']=='apply' and self.store.get('daily_sessions'):
+                    from .sessions import authorize
+                    with self.store.connect() as c:
+                        authorize(c,run['job_id'])
                 self.active=run
                 active_job=self.store.one('SELECT company FROM job WHERE id=?',(run['job_id'],)) if run['job_id'] else None
                 self.actives[run['id']]={'kind':run['kind'],'job_id':run['job_id'],'company':active_job['company'] if active_job else None,'started_at':now()}
                 self.publish_activity()
                 await self.perform(run)
+                if run['kind']=='scan' and self.store.get('daily_sessions') and self.store.get('preferences',{}).get('paused'):
+                    self.store.finish(run['id'],'queued')
+                    continue
                 self.store.finish(run['id'])
                 if run['kind']=='apply':
                     job=self.store.job(run['job_id'])

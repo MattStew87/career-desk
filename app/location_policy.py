@@ -68,3 +68,11 @@ def blocker(job,profile,question='',form=''):
     if re.search(r'\b(?:relocate|move to|in.office|hybrid|work.{0,65}office)\b',question,re.I):
         if not allowed_office({'location':question},profile) and not re.search(r'\boptional\b|\bremote\b',question+' '+location,re.I):return reason
     return ''
+
+
+def commute_review(job):
+    if arrangement(job)=='remote':
+        return False
+    return bool(re.search(
+        r'\b(?:Annandale|Fairfax|Vienna|Reston|Rockville|College Park|Hyattsville|Waltham|'
+        r'Wellesley|Needham|Dedham|Milton|Winthrop|Revere)\b',job.get('location') or '',re.I))

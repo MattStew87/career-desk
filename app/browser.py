@@ -507,6 +507,9 @@ class BrowserRunner:
         excluded=ml_exclusion(job)
         if excluded:problems.append(excluded)
         if p.paused and not human: problems.append('Worker is paused')
+        from .sessions import authorize
+        with self.store.connect() as c:
+            authorize(c,job_id)
         from .location_policy import blocker
         resolution=self.store.get('question_resolution:'+job_id) or {}
         question=resolution.get('question','') if resolution.get('answer','').lower()=='no' else ''
@@ -576,6 +579,8 @@ class BrowserRunner:
         limit=0 if prefs.daily_volume_uncapped else prefs.daily_limit
         start=datetime.now(ZoneInfo('America/New_York')).replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
         with self.store.connect(True) as con:
+            from .sessions import authorize
+            authorize(con,job_id)
             gate=company_policy.check(self.store,job_id,reserve=True,connection=con)
             if not gate['allowed']: raise ValueError(gate['reason'])
             used=con.execute("SELECT count(DISTINCT job_id) FROM event WHERE kind='submitting' AND created_at>=?",(start,)).fetchone()[0]

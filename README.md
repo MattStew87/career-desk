@@ -10,7 +10,10 @@ The optional research browser is started with `tools/research_browser.py serve` 
 
 ## Workflow
 
-- Today summarizes the pipeline, blockers and daily usage. Applications contains role decisions and questions; Messages contains calls and follow-ups; People contains job-specific referral conversations and copy-only outreach drafts.
+- Choose **Start session** on Today. Review up to 40 matches and uncheck any you want to leave out. **Approve & start** releases only the selected jobs, subject to eligibility and referral checks. Two application workers can run in parallel across employers.
+- **Next 40** starts a separate search. Your earlier work stays in Applications. Pause stops new work and blocks new submission reservations. An application already sent may still receive a receipt.
+- Answer questions in Applications. For a manual submission, open Agent Issues and choose **I submitted this myself**. Record confirmation or wait for a receipt. Gmail and follow-ups continue between batches.
+- Messages contains calls and follow-ups. People contains job-specific referral conversations and copy-only outreach drafts.
 - Posting checks retain exact source URLs, skip confirmed closed roles and retry uncertain results with backoff. An unavailable generic page alone is not proof of closure.
 - Company-board discovery validates linked ATS feeds, deduplicates sources and preserves disabled entries. Board discovery and contact email research respect pauses and application-only batches.
 - Professional email lookup accepts public, named business-contact evidence. It does not guess addresses, verify deliverability or send outreach.
@@ -26,7 +29,7 @@ The optional research browser is started with `tools/research_browser.py serve` 
 
 ## Checks
 
-Run `.venv/bin/python -m pytest`, `npm run build`, `npm run test:browser` and `npm run test:ui`. Browser checks use temporary data directories and a separate local server with workers disabled. Never point tests at production data.
+Run `.venv/bin/python -m pytest`, `npm run build`, `npm run test:browser` and `npm run test:ui`. The daily browser test runs isolated workers with synthetic jobs and simulated external services. Other UI checks use temporary stores and a separate local server. Never point tests at production data.
 
 ### Generated public-board readers
 
@@ -81,6 +84,10 @@ on the same board do not. Weekly expansion skips retired addresses. A site that
 silently returns a successful but stale page may still require manual review.
 
 ## Project map
+
+- [Feature map](tests/features/README.md) pairs each workflow with its proof.
+- [Daily sessions](app/sessions/README.md) covers state, ranking and approval.
+- [Domain terms](GLOSSARY.md) and [the session decision](docs/adr/0001-daily-sessions.md) explain the boundaries.
 
 - [Backend](app/README.md) covers evidence, discovery, applications and worker boundaries.
 - [Answer search](app/answer_search/README.md) explains matching, answer reuse and safeguards.

@@ -299,6 +299,8 @@ async def scan(store):
         await expand_sources(store)
     count=0
     profile=store.get('profile',{})
+    daily=store.get('daily_sessions')
+    from .roles import plausible
     sources=iter(store.rows('SELECT * FROM source WHERE enabled=1 ORDER BY last_checked ASC'))
     async def scan_next():
         nonlocal count
@@ -327,6 +329,7 @@ async def scan(store):
                 added=0
                 for j in jobs:
                     if not title_candidate(j['title']) or hard_exclusion(j,profile): continue
+                    if daily and not plausible(j):continue
                     j['status']='discovered'
                     job_id,new=store.upsert_job(j)
                     if new:

@@ -25,6 +25,16 @@ def browser_posting(page):
 
 
 def existing_job(store,url):
+    jid=_existing_job(store,url)
+    if jid and store.get('daily_sessions') and store.one("""
+        SELECT 1 FROM retired_job WHERE job_id=? UNION ALL
+        SELECT 1 FROM batch_item WHERE job_id=? GROUP BY job_id HAVING max(position) IS NULL
+    """,(jid,jid)):
+        return None
+    return jid
+
+
+def _existing_job(store,url):
     key=discovery.job_key(url)
     found=store.one('SELECT id FROM job WHERE external_key=? OR url=?',(key,url))
     if found:return found['id']

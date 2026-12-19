@@ -1,4 +1,5 @@
 archive/
+outputs/
 data/
 .venv/
 node_modules/

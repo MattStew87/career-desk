@@ -1,0 +1,227 @@
+"""One explicit search and one frozen shortlist per batch."""
+import json
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from ..store import now, uid, dump
+from .. import roles
+
+TZ = ZoneInfo("America/New_York")
+SIZE = 40
+OPEN = "SELECT * FROM daily_batch WHERE state!='finished'"
+MEMBERS = "SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id WHERE b.state='applying' AND i.approved=1"
+POOL = "SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id WHERE b.state='searching'"
+
+
+def enabled(c):
+    return bool(c.execute("SELECT 1 FROM setting WHERE key='daily_sessions'").fetchone())
+
+
+def member(c, jid):
+    return bool(c.execute(f"SELECT 1 WHERE ? IN ({MEMBERS})",(jid,)).fetchone())
+
+
+def authorize(c, jid):
+    if enabled(c):
+        prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
+        if not member(c,jid) or not prefs or json.loads(prefs[0]).get('paused',True):
+            raise ValueError('Only an approved job in the running batch can be submitted')
+
+
+def claim_filter(c):
+    if not enabled(c):
+        return ''
+    batch=c.execute(OPEN).fetchone()
+    scope="r.kind IN ('mail','answer')"
+    prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
+    if batch and prefs and not json.loads(prefs[0]).get('paused',True):
+        if batch['state']=='searching':
+            scope+=f""" OR r.kind IN ('scan','import','company_board','posting_check')
+                        OR (r.kind='evaluate' AND r.job_id IN ({POOL}))"""
+        elif batch['state']=='applying':
+            scope+=f""" OR r.kind='contact_email'
+                        OR (r.kind IN ('apply','network_score','posting_check','evaluate') AND r.job_id IN ({MEMBERS}))"""
+    return ' AND ('+scope+')'
+
+
+def identities(job):
+    from ..company_policy import role_keys
+    keys=role_keys({'url':job.get('url'),'apply_url':job.get('apply_url')})
+    if job.get('external_key'):
+        keys.add(job['external_key'])
+    return keys
+
+
+def rank(row, stamp):
+    try:
+        date=datetime.fromisoformat(row['posted_at'].replace('Z','+00:00'))
+        published=(date if date.tzinfo else date.replace(tzinfo=timezone.utc)).timestamp()
+        if not 0 < published <= stamp:
+            raise ValueError
+        source='Posted'
+    except (ValueError,TypeError,AttributeError,OverflowError):
+        published=row['created_at']
+        source='First seen'
+    bonus=round(5*max(0,1-max(0,stamp-published)/(14*86400)),3)
+    return bonus,source,published
+
+
+def collect(c, values, key, found, fields):
+    """Re-observe overflow candidates, but never re-enter a previous pick."""
+    batch=c.execute(OPEN).fetchone()
+    if not batch or batch['state']!='searching':
+        raise ValueError('Start a search before importing a posting')
+    keys=identities(values)|{key}
+    prior=c.execute("SELECT j.* FROM posting_identity p JOIN job j ON p.job_id=j.id WHERE p.identity IN ("+
+                    ','.join('?' for _ in keys)+") ORDER BY j.archived LIMIT 1",tuple(keys)).fetchone()
+    existing=prior or found
+    if existing:
+        jid=existing['id']
+        retired=c.execute('SELECT * FROM retired_job WHERE job_id=?',(jid,)).fetchone()
+        if retired and retired['replacement']:
+            jid=retired['replacement']
+            retired=None
+        old=c.execute('SELECT * FROM job WHERE id=?',(jid,)).fetchone()
+        if old['submission_state']!='none' or old['applied_at'] or not old['archived']:
+            return jid,False
+        fields['created_at']=old['created_at']
+        if retired:
+            if c.execute("SELECT 1 FROM event WHERE job_id=? AND kind IN ('submitting','submission_observation','submitted','email_receipt')",(jid,)).fetchone():
+                return jid,False
+            # Keep the canonical ATS key on the live job for receipt reconciliation.
+            c.execute("UPDATE job SET external_key=? WHERE id=?",('retired:'+jid,jid))
+        else:
+            seen=c.execute("""SELECT count(*),max(position),max(batch_id=?) FROM batch_item
+                              WHERE job_id=?""",(batch['id'],jid)).fetchone()
+            if not seen[0] or seen[1] or seen[2] or old['status']=='skipped':
+                return jid,False
+            fields.update(id=jid,external_key=old['external_key'])
+            if not fields.get('posted_at'):
+                fields['posted_at']=old['posted_at']
+    fields.update(archived=1,status='discovered',submission_state='none',applied_at=None)
+    cols=','.join(fields)
+    updates=','.join(f'{x}=excluded.{x}' for x in fields if x not in ('id','external_key','created_at'))
+    c.execute(f"INSERT INTO job ({cols}) VALUES ({','.join('?' for _ in fields)}) ON CONFLICT(id) DO UPDATE SET {updates}",tuple(fields.values()))
+    if existing and retired:
+        c.execute('UPDATE retired_job SET replacement=? WHERE job_id=?',(fields['id'],jid))
+    for identity in keys:
+        c.execute("INSERT OR REPLACE INTO posting_identity VALUES(?,?)",(identity,fields['id']))
+    c.execute("INSERT INTO batch_item(batch_id,job_id) VALUES(?,?)",(batch['id'],fields['id']))
+    return fields['id'],True
+
+
+def _pause(c, value):
+    c.execute("UPDATE setting SET value=json_set(value,'$.paused',json(?)) WHERE key='preferences'",(dump(value),))
+
+
+def _finish(c, batch, reason):
+    c.execute("UPDATE daily_batch SET state='finished',ended=?,reason=? WHERE id=?",(now(),reason,batch['id']))
+    _pause(c,True)
+
+
+def action(store, name, body):
+    with store.connect(True) as c:
+        if not enabled(c):
+            raise ValueError('Daily sessions are not configured')
+        batch=c.execute(OPEN).fetchone()
+        last=c.execute("SELECT * FROM daily_batch ORDER BY started DESC LIMIT 1").fetchone()
+        if (last['id'] if last else None)!=body.get('id'):
+            raise ValueError('The batch changed. Refresh before continuing.')
+        if name in ('start','continue','approve_review'):
+            if batch:
+                raise ValueError('Finish or resume the current batch first')
+            if store.get('application_drain',{}).get('enabled'):
+                raise ValueError('Finish the previous application batch first')
+            bid=uid()
+            stamp=now()
+            state='searching' if name=='start' else 'applying'
+            c.execute("INSERT INTO daily_batch(id,day,state,started,profile_version) VALUES(?,?,?,?,?)",
+                      (bid,datetime.fromtimestamp(stamp,TZ).date().isoformat(),state,stamp,roles.VERSION))
+            if state=='searching':
+                c.execute("""INSERT INTO run(id,kind,payload,state,available_at,created_at,updated_at)
+                          VALUES(?,'scan',?,'queued',?,?,?)""",(uid(),dump({'batch':bid}),stamp,stamp,stamp))
+                if store.get('networking_installed') and store.get('research_browser_mode')=='research':
+                    c.execute("""INSERT INTO research_run(id,run_key,state,available_at,created_at,updated_at)
+                               VALUES(?,?,'queued',?,?,?)""",(uid(),'jobs:'+bid,stamp,stamp,stamp))
+            else:
+                jid=body.get('job_id')
+                previous=c.execute("""SELECT j.status FROM batch_item i JOIN job j ON i.job_id=j.id
+                    WHERE i.approved=1 AND j.id=? AND j.archived=0 AND j.submission_state='none'""",(jid,)).fetchone()
+                allowed=('review',) if name=='approve_review' else ('matched','queued')
+                if not previous or previous['status'] not in allowed:
+                    raise ValueError('Only previously approved, ready jobs can resume')
+                if name=='approve_review':
+                    c.execute("""UPDATE job SET status='matched',fit=json_set(fit,'$.manual_approved',json('true'),'$.approved_at',?)
+                               WHERE id=?""",(stamp,jid))
+                    c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND state='open' AND kind='review'",(stamp,stamp,jid))
+                c.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)",(bid,jid))
+            _pause(c,False)
+        elif not batch:
+            raise ValueError('No open batch')
+        elif name=='finish':
+            if c.execute("SELECT 1 FROM run WHERE state='running' AND kind NOT IN ('mail','answer')").fetchone() or c.execute("SELECT 1 FROM research_run WHERE state='running'").fetchone():
+                raise ValueError('Pause first and wait for current work to finish')
+            c.execute("UPDATE run SET state='cancelled' WHERE state='queued' AND kind NOT IN ('mail','answer','import')")
+            c.execute("UPDATE research_run SET state='cancelled' WHERE state='queued' AND job_id IS NULL")
+            _finish(c,batch,'Ended by you')
+        elif name in ('pause','resume') and batch['state'] in ('searching','applying'):
+            _pause(c,name=='pause')
+            if name=='resume':
+                c.execute("UPDATE daily_batch SET reason='' WHERE id=?",(batch['id'],))
+                c.execute("UPDATE run SET available_at=? WHERE state='queued' AND error IS NULL AND job_id IN (SELECT job_id FROM batch_item WHERE batch_id=?)",(now(),batch['id']))
+        elif name=='approve' and batch['state']=='review':
+            ids=body.get('jobs')
+            if not isinstance(ids,list) or not ids or len(ids)>SIZE or not all(isinstance(j,str) for j in ids) or len(set(ids))!=len(ids):
+                raise ValueError('Select up to 40 distinct jobs')
+            floor=store.get('preferences',{}).get('min_score',75)
+            for jid in ids:
+                job=c.execute("""SELECT j.* FROM batch_item i JOIN job j ON j.id=i.job_id
+                    WHERE batch_id=? AND job_id=? AND position IS NOT NULL AND j.archived=1
+                    AND j.status IN ('review','matched') AND j.submission_state='none'""",(batch['id'],jid)).fetchone()
+                if not job:
+                    raise ValueError('A selected role is no longer available')
+                fit=json.loads(job['fit'])
+                if fit['score']<floor:
+                    raise ValueError('A selected role is below your current threshold')
+                c.execute("UPDATE batch_item SET approved=1 WHERE batch_id=? AND job_id=?",(batch['id'],jid))
+                c.execute('UPDATE job SET archived=0 WHERE id=?',(jid,))
+                if job['status']=='review':
+                    c.execute("""INSERT INTO task(id,kind,title,body,job_id,state,priority,details,created_at,updated_at,dedup_key)
+                        VALUES(?,'review','Review this match',?,?,'open',3,?,?,?,?)""",
+                        (uid(),fit['summary'],jid,dump({'concerns':fit['concerns']}),now(),now(),'review:'+jid))
+            c.execute("UPDATE daily_batch SET state='applying' WHERE id=?",(batch['id'],))
+            _pause(c,False)
+        else:
+            raise ValueError('This action is unavailable for this batch')
+    store.event('batch','Daily session · '+name)
+    return {'ok':True}
+
+
+def report(store,jid,body):
+    """Record an external submission without clicking or retrying anything."""
+    from ..workflow import GROUP_SQL
+    evidence=str(body.get('evidence') or '').strip()
+    if body.get('outcome') not in ('received','pending'):
+        raise ValueError('Choose the outcome of the manual application')
+    received=body['outcome']=='received'
+    if received and len(evidence)<10:
+        raise ValueError('Include the success message, receipt or portal confirmation')
+    with store.connect(True) as c:
+        job=c.execute(f"""SELECT j.*, {GROUP_SQL} stage FROM job j WHERE j.id=? AND archived=0
+            AND submission_state='none' AND NOT EXISTS(SELECT 1 FROM run WHERE job_id=j.id
+            AND kind='apply' AND state='running')""",(jid,)).fetchone()
+        if not job or job['stage']!='agent_issue':
+            raise ValueError('This issue changed or an application is running. Refresh before continuing.')
+        stamp=now()
+        c.execute("UPDATE run SET state='cancelled',updated_at=? WHERE state='queued' AND job_id=?",(stamp,jid))
+        c.execute("UPDATE task SET state='done',updated_at=?,resolved_at=? WHERE job_id=? AND kind IN ('browser','worker') AND state='open'",(stamp,stamp,jid))
+        c.execute("UPDATE job SET status=?,submission_state=?,applied_at=?,updated_at=? WHERE id=?",
+                  ('applied' if received else 'uncertain','confirmed_manual' if received else 'pending',stamp,stamp,jid))
+        for event in ('submitting','reconciled' if received else 'submission_observation'):
+            c.execute('INSERT INTO event VALUES(?,?,?,?,?,?)',
+                      (uid(),jid,event,'Manual application confirmed' if received else 'Manual application awaiting receipt',
+                       dump({'manual':True,'receipt':evidence}),stamp))
+    if not received:
+        store.task('submission_uncertain','Waiting for a receipt','Manual submission reported. Check email or the employer portal before retrying.',jid,priority=1)
+        store.watch_submission_inbox()
+    return {'ok':True}

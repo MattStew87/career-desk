@@ -1,0 +1,93 @@
+// Real dashboard, API, scheduler and queues. All external work stays in this fixture.
+import {chromium,expect} from '@playwright/test';
+import {spawn} from 'node:child_process';
+import {mkdir} from 'node:fs/promises';
+import path from 'node:path';
+const root=process.cwd(),port=18781,url=`http://127.0.0.1:${port}`,directory=path.join(root,'.test-output',`daily-${Date.now()}`);
+await mkdir(directory,{recursive:true});
+const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
+from pathlib import Path
+import sys,uvicorn,asyncio
+from app import api, discovery, worker, company_boards
+from app.sessions import schema, engine
+from app.store import now
+app=api.create_app(Path(sys.argv[1]),bootstrap=False)
+s=app.state.store
+s.set('preferences',{'paused':True,'daily_volume_uncapped':True,'hn_enabled':False,'telegram_enabled':False})
+s.set('profile',{'name':'Example Candidate','auto_submit':True,'apply_with_missing_terms':True})
+s.set('source_expansion_at',now())
+s.execute("INSERT INTO source(id,kind,name,locator) VALUES('x','ashby','Example','x')")
+schema.activate(s)
+api.readiness=worker.readiness=engine.readiness=lambda _: []
+app.state.worker.ai_ready=lambda:True
+company_boards.schedule=lambda _:None
+async def board(source):
+    return [dict(title='Data Engineer',company='Example '+str(i),description='Build production data pipelines.',source='ashby:x',
+           url='https://example.org/jobs/'+str(i),external_key=str(i),location='Remote US') for i in range(5)]
+discovery.fetch_source=board
+sys.path.insert(0,'tests')
+from test_workflow import fit_result
+async def score(purpose,prompt,context,schema,jid):
+    assert purpose=='match'
+    return fit_result(score=95-int(context['job']['company'].split()[-1]),role_track='data',core_duty_quote='Build production data pipelines.')
+app.state.ai.decide=score
+active=set()
+async def apply(jid):
+    assert s.job(jid)['company']!='Example 0'
+    active.add(jid)
+    await asyncio.sleep(1.7)
+    if len(active)>1:s.event('parallel','Overlapping application workers')
+    active.remove(jid)
+    s.update_job(jid,status='needs_you',answers={'Experience':{'value':'Sample answer'}})
+    s.task('browser','Agent needs attention','Unable to continue',jid,details={'question':''})
+app.state.browser.run=apply
+uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
+`,directory,String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
+let output='',browser;
+server.stderr.on('data',b=>output=(output+b).slice(-3000));
+try{
+ for(let i=0;i<70;i++){try{if((await fetch(url+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,200))}
+ browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
+ const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('response',r=>{if(r.status()>=400)errors.push(r.url()+' '+r.status())});
+ const button=name=>page.getByRole('button',{name,exact:true});
+ const card=page.getByRole('region',{name:'Daily session'});
+ async function check(name){
+   for(const width of [1440,390]){
+     await page.setViewportSize({width,height:930});
+     await expect(card).toBeVisible();
+     await page.waitForFunction(()=>!document.getAnimations().some(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity));
+     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+     await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
+   }
+ }
+ await page.goto(url);
+ for(const label of ['Dashboard password','Confirm password'])await page.getByLabel(label,{exact:true}).fill('daily-test-password');
+ await button('Create workspace').click();
+ await check('idle');
+ await button('Start session').click();
+ await button('Pause').click();
+ await button('Resume').click();
+ await expect(card.locator('input')).toHaveCount(5,{timeout:30000});
+ await card.locator('input').first().uncheck();
+ await check('shortlist');
+ await button('Approve 4 & start').click();
+ await expect(card).toContainText('Batch complete',{timeout:35000});
+ await check('finished');
+ const state=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()));
+ expect(state.activity.some(e=>e.kind==='parallel')).toBe(true);
+ expect(state.batch.items.length).toBe(4);
+ await card.locator('summary').click();
+ await card.locator('.daily-pending button').first().click();
+ await page.getByText('I submitted this myself',{exact:true}).click();
+ await page.getByLabel('Success message or receipt').fill('Your application has been received.');
+ await button('Record confirmation').click();
+ await expect(page.getByText('I submitted this myself')).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await button('Next 40').click();
+ await expect(card).toContainText('No qualifying roles found',{timeout:20000});
+ expect(errors).toEqual([]);
+ console.log('Daily browser passed',directory);
+} catch(e){console.error(output,directory);throw e}
+finally{await browser?.close();server.kill()}

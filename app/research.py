@@ -2,8 +2,6 @@
 from __future__ import annotations
 import asyncio,json,re,base64
 import httpx
-from datetime import datetime
-from zoneinfo import ZoneInfo
 from urllib.parse import quote,urlsplit,parse_qs
 from . import networking as n
 from .store import now,uid,dump
@@ -51,7 +49,10 @@ class Research:
                 self.store.execute("UPDATE delivery SET state='suppressed' WHERE state='queued' AND dedup_key LIKE ?",('research-auth:'+site+':%',))
         if (resume or recovered) and any(x['state']=='connected' for x in result.get('connections',[])):
             self.store.execute("""UPDATE research_run SET state='queued',available_at=?
-                WHERE state='waiting' AND (run_key NOT LIKE 'jobs:%' OR
+                WHERE state='waiting' AND (NOT EXISTS(SELECT 1 FROM setting WHERE key='daily_sessions')
+                OR run_key IN (SELECT 'jobs:'||id FROM daily_batch WHERE state='searching')
+                OR job_id IN (SELECT job_id FROM batch_item i JOIN daily_batch b ON i.batch_id=b.id WHERE i.approved AND b.state='applying'))
+                AND (run_key NOT LIKE 'jobs:%' OR
                 (attempts<3 AND (error NOT LIKE 'Discovery restriction:%'
                 OR (instr(error,'indeed:')>0 AND ?) OR (instr(error,'linkedin:')>0 AND ?))))""",
                 (now(),int('indeed' in recovered),int('linkedin' in recovered)))
@@ -62,6 +63,7 @@ class Research:
                     if not site or (not resume and site not in recovered):continue
                     if not any(x['site']==site and x['state']=='connected' for x in result['connections']):continue
                 if run['kind']=='apply':
+                    if self.store.get('daily_sessions'):continue
                     job=self.store.job(run['job_id'])
                     if not job or job['archived'] or job['submission_state']!='none' or job['status'] not in ('matched','queued','applying','needs_you'):continue
                     from .quick_apply import application_scope
@@ -77,13 +79,7 @@ class Research:
             result=await self.client.call('manual');self.store.set('research_browser_mode','manual');return result
     def schedule(self):
         if self.store.get('application_drain',{}).get('enabled'):return
-        s=n.settings(self.store);stamp=now();p=self.store.get('preferences',{})
-        current=datetime.now(ZoneInfo('America/New_York'));day=current.date().isoformat()
-        if not p.get('paused',True):
-            for row in self.store.rows("SELECT id FROM job WHERE archived=0 AND submission_state='none' AND status IN ('matched','queued','needs_you')"):
-                n.ensure(self.store,row['id'])
-            key='jobs:'+day+':'+str(current.hour//3)
-            self.enqueue(key)
+        s=n.settings(self.store);stamp=now()
         for row in self.store.rows("SELECT n.job_id,n.held_at FROM networking_job n JOIN job j ON j.id=n.job_id WHERE n.state='held' AND n.held_at<? AND j.archived=0 AND j.submission_state='none'",(stamp-s.reminder_days*86400,)):
             key='networking-reminder:'+row['job_id']+':'+str(row['held_at'])
             if self.store.one('SELECT id FROM task WHERE dedup_key=?',(key,)):continue
@@ -96,6 +92,9 @@ class Research:
             try:
                 if not self.store.get('networking_installed',False):await asyncio.sleep(5);continue
                 self.schedule()
+                if self.store.get('daily_sessions') and self.store.get('preferences',{}).get('paused',True):
+                    await asyncio.sleep(3)
+                    continue
                 restricted=self.store.one("SELECT 1 FROM research_connection WHERE state IN ('access_denied','rate_limited','unavailable','verification_needed')")
                 if now()-self.store.get('research_checked_at',0)>(900 if restricted else 3600):await self.check()
                 run=self.next_run()
@@ -115,6 +114,13 @@ class Research:
                 if not r['job_id'] and not r['run_key'].startswith('jobs:'):
                     c.execute("UPDATE research_run SET state='cancelled',error='Standalone networking retired' WHERE id=?",(r['id'],));continue
                 if paused:continue
+                from .sessions import enabled, member, OPEN
+                if enabled(c):
+                    batch=c.execute(OPEN).fetchone()
+                    if not batch:continue
+                    if r['job_id']:
+                        if not member(c,r['job_id']):continue
+                    elif batch['state']!='searching' or r['run_key']!='jobs:'+batch['id']:continue
                 if r['job_id']:
                     job=self.store.job(r['job_id'])
                     if not n.eligible(job):
@@ -252,7 +258,8 @@ class Research:
     async def discover(self,read,connected):
         from . import discovery,matching
         from .roles import search_focus, ML_TITLE
-        focus=search_focus(int(now()//10800))
+        slot=self.store.one("SELECT count(*) n FROM daily_batch")['n']-1 if self.store.get('daily_sessions') else int(now()//10800)
+        focus=search_focus(slot)
         urls=[]
         if 'linkedin' in connected:urls.append('https://www.linkedin.com/jobs/search/?keywords='+quote(focus)+'&f_WT=2&location=United%20States')
         if 'indeed' in connected:urls.append('https://www.indeed.com/jobs?q='+quote(focus)+'&l=Remote')
