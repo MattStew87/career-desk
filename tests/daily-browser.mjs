@@ -40,7 +40,7 @@ async def apply(jid):
     await asyncio.sleep(1.7)
     if len(active)>1:s.event('parallel','Overlapping application workers')
     active.remove(jid)
-    s.update_job(jid,status='needs_you',answers={'Experience':{'value':'Sample answer'}})
+    s.update_job(jid,status='needs_you',answers={'Experience':{'value':'Sample answer'},'Location':{'value':'Boston'},'Start date':{'value':'Flexible'}})
     s.set('last_screen:'+jid,{'path':'evidence/sample.png','at':now()})
     s.task('browser','Agent needs attention','Unable to continue',jid,details={'question':''})
 app.state.browser.run=apply
@@ -101,11 +101,19 @@ try{
  await expect(page.getByText('Application progress')).toHaveCount(0);
  const question=page.getByLabel('Application question');
  const used=page.getByLabel('Answer for this application');
- const recorded=page.getByRole('region',{name:'Recorded answers'});
+ const recorded=page.locator('details.recorded');
+ const disclosure=recorded.locator('summary');
+ const count=disclosure.locator('span');
  const writes=[];
  page.on('request',r=>{if(r.url().endsWith('/record-answer'))writes.push(r.postDataJSON())});
  await expect(page.getByRole('link',{name:'Open form'})).toHaveAttribute('href',/example.org\/jobs\/[1-4]/);
- await expect(recorded).toContainText('Sample answer');
+ await expect(page.locator('.manual-steps + .attempt-line + .form-help')).toBeVisible();
+ await expect(disclosure).toContainText('Recorded answers');
+ await expect(recorded.getByText('Sample answer')).toBeHidden();
+ await disclosure.focus();
+ await page.keyboard.press('Enter');
+ await expect(recorded.getByText('Sample answer')).toBeVisible();
+ await disclosure.click();
  await expect(page.locator('.attempt-line')).toContainText('1 agent attempt');
  await expect(button('Get a draft')).toHaveAttribute('aria-pressed','true');
  await question.fill('Desired annual base salary? Numbers only');
@@ -123,17 +131,23 @@ try{
  await button('Record answer').click();
  await expect(used).toHaveValue('No, never.');
  expect(writes).toHaveLength(0);
- await expect(recorded).toContainText('Recorded answers (1)');
+ await expect(count).toHaveText('3');
  await button('Save answer').click();
- await expect(recorded).toContainText('Recorded answers (2)');
- await expect(recorded).toContainText('No, never.');
+ await expect(count).toHaveText('4');
+ await expect(recorded.getByText('No, never.')).toBeHidden();
  expect(writes).toEqual([{question:'Have you ever worked for us?',answer:'No, never.'}]);
  await question.fill('Which team?');
  await used.fill('Backend');
  await button('Save answer').click();
- await expect(recorded).toContainText('Recorded answers (3)');
+ await expect(count).toHaveText('5');
+ await disclosure.click();
+ const search=page.getByLabel('Search recorded answers');
+ await search.fill('Backend');
+ await expect(recorded.locator('.form-answer')).toHaveCount(1);
  await recorded.locator('.form-answer').filter({hasText:'Which team?'}).getByRole('button',{name:'Edit'}).click();
  await expect(used).toHaveValue('Backend');
+ await expect(used).toBeFocused();
+ await expect(search).toBeHidden();
  await used.fill('Platform');
  await button('Update answer').click();
  await expect(recorded).toContainText('Platform');
@@ -141,7 +155,8 @@ try{
  async function capture(name){
    for(const width of [1440,390]){
      await page.setViewportSize({width,height:930});
-     await page.locator('dialog').evaluate(d=>{d.scrollTop=0});
+     if(name==='recorded')await recorded.evaluate(el=>el.scrollIntoView({block:'center'}));
+     else await page.locator('dialog').evaluate(d=>{d.scrollTop=0});
      expect(await page.locator('dialog').evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1);
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
    }
@@ -152,7 +167,24 @@ try{
  await expect(page.locator('.answer-draft p')).toHaveText('No, never.');
  await button('Clear').click();
  await capture('manual');
+ await disclosure.click();
+ await expect(search).toHaveValue('');
+ await expect(recorded.getByText('Platform',{exact:true})).toBeVisible();
+ await capture('recorded');
+ await disclosure.click();
+ const showApplying=async route=>{
+   const response=await route.fetch();
+   const data=await response.json();
+   await route.fulfill({response,json:{...data,status:'applying',workflow_group:'applying',submission_state:'pending'}});
+ };
+ await page.route('**/api/jobs/*',showApplying);
  await button('I submitted this myself').click();
+ await expect(page.getByRole('dialog').locator('.badge.applying')).toBeVisible();
+ await expect(page.locator('.receipt-status')).toHaveCount(0);
+ await expect(button('Check now')).toHaveCount(0);
+ await expect(page.getByText('Record outcome',{exact:true})).toHaveCount(0);
+ await page.unroute('**/api/jobs/*',showApplying);
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  await expect(page.getByText('Awaiting confirmation',{exact:true})).toBeVisible();
  await expect(button('I submitted this myself')).toHaveCount(0);
  await expect(question).toBeHidden();
@@ -166,6 +198,9 @@ try{
    return getComputedStyle(el).backgroundColor===expected;
  })).toBe(true);
  await capture('pending');
+ await disclosure.click();
+ await expect(recorded.getByText('Platform',{exact:true})).toBeVisible();
+ await disclosure.click();
  await page.getByText('Form answers',{exact:true}).click();
  await expect(question).toBeVisible();
  await page.getByText('Form answers',{exact:true}).click();

@@ -1,9 +1,9 @@
 import {useRef, useState} from 'react';
-import {Check, CheckCircle2, Copy, ExternalLink, Inbox, Pencil, Sparkles} from 'lucide-react';
+import {Check, CheckCircle2, ChevronDown, Copy, ExternalLink, Inbox, Pencil, Sparkles} from 'lucide-react';
 import './completion.css';
 
-export function ManualOutcome({reason,clicked,report,formUrl,children}:{
-  reason?:string; clicked:boolean; report:()=>Promise<void>;formUrl?:string;children:React.ReactNode;
+export function ManualOutcome({reason,clicked,report,formUrl}:{
+  reason?:string; clicked:boolean; report:()=>Promise<void>;formUrl?:string;
 }){
   const [busy,setBusy]=useState(false);
   return <section className="manual-steps" aria-label="Finish this application">
@@ -14,7 +14,7 @@ export function ManualOutcome({reason,clicked,report,formUrl,children}:{
     </div>
     <div className="completion-row">
       <span className="completion-icon"><ExternalLink size={19}/></span>
-      <div><strong>Employer application</strong>{children}</div>
+      <div><strong>Employer application</strong></div>
       {formUrl&&<a className="button primary" target="_blank" rel="noreferrer" href={formUrl}>Open form <ExternalLink size={15}/></a>}
     </div>
     <div className="completion-row">
@@ -50,6 +50,9 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
   const [draft,setDraft]=useState<{answer:string;source:string;recorded?:boolean}|null>(null);
   const [editing,setEditing]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const rows=Object.entries(answers);
+  const [filter,setFilter]=useState('');
+  const composer=useRef<HTMLDetailsElement>(null);
+  const history=useRef<HTMLDetailsElement>(null);
   const editor=useRef<HTMLTextAreaElement>(null);
   const recording=mode==='record';
   function reset(q='',value=''){
@@ -76,19 +79,27 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
     }catch(e){setError((e as Error).message)}
     finally{setBusy(false)}
   }
-  const list=rows.map(([q,a])=><div className="form-answer" key={q}>
+  function edit(q:string,value:string){
+    reset(q,value);setMode('record');
+    if(history.current)history.current.open=false;
+    if(composer.current)composer.current.open=true;
+    requestAnimationFrame(()=>editor.current?.focus());
+  }
+  const term=filter.trim().toLowerCase();
+  const visible=term?rows.filter(([q,a])=>(q+' '+a.value).toLowerCase().includes(term)):rows;
+  const list=visible.map(([q,a])=><div className="form-answer" key={q}>
     <div><strong>{q}</strong><p>{a.value}</p></div>
     <div className="answer-tools"><CopyAnswer value={String(a.value)}/>
       {request&&<button type="button" className="text-button" disabled={busy||!!question||!!answer}
-        onClick={()=>{reset(q,String(a.value));setMode('record');requestAnimationFrame(()=>editor.current?.focus())}}><Pencil size={14}/>Edit</button>}
+        onClick={()=>edit(q,String(a.value))}><Pencil size={14}/>Edit</button>}
     </div>
   </div>);
   if(!request)return <details className="detail-section"><summary>Answers used</summary>
     {rows.length?list:<p>No answers recorded yet.</p>}
   </details>;
-  return <details className="form-help" open={!submitted}>
-    <summary>Form answers</summary>
-    <div className="answer-workspace">
+  return <section className="form-help">
+    <details ref={composer} className="answer-workspace" open={!submitted}>
+      <summary>Form answers</summary>
       <div className="answer-editor">
         <div className="question-mode" role="group" aria-label="Answer mode">
           <button className={!recording?'active':''} aria-pressed={!recording} disabled={busy||editing!==null} onClick={()=>{setMode('draft');setError('');setNote('')}}>
@@ -123,10 +134,14 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
           {(question||answer)&&<button className="text-button" disabled={busy} onClick={()=>reset()}>{editing!==null?'Cancel':'Clear'}</button>}
         </div>
       </div>
-      <section className="recorded" aria-label="Recorded answers">
-        <strong>Recorded answers ({rows.length})</strong>
-        {rows.length?<div className="answer-list">{list}</div>:<p>Answers saved for this role will appear here.</p>}
-      </section>
-    </div>
-  </details>;
+    </details>
+    {rows.length>0&&<details ref={history} className="recorded" onToggle={e=>{if(!e.currentTarget.open)setFilter('')}}>
+      <summary>
+        Recorded answers <span>{rows.length}</span><ChevronDown size={17} aria-hidden/>
+      </summary>
+      {rows.length>=5&&<input type="search" aria-label="Search recorded answers" placeholder="Find a question or answer"
+        value={filter} onChange={e=>setFilter(e.target.value)}/>}
+      {visible.length?<div className="answer-list">{list}</div>:<p>No matching answers.</p>}
+    </details>}
+  </section>;
 }

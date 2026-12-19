@@ -505,6 +505,7 @@ function JobDetail({id,onClose,act,openMessage}:any){
   async function action(a:string,body?:Row){await act(()=>api('/jobs/'+id+'/'+a,'POST',body),({approve:'Application queued',evaluate:'Fit check queued',skip:'Job skipped',stop:'Application stopped',resume:'Application queued',reported:'Submission recorded. Watching for a receipt.'} as Row)[a]||'Saved');await load()}
   const screen=job?.progress?.receipt_image||job?.progress?.last_screen?.path;
   const issue=job?.workflow_group==='agent_issue';
+  const awaiting=job?.workflow_group==='unconfirmed'&&job.submission_state==='pending';
   const manual=job?.daily&&(issue||job.reported_manually&&['unconfirmed','applied'].includes(job.workflow_group));
   const finishing=manual&&issue&&job.submission_state==='none';
   const attempts=job&&(job.recovery?.attempts>0||screen||issue||job.workflow_group==='unconfirmed')&&
@@ -535,8 +536,8 @@ function JobDetail({id,onClose,act,openMessage}:any){
     <div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
     {tab==='details'&&finishing&&
       <ManualOutcome reason={job.tasks.find((t:Row)=>t.kind==='browser')?.body} clicked={job.progress?.submit_clicks>0}
-        formUrl={job.apply_url||job.url} report={()=>action('reported',{outcome:'pending'})}>{attempts}</ManualOutcome>}
-    {tab==='details'&&job.submission_state==='pending'&&<section className="receipt-status">
+        formUrl={job.apply_url||job.url} report={()=>action('reported',{outcome:'pending'})}/>}
+    {tab==='details'&&awaiting&&<section className="receipt-status">
       <div className="completion-row">
         <span className="completion-icon"><Inbox size={19}/></span>
         <div><strong>Awaiting confirmation</strong><p>Checks the form if it’s still open, then checks for a receipt in your inbox. Never resubmits.</p></div>
@@ -546,9 +547,9 @@ function JobDetail({id,onClose,act,openMessage}:any){
         }}><Search size={15}/>{checking?'Checking…':'Check now'}</button></div>
       <ConfirmationOverride onSave={(outcome:string,evidence:string)=>action('reconcile',{outcome,evidence})}/>
     </section>}
-    {tab==='details'&&!finishing&&attempts}
+    {tab==='details'&&attempts}
     {tab==='details'&&manual&&<ApplicationAnswers key={id} submitted={!issue} answers={job.answers} request={(path,body)=>api('/jobs/'+id+'/'+path,'POST',body)} reload={load}/>}
-    {tab==='details'&&job.browser_view?.available&&!job.browser_view?.busy&&<BrowserView id={id} api={api} onChange={load} pending={job.submission_state==='pending'} resume={issue}/>}
+    {tab==='details'&&job.browser_view?.available&&!job.browser_view?.busy&&<BrowserView id={id} api={api} onChange={load} pending={awaiting} resume={issue}/>}
     {tab==='details'&&job.posting_check&&<section className="callout"><h3>Posting availability: {pretty(job.posting_check.state)}</h3><p>{job.posting_check.reason||'Checking the employer posting before applying.'}</p>{['pending','unknown'].includes(job.posting_check.state)&&<p className="helper">Applications wait for verification. Next check: {job.posting_check.next_check?time(job.posting_check.next_check):'Queued'}.</p>}{job.posting_check.evidence.map((url:string)=><a key={url} href={url} target="_blank" rel="noreferrer">Employer evidence</a>)}</section>}
     {tab==='details'&&<JobNetworking job={job} api={api} act={act} reload={load} onClose={onClose}/>}
     {tab==='details'&&job.workflow_group==='review'&&<ReviewFlags job={job}/>}
