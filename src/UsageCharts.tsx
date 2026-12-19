@@ -1,3 +1,4 @@
+import {ChartColumn} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 
 type Row=Record<string,any>;
@@ -36,13 +37,27 @@ function Timeline({rows,metric,bucket}: {rows:Row[],metric:string,bucket:string}
   </section>
 }
 
-export function UsageCharts({api}: {api:(path:string)=>Promise<Row>}){
+export function UsageCharts({api}: {api:(path:string,method?:string,body?:undefined,signal?:AbortSignal)=>Promise<Row>}){
   const [days,setDays]=useState('30'),[bucket,setBucket]=useState('day'),[provider,setProvider]=useState('all'),[metric,setMetric]=useState('tokens');
   const [data,setData]=useState<Row|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   useEffect(()=>{
-    let alive=true;setLoading(true);setError('');setData(null);
-    const load=()=>api('/usage?'+new URLSearchParams({days,bucket,provider})).then(r=>{if(alive){setData(r);setError('')}}).catch(e=>{if(alive)setError(e.message)}).finally(()=>{if(alive)setLoading(false)});
-    load();const timer=setInterval(load,60000);return()=>{alive=false;clearInterval(timer)};
+    const controller=new AbortController();
+    const {signal}=controller;
+    let fetching=false;
+    setLoading(true);setError('');setData(null);
+    async function load(){
+      if(fetching||document.hidden)return;
+      fetching=true;
+      try{
+        const next=await api('/usage?'+new URLSearchParams({days,bucket,provider}),'GET',undefined,signal);
+        if(!signal.aborted){setData(next);setError('')}
+      }catch(e){if(!signal.aborted)setError((e as Error).message)}
+      finally{fetching=false;if(!signal.aborted)setLoading(false)}
+    }
+    void load();
+    const timer=setInterval(load,60000);
+    document.addEventListener('visibilitychange',load);
+    return ()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',load)};
   },[days,bucket,provider,api]);
   const t=data?.total;
   return <div className="usage-dashboard" aria-busy={loading}>
@@ -54,7 +69,7 @@ export function UsageCharts({api}: {api:(path:string)=>Promise<Row>}){
     </div>
     {error&&<p role="alert" className="inline-error">{error}</p>}
     {loading&&<p className="helper">Loading usage…</p>}
-    {data&&t&&<>{!t.calls?<div className="chart-empty">No model calls in this period. Routine discovery and known form fields use no AI.</div>:<>
+    {data&&t&&<>{!t.calls?<div className="model-empty"><ChartColumn className="setting-glyph" aria-hidden/><div><strong>No model calls in this period</strong><small>Change the date range or account to see other activity.</small></div></div>:<>
       <div className="usage-totals"><div><small>Total tokens</small><strong>{number(t.input_tokens+t.output_tokens)}</strong></div><div><small>Model calls</small><strong>{number(t.calls)}</strong></div>{data.providers.map((p:Row)=><div key={p.key}><small>{p.key==='api'?'Estimated API cost':'Codex API equivalent'}</small><strong>{p.unpriced_calls===p.calls?'Unpriced':money(p.cost)}</strong></div>)}</div>
       {metric==='cost'&&<p className="helper">{provider==='all'?'Charts combine estimated API spending and the API equivalent of Codex usage.':provider==='codex'?'Charts show the API equivalent of Codex usage.':'Charts show estimated API spending.'} Codex equivalents are not subscription charges.</p>}
       <Timeline rows={data.timeline} metric={metric} bucket={bucket}/>

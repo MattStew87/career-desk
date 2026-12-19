@@ -11,6 +11,8 @@ import './theme.css';
 import './workspace.css';
 import './review.css';
 import './people.css';
+import './settings-panels.css';
+import {Building2, Mail, MessagesSquare, PenLine} from 'lucide-react';
 import {UsageCharts} from './UsageCharts';
 import {BrowserView} from './BrowserView';
 import {EmployerPortals} from './EmployerPortals';
@@ -358,8 +360,30 @@ function CompanyPacing({gate}:any){
 
 function OutcomeSummary(){
   const [rows,setRows]=useState<Row[]>([]),[error,setError]=useState('');
-  useEffect(()=>{api('/outcomes').then(setRows).catch(e=>setError(e.message))},[]);
-  return <section className="detail-section"><h3>Application outcomes</h3><p className="helper">All-time results by source and role family. Cost includes attributable model calls, including unsuccessful work. Codex cost is an API-equivalent estimate.</p>{error&&<p className="inline-error">{error}</p>}<div className="outcome-table"><table><thead><tr><th>Source / family</th><th>Confirmed</th><th>Interview / assessment</th><th>Rejected</th><th>Cost / confirmed</th></tr></thead><tbody>{rows.map(r=><tr key={r.kind+r.name}><td>{r.name}</td><td>{r.confirmed}</td><td>{r.interviews}</td><td>{r.rejected}</td><td>{r.cost_per_confirmed===null?'—':'$'+r.cost_per_confirmed.toFixed(2)}{r.unpriced>0?' + unpriced calls':''}</td></tr>)}</tbody></table></div></section>
+  const [loaded,setLoaded]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    api('/outcomes','GET',undefined,controller.signal).then(data=>{setRows(data);setLoaded(true)}).catch(e=>{if(!controller.signal.aborted)setError(e.message)});
+    return ()=>controller.abort();
+  },[]);
+  const totals=rows.filter(r=>r.kind==='source').reduce((sum,r)=>({
+    confirmed:sum.confirmed+r.confirmed, interviews:sum.interviews+r.interviews, rejected:sum.rejected+r.rejected
+  }),{confirmed:0,interviews:0,rejected:0});
+  return <section className="settings-card">
+    <div className="panel-heading"><h2>Application outcomes</h2><span className="badge closed">All time</span></div>
+    {error?<p className="inline-error">{error}</p>:!loaded?<p className="helper">Loading outcomes…</p>:<>
+      <dl className="outcome-metrics">
+        <div><dt>Confirmed</dt><dd>{totals.confirmed}</dd></div>
+        <div><dt>Interview or assessment</dt><dd>{totals.interviews}</dd></div>
+        <div><dt>Rejected</dt><dd>{totals.rejected}</dd></div>
+      </dl>
+      <details className="panel-fold">
+        <summary>Results by source and role family</summary>
+        <p className="helper">Costs include unsuccessful model calls. Codex figures are API-equivalent estimates.</p>
+        <div className="outcome-table"><table><thead><tr><th>Source / family</th><th>Confirmed</th><th>Interview / assessment</th><th>Rejected</th><th>Cost / confirmed</th></tr></thead><tbody>{rows.map(r=><tr key={r.kind+r.name}><td>{r.name}</td><td>{r.confirmed}</td><td>{r.interviews}</td><td>{r.rejected}</td><td>{r.cost_per_confirmed===null?'—':'$'+r.cost_per_confirmed.toFixed(2)}{r.unpriced>0?' + unpriced calls':''}</td></tr>)}</tbody></table></div>
+      </details>
+    </>}
+  </section>
 }
 
 function ConfirmationOverride({onSave}:{onSave:(outcome:string,evidence:string)=>Promise<void>}){
@@ -632,45 +656,204 @@ function Connections({state,act,busy}:any){
   async function models(provider:string){setLoad(true);const r=await act(()=>api('/models/'+provider),'');if(r)(provider==='api'?setApiModels:setCodexModels)(r);setLoad(false)}
   useEffect(()=>{if(c.api.connected&&prefs.provider!=='codex_only')models('api');if(c.codex.connected)models('codex')},[]);
   const modelSelect=(provider:string,options:Row[])=> <Field label={provider==='api'?'API fallback model':'Codex fallback model'}><select value={prefs['model_'+provider]} onChange={e=>setPrefs({...prefs,['model_'+provider]:e.target.value})}><option value="">Select a model</option>{prefs['model_'+provider]&&!options.some(o=>(o.model||o.id)===prefs['model_'+provider])&&<option value={prefs['model_'+provider]}>{prefs['model_'+provider]}</option>}{options.map(o=><option key={o.id} value={o.model||o.id}>{o.displayName||o.id}</option>)}</select></Field>;
-  return <><h2>Your connections</h2><p className="section-description">Connect once here. Credentials stay on Pine and are never shown in application history.</p>
-    <section className="connection"><div className="connection-title"><span className="connection-icon gmail">M</span><div><h3>Gmail</h3><p>{c.gmail.connected?c.gmail.email:'Your dedicated job-search mailbox'}</p></div>{c.gmail.connected&&<CheckCircle2 className="success" size={20}/>}</div>{c.gmail.error&&<p className="inline-error">{c.gmail.error}</p>}{c.gmail.connected&&c.gmail.email!==state.profile.email&&<div className="callout warning">This mailbox differs from the email in your profile. Update the profile or reconnect the intended mailbox.</div>}<details open={!c.gmail.client_configured}><summary>One-time Google setup</summary><ol className="setup-steps"><li>Open <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noreferrer">Google’s Personal mode setup</a> while signed in to your job-search Gmail. Create a Personal mode project.</li><li>Enable the Gmail API in that project. Personal mode works only with the Google account that created the app.</li><li>Create an OAuth client of type <strong>Web application</strong>. Add this exact authorized redirect URI:<code>{location.origin}/api/gmail/callback</code></li><li>Download the client JSON, upload it below, then sign in with that same Gmail. Personal mode needs no publishing step or test-user renewal. A working existing connection needs no changes.</li></ol><label className="button subtle upload-button"><Upload size={16}/>Upload OAuth client JSON<input type="file" accept="application/json,.json" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;await act(async()=>api('/connections/gmail/client','POST',JSON.parse(await f.text())),'Google client configured');e.target.value=''}}/></label><a className="text-link" href="https://support.google.com/cloud/answer/15544987?hl=en" target="_blank" rel="noreferrer">Google setup documentation <ExternalLink size={12}/></a></details><div className="button-row"><button className="subtle" disabled={!c.gmail.client_configured||busy} onClick={async()=>{const r=await act(()=>api('/connections/gmail/login','POST'),'');if(r)location.href=r.url}}>{c.gmail.connected?'Reconnect Gmail':'Sign in with Google'}</button>{c.gmail.connected&&<button className="text-button muted" onClick={()=>act(()=>api('/connections/gmail','DELETE'),'Gmail disconnected')}>Disconnect</button>}</div><small>Last inbox check: {time(c.gmail.last_sync)}</small><div className="mail-organization"><Toggle checked={c.gmail.organization?.enabled} onChange={v=>act(()=>api('/connections/gmail/organize','POST',{enabled:v}),'Email filing updated')} hint="Emails receive Applications, Confirmation codes, Follow-ups, Rejections or Job alerts labels and remain in your Inbox. Nothing is deleted or marked read.">Organize job email</Toggle>{c.gmail.organization?.needs_reconnect&&<p className="callout warning">Reconnect Gmail above to allow labeling messages. Existing mail will be organized automatically after reconnecting.</p>}{c.gmail.organization?.authorized&&c.gmail.organization?.enabled&&<p className="helper">{c.gmail.organization.organized} messages organized · existing mail is included.</p>}{c.gmail.organization?.error&&<p className="inline-error">{c.gmail.organization.error}</p>}</div><details className="connection-note"><summary>Upcoming Gmail connection update · February 2027</summary><p>Your current connection remains active. Google’s announced agent-access requirements take effect February 1, 2027.</p><ol><li>In the existing Google Cloud project, enable <strong>Gmail MCP API</strong> and mark the OAuth client <strong>Use this client for an AI-powered agent</strong>.</li><li>Reconnect Gmail here if Google requests renewed consent. Keep the project on the free <strong>Standard tier</strong>.</li><li>Have the agent verify reading, verification-code lookup, labels and approved sending, then activate the prepared Google Workspace adapter. Reconnecting alone does not switch it.</li></ol><p>The replacement is not yet verified. <a href="https://developers.google.com/workspace/guides/workspace-cli" target="_blank" rel="noreferrer">Google’s setup guide</a></p></details></section>
+  return <>
+    <section className="settings-card linked-accounts">
+      <h2>Email and alerts</h2>
+      <details className="account-row">
+        <summary>
+          <Mail className="setting-glyph" aria-hidden/>
+          <span className="setting-text"><strong>Gmail</strong><small>{c.gmail.error||c.gmail.organization?.error||c.gmail.organization?.needs_reconnect||c.gmail.connected&&c.gmail.email!==state.profile.email?'Needs attention':c.gmail.connected?c.gmail.email:'Receipts and employer replies'}</small></span>
+          <span className="account-action">{c.gmail.connected?'Manage':c.gmail.client_configured?'Sign in':'Set up'}<ChevronRight size={16}/></span>
+        </summary>
+        <div className="connection">{c.gmail.error&&<p className="inline-error">{c.gmail.error}</p>}{c.gmail.connected&&c.gmail.email!==state.profile.email&&<div className="callout warning">This mailbox differs from the email in your profile. Update the profile or reconnect the intended mailbox.</div>}<details open={!c.gmail.client_configured}><summary>One-time Google setup</summary><ol className="setup-steps"><li>Open <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noreferrer">Google’s Personal mode setup</a> while signed in to your job-search Gmail. Create a Personal mode project.</li><li>Enable the Gmail API in that project. Personal mode works only with the Google account that created the app.</li><li>Create an OAuth client of type <strong>Web application</strong>. Add this exact authorized redirect URI:<code>{location.origin}/api/gmail/callback</code></li><li>Download the client JSON, upload it below, then sign in with that same Gmail. Personal mode needs no publishing step or test-user renewal. A working existing connection needs no changes.</li></ol><label className="button subtle upload-button"><Upload size={16}/>Upload OAuth client JSON<input type="file" accept="application/json,.json" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;await act(async()=>api('/connections/gmail/client','POST',JSON.parse(await f.text())),'Google client configured');e.target.value=''}}/></label><a className="text-link" href="https://support.google.com/cloud/answer/15544987?hl=en" target="_blank" rel="noreferrer">Google setup documentation <ExternalLink size={12}/></a></details><div className="button-row"><button className="subtle" disabled={!c.gmail.client_configured||busy} onClick={async()=>{const r=await act(()=>api('/connections/gmail/login','POST'),'');if(r)location.href=r.url}}>{c.gmail.connected?'Reconnect Gmail':'Sign in with Google'}</button>{c.gmail.connected&&<button className="text-button muted" onClick={()=>act(()=>api('/connections/gmail','DELETE'),'Gmail disconnected')}>Disconnect</button>}</div><small>Last inbox check · {time(c.gmail.last_sync)}</small><div className="mail-organization"><Toggle checked={c.gmail.organization?.enabled} onChange={v=>act(()=>api('/connections/gmail/organize','POST',{enabled:v}),'Email filing updated')} hint="Emails receive Applications, Confirmation codes, Follow-ups, Rejections or Job alerts labels and remain in your Inbox. Nothing is deleted or marked read.">Organize job email</Toggle>{c.gmail.organization?.needs_reconnect&&<p className="callout warning">Reconnect Gmail above to allow labeling messages. Existing mail will be organized automatically after reconnecting.</p>}{c.gmail.organization?.authorized&&c.gmail.organization?.enabled&&<p className="helper">{c.gmail.organization.organized} messages organized · existing mail is included.</p>}{c.gmail.organization?.error&&<p className="inline-error">{c.gmail.organization.error}</p>}</div><details className="connection-note"><summary>Upcoming Gmail connection update · February 2027</summary><p>Your current connection remains active. Google’s announced agent-access requirements take effect February 1, 2027.</p><ol><li>In the existing Google Cloud project, enable <strong>Gmail MCP API</strong> and mark the OAuth client <strong>Use this client for an AI-powered agent</strong>.</li><li>Reconnect Gmail here if Google requests renewed consent. Keep the project on the free <strong>Standard tier</strong>.</li><li>Have the agent verify reading, verification-code lookup, labels and approved sending, then activate the prepared Google Workspace adapter. Reconnecting alone does not switch it.</li></ol><p>The replacement is not yet verified. <a href="https://developers.google.com/workspace/guides/workspace-cli" target="_blank" rel="noreferrer">Google’s setup guide</a></p></details></div>
+      </details>
+      <details className="account-row">
+        <summary>
+          <Bell className="setting-glyph" aria-hidden/>
+          <span className="setting-text"><strong>Telegram</strong><small>{c.telegram.error?'Needs attention':!c.telegram.connected?'Notifications only':!state.preferences.telegram_enabled?'Notifications off':state.preferences.telegram_mode==='daily'?'Daily summary':'Task alerts and daily summary'}</small></span>
+          <span className="account-action">{c.telegram.connected?'Manage':'Connect'}<ChevronRight size={16}/></span>
+        </summary>
+        <div className="connection"><p className="helper">Create a bot with <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a>, then paste its token here.</p><div className="inline-form"><Field label="Bot token"><input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)}/></Field><button className="subtle" disabled={!token||busy} onClick={async()=>{const r=await act(()=>api('/connections/telegram','POST',{token}),'');if(r){setPair(r.url);setToken('')}}}>Connect bot</button></div>{pair&&<p>Open <a href={pair} target="_blank" rel="noreferrer">your bot in Telegram</a> and press Start. Then send a test below.</p>}<button className="subtle notification-test" disabled={busy||!c.telegram.connected} onClick={()=>act(()=>api('/connections/telegram/test','POST'),'Test notification sent')}>Send test notification</button>{c.telegram.error&&<p className="inline-error">{c.telegram.error}</p>}{c.telegram.connected&&<><Field label="Telegram notifications"><select value={!state.preferences.telegram_enabled?'off':state.preferences.telegram_mode||'alerts'} disabled={busy} onChange={e=>act(()=>api('/preferences','PUT',{telegram_enabled:e.target.value!=='off',...(e.target.value!=='off'?{telegram_mode:e.target.value,telegram_digest:true}:{})}),'Telegram frequency saved')}><option value="daily">Daily summary only · 6 PM Boston</option><option value="alerts">Task alerts + daily summary</option><option value="off">Off</option></select></Field><p className="helper">Daily mode sends one summary, including replies and applications needing attention. Individual task alerts are silenced.</p></>}</div>
+      </details>
+    </section>
+    <section className="settings-card">
+      <h2>AI accounts</h2>
     {prefs.provider!=='codex_only'&&<section className="connection"><div className="connection-title"><span className="connection-icon">AI</span><div><h3>OpenAI API <span className="optional">Optional</span></h3><p>{c.api.connected?'API key connected':'Use your separate monthly API-credit benefit'}</p></div>{c.api.connected&&<CheckCircle2 className="success" size={20}/>}</div><p className="helper">Eligible Pro accounts can claim monthly API credits in ChatGPT Settings → Billing. These are separate from the credits on your Codex usage page and can be used before your subscription limit is reached.</p><div className="inline-form"><Field label="Project API key"><input type="password" autoComplete="off" placeholder={c.api.connected?'Enter a replacement key':'sk-…'} value={key} onChange={e=>setKey(e.target.value)}/></Field><button className="subtle" disabled={!key||busy} onClick={async()=>{const r=await act(()=>api('/connections/api','POST',{key}),'API connected');if(r){setKey('');setApiModels(r.models.map((id:string)=>({id})))}}}>Connect</button></div>{modelSelect('api',apiModels)}<p className="helper">Claim the benefit first, then use a key from the linked API organization. Check that its grant is active in <a href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noreferrer">OpenAI billing</a>. No extra purchase is needed. Leave Auto Recharge off; Career Desk never purchases credits.</p><p className="helper">Claiming the grant disables signing into Codex with that organization’s API keys. This app uses regular API calls and a separate ChatGPT sign-in, so both connections remain supported. <a href="https://developers.openai.com/api/docs/guides/chatgpt-api-credits" target="_blank" rel="noreferrer">About this benefit</a></p>{c.api.connected&&<button className="text-button muted" onClick={()=>act(()=>api('/connections/api','DELETE'),'API disconnected')}>Disconnect API</button>}</section>}
     <section className="connection"><div className="connection-title"><span className="connection-icon">C</span><div><h3>ChatGPT / Codex</h3><p>{c.codex.connected?c.codex.account?.email||'Signed in on Pine':'Your ChatGPT plan and Codex credits'}</p></div>{c.codex.connected&&<CheckCircle2 className="success" size={20}/>}</div><p className="helper">Uses your ChatGPT plan and Codex credit balance through the account signed in on Pine. OpenAI applies included usage before these credits. This connection needs no API key. The account can have a different email from your job mailbox.</p><div className="button-row"><button className="subtle" disabled={busy} onClick={async()=>{const r=await act(()=>api('/connections/codex/login','POST'),'');if(r)setLogin(r)}}>Sign in with ChatGPT</button><button className="text-button" disabled={busy} onClick={async()=>{const r=await act(()=>api('/connections/codex/status','POST'),'Account checked');if(r?.connected){setLogin(null);await models('codex')}}}>Check existing sign-in</button></div>{login&&!c.codex.login&&<div className="callout"><p>Open <a href={login.verificationUrl} target="_blank" rel="noreferrer">the verification page</a> and enter:</p><code className="login-code">{login.userCode}</code><p>After signing in, select Check existing sign-in above.</p></div>}{modelSelect('codex',codexModels)}{c.codex.login?.error&&<p className="inline-error">Last sign-in attempt: {c.codex.login.error}. Select Sign in with ChatGPT to try again.</p>}</section>
     <ModelRoutes state={state} prefs={prefs} setPrefs={setPrefs} apiModels={apiModels} codexModels={codexModels}/>
     <div className="provider-settings"><Field label="Provider preference"><select value={prefs.provider} onChange={e=>setPrefs({...prefs,provider:e.target.value})}><option value="api_first">API first, then signed-in Codex</option><option value="api_only">API only</option><option value="codex_only">Signed-in Codex only</option></select></Field>{prefs.api_exhausted&&<div className="callout">The API last reported unavailable credits. <button className="text-button" onClick={()=>setPrefs({...prefs,api_exhausted:false})}>Try API again after saving</button></div>}<button className="primary" disabled={busy||load} onClick={()=>act(()=>api('/preferences','PUT',pick(prefs,['provider','model_api','model_codex','model_routes',...(prefs.api_exhausted===false&&state.preferences.api_exhausted?['api_exhausted']:[])])),'AI settings saved')}>Save AI settings</button></div>
-<section className="connection"><div className="connection-title"><span className="connection-icon telegram"><Bell size={20}/></span><div><h3>Telegram <span className="optional">Optional</span></h3><p>{c.telegram.connected?'Connected to your private chat':'Interview requests and questions on your phone'}</p></div>{c.telegram.connected&&<CheckCircle2 className="success" size={20}/>}</div><p className="helper">Create a bot with <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a>, then paste its token here.</p><div className="inline-form"><Field label="Bot token"><input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)}/></Field><button className="subtle" disabled={!token||busy} onClick={async()=>{const r=await act(()=>api('/connections/telegram','POST',{token}),'');if(r){setPair(r.url);setToken('')}}}>Connect bot</button></div>{pair&&<p>Open <a href={pair} target="_blank" rel="noreferrer">your bot in Telegram</a> and press Start. Then send a test below.</p>}<button className="subtle notification-test" disabled={busy||!c.telegram.connected} onClick={()=>act(()=>api('/connections/telegram/test','POST'),'Test notification sent')}>Send test notification</button>{c.telegram.error&&<p className="inline-error">{c.telegram.error}</p>}{c.telegram.connected&&<><Field label="Telegram notifications"><select value={!state.preferences.telegram_enabled?'off':state.preferences.telegram_mode||'alerts'} disabled={busy} onChange={e=>act(()=>api('/preferences','PUT',{telegram_enabled:e.target.value!=='off',...(e.target.value!=='off'?{telegram_mode:e.target.value,telegram_digest:true}:{})}),'Telegram frequency saved')}><option value="daily">Daily summary only · 6 PM Boston</option><option value="alerts">Task alerts + daily summary</option><option value="off">Off</option></select></Field><p className="helper">Daily mode sends one summary, including replies and applications needing attention. Individual task alerts are silenced.</p></>}</section>
+    </section>
   </>
 }
 
 function Sources({state,act}:any){
-  const [name,setName]=useState(''),[locator,setLocator]=useState(''),[kind,setKind]=useState('auto'),[search,setSearch]=useState(''),[pending,setPending]=useState<Record<string,boolean>>({});
-  async function toggle(source:Row,enabled:boolean){setPending(p=>({...p,[source.id]:enabled}));try{await act(()=>api('/sources/'+source.id,'PUT',{enabled}),'Source updated')}finally{setPending(p=>{const next={...p};delete next[source.id];return next})}}
-  const sources=state.sources.filter((s:Row)=>(s.name+' '+s.kind+' '+s.locator).toLowerCase().includes(search.trim().toLowerCase()));
+  const [search,setSearch]=useState(''),[pending,setPending]=useState<Record<string,boolean>>({});
+  const [adding,setAdding]=useState(false),[saving,setSaving]=useState(false);
+  const [readerSearch,setReaderSearch]=useState('');
+  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
+  function toggleGroup(key:string,open:boolean){
+    setExpanded(groups=>({...groups,[key]:open}));
+  }
+  async function toggle(source:Row,enabled:boolean){
+    setPending(p=>({...p,[source.id]:enabled}));
+    try{await act(()=>api('/sources/'+source.id,'PUT',{enabled}),'Source updated')}
+    finally{setPending(p=>{const next={...p};delete next[source.id];return next})}
+  }
+  const term=search.trim().toLowerCase();
+  const sources=state.sources.filter((s:Row)=>(s.name+' '+s.kind+' '+s.locator).toLowerCase().includes(term));
   const enabled=sources.filter((s:Row)=>pending[s.id]??!!s.enabled).length;
-  const countLabel=search.trim()?(sources.length===1?'match':'matches'):(sources.length===1?'source':'sources');
-  return <><h2>Where opportunities come from</h2><div className="discovery-options"><label className="check-label"><input type="checkbox" checked={state.preferences.hn_enabled} onChange={e=>act(()=>api('/preferences','PUT',{hn_enabled:e.target.checked}),'Hiring feed updated')}/>Read Hacker News hiring comments</label><label className="check-label"><input type="checkbox" checked={state.preferences.sec_enabled} onChange={e=>act(()=>api('/preferences','PUT',{sec_enabled:e.target.checked}),'Funding signals updated')}/>Watch SEC Form D technology-company filings</label><p className="helper">Funding filings are company leads, not job openings.</p>{state.discovery_health?.hn_error&&<p className="inline-error">{state.discovery_health.hn_error}</p>}{state.discovery_health?.sec_error&&<p className="inline-error">{state.discovery_health.sec_error}</p>}</div><p className="section-description">Public employer boards, remote job feeds, and links from your email alerts. New companies are checked for official job boards when discovery is enabled. Pauses and the application-only batch hold these checks.</p><details className="detail-section"><summary>Add a discovery source</summary><form className="form-stack" onSubmit={async e=>{e.preventDefault();const r=await act(()=>api('/sources','POST',{name,locator,kind}),'Source added');if(r){setName('');setLocator('')}}}><div className="form-grid"><Field label="Company / source name"><input required value={name} onChange={e=>setName(e.target.value)}/></Field><Field label="Type"><select value={kind} onChange={e=>setKind(e.target.value)}><option value="auto">Detect from board URL</option><option value="greenhouse">Greenhouse identifier</option><option value="lever">Lever identifier</option><option value="ashby">Ashby identifier</option><option value="rss">RSS feed URL</option><option value="careers">Company careers URL</option></select></Field></div><Field label="Board URL or identifier"><input required value={locator} onChange={e=>setLocator(e.target.value)}/></Field><button className="subtle" type="submit"><Plus size={16}/>Add source</button></form></details><div className="source-toolbar"><h3 aria-live="polite">{sources.length} {countLabel} · {enabled} enabled · {sources.length-enabled} disabled</h3><a href="#today">Daily session →</a></div><Field label="Search sources"><input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Company or feed type"/></Field><p className="helper">Posting counts include all jobs on a feed; obvious mismatches are filtered before AI review.</p><div className="source-list">{sources.map((s:Row)=><div key={s.id}><label><input type="checkbox" checked={pending[s.id]??!!s.enabled} disabled={s.id in pending} onChange={e=>toggle(s,e.target.checked)}/><span><strong>{s.name}</strong><small>{pretty(s.kind)} · {s.last_checked?`${s.count} postings · ${date(s.last_checked)}`:'Not checked yet'}</small>{s.last_error&&<small className="inline-error">{s.last_error}</small>}</span></label></div>)}</div>{state.reader_checks?.length>0&&<details className="detail-section"><summary>Automatic reader tests · {state.reader_checks.length}</summary><p className="helper">Each attempt has a 65-second limit. Missing boards or unsupported job details stop after the first completed check. Only temporary failures can retry, at most three attempts and at least a day apart.</p>{state.reader_checks.filter((r:Row)=>(r.company+' '+r.state).toLowerCase().includes(search.toLowerCase())).map((r:Row)=><div className="answer-item" key={r.board}><a href={r.board} target="_blank" rel="noreferrer">{r.company}</a><small>{r.state==='exhausted'?'Stopped — needs review':pretty(r.state)} · {r.attempts||0} unsuccessful attempts</small>{r.reason&&<p>{r.reason}</p>}</div>)}</details>}{state.company_watchlist?.length>0&&<details className="detail-section"><summary>AI company watchlist · {state.company_watchlist.length}</summary><p className="helper">Checked weekly. Only working feeds with relevant technical openings are enabled; a company on this list is not a promise of a suitable remote role.</p>{state.company_watchlist.map((company:Row)=><div className="answer-item" key={company.name}><a href={company.url} target="_blank" rel="noreferrer">{company.name}</a><small>{company.state}</small></div>)}</details>}{state.discovery_leads?.length>0&&<details className="detail-section"><summary>Early company leads · {state.discovery_leads.length}</summary><p className="helper">Verified job links enter scoring. Email-only hiring posts and funding signals stay here for discovery; they do not trigger outreach.</p>{state.discovery_leads.map((lead:Row)=><div className="answer-item" key={lead.id}><a href={lead.url} target="_blank" rel="noreferrer">{lead.name}</a><small>{lead.source}</small><p>{JSON.parse(lead.details).note||JSON.parse(lead.details).text?.slice(0,500)}</p></div>)}</details>}<p className="helper">These feeds share one daily evaluation limit. Coverage depends on each public board; LinkedIn email alerts can supply additional links. Start a search on Today.</p></>
+  const countLabel=term?(sources.length===1?'match':'matches'):(sources.length===1?'source':'sources');
+  return <div className="settings-stack">
+    <section className="settings-card">
+      <div className="panel-heading source-toolbar">
+        <div><h2>Job boards</h2><h3 aria-live="polite">{sources.length} {countLabel} · {enabled} enabled · {sources.length-enabled} disabled</h3></div>
+        <button className="subtle" onClick={()=>setAdding(true)}><Plus size={16}/>Add source</button>
+      </div>
+      {adding&&<Modal title="Add a discovery source" onClose={()=>setAdding(false)}>
+        <form className="form-stack" onSubmit={async e=>{
+          e.preventDefault();
+          const data=Object.fromEntries(new FormData(e.currentTarget));
+          setSaving(true);
+          try{
+            if(await act(()=>api('/sources','POST',data),'Source added')){setAdding(false);setSearch('')}
+          }finally{setSaving(false)}
+        }}>
+          <Field label="Company / source name"><input required name="name"/></Field>
+          <Field label="Type"><select name="kind" defaultValue="auto">
+            <option value="auto">Detect from board URL</option>
+            <option value="greenhouse">Greenhouse identifier</option>
+            <option value="lever">Lever identifier</option>
+            <option value="ashby">Ashby identifier</option>
+            <option value="rss">RSS feed URL</option>
+            <option value="careers">Company careers URL</option>
+          </select></Field>
+          <Field label="Board URL or identifier"><input required name="locator"/></Field>
+          <button className="primary" disabled={saving}>Add source</button>
+        </form>
+      </Modal>}
+      <label className="panel-search"><Search size={17} aria-hidden/><input aria-label="Search sources" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search sources"/></label>
+      <div className="source-list">{sources.map((s:Row)=>{
+        const on=pending[s.id]??!!s.enabled;
+        return <div key={s.id}><label>
+          <Building2 className="setting-glyph" aria-hidden/>
+          <span className="setting-text"><strong>{s.name}</strong><small>{pretty(s.kind)} · {s.last_checked?s.count+' postings · '+date(s.last_checked):'Not checked yet'}</small>
+            {s.last_error&&<small className="inline-error">{s.last_error}</small>}
+          </span>
+          <span className="source-toggle"><input type="checkbox" aria-label={'Enable '+s.name} checked={on} disabled={s.id in pending} onChange={e=>toggle(s,e.target.checked)}/>
+            <span className={'badge '+(on?'applied':'closed')}>{on?'Enabled':'Disabled'}</span>
+          </span>
+        </label></div>
+      })}</div>
+      {!sources.length&&<p className="helper">{term?'No sources match your search.':'Add a source to get started.'}</p>}
+      <p className="helper">Counts include all postings before filtering. <a href="#today">Start a search on Today</a>.</p>
+    </section>
+    <section className="settings-card">
+      <h2>Early leads</h2>
+      <p className="helper">Discovery looks for official job boards for new companies. Verified boards join the sources above.</p>
+      <Toggle checked={state.preferences.hn_enabled} onChange={v=>act(()=>api('/preferences','PUT',{hn_enabled:v}),'Hiring feed updated')} hint="Hacker News · Who is hiring?">Hiring discussions</Toggle>
+      {state.discovery_health?.hn_error&&<p className="inline-error">{state.discovery_health.hn_error}</p>}
+      <Toggle checked={state.preferences.sec_enabled} onChange={v=>act(()=>api('/preferences','PUT',{sec_enabled:v}),'Funding signals updated')} hint="SEC Form D filings identify technology companies to research.">Funding notices</Toggle>
+      {state.discovery_health?.sec_error&&<p className="inline-error">{state.discovery_health.sec_error}</p>}
+      {state.discovery_leads?.length>0&&<details className="panel-fold" onToggle={e=>toggleGroup('discovery_leads',e.currentTarget.open)}>
+        <summary>Early company leads · {state.discovery_leads.length}</summary>
+        <p className="helper">Verified job links enter scoring. Company leads alone never trigger outreach.</p>
+        {expanded.discovery_leads&&state.discovery_leads.map((lead:Row)=>{
+          let info=lead.details;
+          if(typeof info==='string'){
+            try{info=JSON.parse(info)}catch{info=null}
+          }
+          return <div className="answer-item" key={lead.id}><a href={lead.url} target="_blank" rel="noreferrer">{lead.name}</a><small>{lead.source}</small><p>{info?.note||info?.text?.slice(0,500)}</p></div>
+        })}
+      </details>}
+      {state.company_watchlist?.length>0&&<details className="panel-fold" onToggle={e=>toggleGroup('company_watchlist',e.currentTarget.open)}>
+        <summary>AI company watchlist · {state.company_watchlist.length}</summary>
+        <p className="helper">Checked weekly for working feeds with relevant technical openings.</p>
+        {expanded.company_watchlist&&state.company_watchlist.map((company:Row)=><div className="answer-item" key={company.name}><a href={company.url} target="_blank" rel="noreferrer">{company.name}</a><small>{company.state}</small></div>)}
+      </details>}
+      {state.reader_checks?.length>0&&<details className="panel-fold" onToggle={e=>toggleGroup('reader_checks',e.currentTarget.open)}>
+        <summary>Automatic reader tests · {state.reader_checks.length}</summary>
+        <p className="helper">Each check has 65 seconds. Missing boards and unsupported details stop after one check. Temporary failures get up to three attempts, at least a day apart.</p>
+        <input type="search" aria-label="Search reader tests" value={readerSearch} onChange={e=>setReaderSearch(e.target.value)} placeholder="Search companies or results"/>
+        {expanded.reader_checks&&state.reader_checks.filter((r:Row)=>(r.company+' '+r.state).toLowerCase().includes(readerSearch.trim().toLowerCase())).map((r:Row)=><div className="answer-item" key={r.board}><a href={r.board} target="_blank" rel="noreferrer">{r.company}</a><small>{r.state==='exhausted'?'Stopped for review':pretty(r.state)} · {r.attempts||0} unsuccessful attempts</small>{r.reason&&<p>{r.reason}</p>}</div>)}
+      </details>}
+    </section>
+  </div>
 }
 
 function Answers({state,act}:any){
-  const [question,setQuestion]=useState(''),[answer,setAnswer]=useState(''),[search,setSearch]=useState(''),[category,setCategory]=useState('all');
-  const form=useRef<HTMLFormElement>(null);
+  const [search,setSearch]=useState(''),[category,setCategory]=useState('all');
+  const [editing,setEditing]=useState<Row|null>(null),[saving,setSaving]=useState(false);
   const [matches,setMatches]=useState<string[]>([]);
+  const term=search.trim().toLowerCase();
   useEffect(()=>{
     setMatches([]);
-    if(!search.trim())return;
+    if(!term)return;
     const controller=new AbortController();
-    const timer=setTimeout(()=>api('/answers/search','POST',{query:search},controller.signal).then(ids=>{if(!controller.signal.aborted)setMatches(ids)}).catch(()=>{}),250);
+    const timer=setTimeout(()=>api('/answers/search','POST',{query:term},controller.signal).then(ids=>{if(!controller.signal.aborted)setMatches(ids)}).catch(()=>{}),250);
     return ()=>{clearTimeout(timer);controller.abort()};
-  },[search]);
-  const relevance=(a:Row)=>(a.question+' '+a.answer).toLowerCase().includes(search.toLowerCase())?0:matches.includes(a.id)?matches.indexOf(a.id)+1:Infinity;
-  const filtered=state.answers.filter((a:Row)=>(category==='all'||a.category===category)&&isFinite(relevance(a))).sort((a:Row,b:Row)=>relevance(a)-relevance(b));
-  return <><h2>Reusable answers</h2><p className="section-description">Free-text answers are cleaned before saving. Experience, preferences and bot permissions are kept separate; submitted application records keep their original wording.</p><form ref={form} onSubmit={async e=>{e.preventDefault();const r=await act(()=>api('/answers','POST',{question,answer}),'Answer saved');if(r){setQuestion('');setAnswer('')}}}><Field label="Question"><input required value={question} onChange={e=>setQuestion(e.target.value)}/></Field><Field label="Your answer"><textarea required rows={3} value={answer} onChange={e=>setAnswer(e.target.value)}/></Field><button className="primary">Save answer</button></form><div className="form-grid answer-filters"><Field label="Search saved answers"><input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></Field><Field label="Answer type"><select value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All answers</option><option value="experience">Facts & experience</option><option value="preference">Preferences</option><option value="permission">Agent permissions</option></select></Field></div>{!filtered.length&&<p className="empty">{state.answers.length?'No answers match these filters.':'No saved answers yet. Add a supported answer above to reuse it.'}</p>}{filtered.map((a:Row)=><div className="answer-item" key={a.id}><strong>{a.question}</strong><p className="prewrap">{a.answer}</p>{a.review_note&&<small className="helper">{a.review_note}</small>}<button className="text-button" onClick={()=>{setQuestion(a.question);setAnswer(a.answer);form.current?.scrollIntoView({block:'start'});form.current?.querySelector('input')?.focus()}}>Edit</button><button className="text-button muted" onClick={()=>act(()=>api('/answers/'+a.id,'DELETE'),'Answer removed')}>Remove</button></div>)}</>
+  },[term]);
+  const ranks=new Map(matches.map((id,i)=>[id,i+1]));
+  const filtered=state.answers.flatMap((a:Row)=>{
+    if(category!=='all'&&a.category!==category)return [];
+    const rank=(a.question+' '+a.answer).toLowerCase().includes(term)?0:ranks.get(a.id);
+    return rank===undefined?[]:[{a,rank}];
+  }).sort((a:Row,b:Row)=>a.rank-b.rank);
+  return <div className="settings-stack"><section className="settings-card">
+    <div className="panel-heading"><h2>Reusable answers</h2><button className="primary" onClick={()=>setEditing({})}><Plus size={16}/>New answer</button></div>
+    <div className="saved-filters">
+      <label className="panel-search"><Search size={17} aria-hidden/><input aria-label="Search saved answers" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search questions or answers"/></label>
+      <select aria-label="Answer type" value={category} onChange={e=>setCategory(e.target.value)}>
+        <option value="all">All answers</option><option value="experience">Facts &amp; experience</option><option value="preference">Preferences</option><option value="permission">Agent permissions</option>
+      </select>
+    </div>
+    {!filtered.length&&<p className="empty">{state.answers.length?'No answers match these filters.':'No saved answers yet.'}</p>}
+    {filtered.map(({a}:Row)=><div className="answer-item saved-preview" key={a.id}>
+      <MessagesSquare className="setting-glyph" aria-hidden/>
+      <div className="setting-text"><strong>{a.question}</strong><p>{a.answer}</p>{a.review_note&&<small className="helper">{a.review_note}</small>}</div>
+      <button className="subtle small" onClick={()=>setEditing(a)}><PenLine size={15}/>Edit</button>
+    </div>)}
+    {editing&&<Modal title={editing.id?'Edit answer':'New answer'} onClose={()=>setEditing(null)}>
+      <form className="form-stack" onSubmit={async e=>{
+        e.preventDefault();
+        const data=Object.fromEntries(new FormData(e.currentTarget));
+        setSaving(true);
+        try{if(await act(()=>api('/answers','POST',data),'Answer saved'))setEditing(null)}
+        finally{setSaving(false)}
+      }}>
+        <Field label="Question" hint={editing.id?'Changing the question creates a separate answer.':undefined}><textarea rows={3} name="question" required maxLength={1000} defaultValue={editing.question}/></Field>
+        <Field label="Your answer" hint="Saving cleans up the wording. Earlier applications keep their original answers."><textarea rows={7} name="answer" required maxLength={10000} defaultValue={editing.answer}/></Field>
+        {editing.review_note&&<p className="helper">{editing.review_note}</p>}
+        <div className="button-row">
+          <button className="primary" disabled={saving}>{saving?'Saving…':'Save answer'}</button>
+          <button type="button" className="subtle" onClick={()=>setEditing(null)}>Cancel</button>
+          {editing.id&&<button type="button" className="text-button muted" disabled={saving} onClick={async()=>{
+            if(confirm('Remove this saved answer? Past applications keep their original wording.')&&await act(()=>api('/answers/'+editing.id,'DELETE'),'Answer removed'))setEditing(null)
+          }}>Remove</button>}
+        </div>
+      </form>
+    </Modal>}
+  </section></div>
 }
 
 function Usage({state,act}:any){
   const [prefs,setPrefs]=useState<Row>(state.preferences),[backupConfirm,setBackupConfirm]=useState(false);
   async function backup(){await act(async()=>{const r=await fetch('/api/backup',{method:'POST',headers:{'X-Career-CSRF':csrf}});if(!r.ok)throw new Error('Backup could not be created');const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='career-private-backup.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);return {ok:true}},'Backup downloaded')}
-  return <><h2>Usage & records</h2><p className="section-description">Actual tokens by step and model. Costs use published model rates automatically, including cached input when reported. Codex amounts are API equivalents, not charges to your subscription.</p><UsageCharts api={api}/><OutcomeSummary/>{state.preferences.provider!=='codex_only'&&<section className="detail-section"><h3>Optional spending cap</h3><p>Limit cumulative estimated API spending in this app, or use $0 for no cap. This does not reset monthly or read your credit balance. With API first selected, reaching the cap switches work to Codex.</p><Field label="Optional cumulative API spending cap ($)"><input type="number" min={0} step="0.01" value={prefs.api_session_budget} onChange={e=>setPrefs({...prefs,api_session_budget:Number(e.target.value)})}/></Field><button className="subtle" onClick={()=>act(()=>api('/preferences','PUT',{api_session_budget:prefs.api_session_budget}),'Usage settings saved')}>Save cap</button></section>}<div className="detail-section"><h3>Keep a copy</h3><p>Export your application records or download a full private backup.</p><div className="button-row"><a className="button subtle" href="/api/export" download><Download size={16}/>Export records</a><a className="button subtle" href="/api/export?format=csv" download>Jobs CSV</a></div><label className="check-label backup-confirm"><input type="checkbox" checked={backupConfirm} onChange={e=>setBackupConfirm(e.target.checked)}/>Full backups include documents, account tokens, and the key needed to restore them. I’ll store this file privately.</label><button className="subtle" disabled={!backupConfirm} onClick={backup}>Download full backup</button></div></>
+  return <div className="settings-stack">
+    <OutcomeSummary/>
+    <section className="settings-card">
+      <h2>Model activity</h2>
+      <UsageCharts api={api}/>
+      {state.preferences.provider!=='codex_only'&&<section className="detail-section"><h3>Optional spending cap</h3><p>Limit cumulative estimated API spending in this app, or use $0 for no cap. This does not reset monthly or read your credit balance. With API first selected, reaching the cap switches work to Codex.</p><Field label="Optional cumulative API spending cap ($)"><input type="number" min={0} step="0.01" value={prefs.api_session_budget} onChange={e=>setPrefs({...prefs,api_session_budget:Number(e.target.value)})}/></Field><button className="subtle" onClick={()=>act(()=>api('/preferences','PUT',{api_session_budget:prefs.api_session_budget}),'Usage settings saved')}>Save cap</button></section>}
+    </section>
+    <section className="settings-card">
+      <h2>Export history</h2>
+      <p className="helper">Download the full records or a spreadsheet of jobs.</p>
+      <div className="button-row"><a className="button subtle" href="/api/export" download><Download size={16}/>Export records</a><a className="button subtle" href="/api/export?format=csv" download>Jobs CSV</a></div>
+      <details className="panel-fold"><summary>Full private backup</summary>
+        <label className="check-label backup-confirm"><input type="checkbox" checked={backupConfirm} onChange={e=>setBackupConfirm(e.target.checked)}/>Full backups include documents, account tokens, and the key needed to restore them. I’ll store this file privately.</label><button className="subtle" disabled={!backupConfirm} onClick={backup}>Download full backup</button>
+      </details>
+    </section>
+  </div>
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
