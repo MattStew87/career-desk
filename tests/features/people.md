@@ -8,7 +8,7 @@ can also end a hold. The dedicated referral category requires the configured sco
 does not trigger contact lookup. Never send test outreach.
 
 Run `tests/test_networking_api.py` alongside the lookup suite. Confirm the
-exact opening's manager search runs first, the configured school (Virginia Tech in the fixture) runs next and
+exact opening's manager search runs first, the configured school (Example University in the fixture) runs next and
 unverified school claims get no priority. Inspect the cited work detail
 and the short conversation request. An unsupported draft must not overwrite
 a valid one. Confirm history, job links and independent scrolling. The notes editor is gone.

@@ -265,24 +265,24 @@ def test_job_priority_does_not_overwrite_another_job(store):
 async def test_hiring_manager_searches_first_and_evidence_controls_top_priority(store):
  from urllib.parse import unquote
  jid=job(store);n.ensure(store,jid);run=store.one('SELECT * FROM research_run')
- store.set('networking_settings',{'job_people':3,'alumni_school':'Virginia Tech'})
+ store.set('networking_settings',{'job_people':3,'alumni_school':'Example University'})
  candidates=[
   {'name':'Engineer Example','role':'Engineer','company':'Example','url':'https://example.org/engineer','quote':'Engineer Example builds AI at Example.','priority':1,'hiring_manager_evidence':''},
   {'name':'Manager Example','role':'Engineering Manager','company':'Example','url':'https://example.org/manager','quote':'Manager Example is the hiring manager for the AI Engineer opening at Example.','priority':5,'hiring_manager_evidence':'Manager Example is the hiring manager for the AI Engineer opening at Example.'},
   {'name':'Lead Example','role':'Team Lead','company':'Example','url':'https://example.org/lead','quote':'Lead Example leads AI at Example.','priority':1,'hiring_manager_evidence':'Invented hiring manager quote'},
  ]
- candidates.append({'name':'Alum Example','role':'Developer','company':'Example','url':'https://example.org/alum','quote':'Alum Example builds AI at Example. Education: Virginia Tech.','priority':5,'school_evidence':'Education: Virginia Tech.'})
- candidates[0]['school_evidence']='Education: Virginia Tech.'
+ candidates.append({'name':'Alum Example','role':'Developer','company':'Example','url':'https://example.org/alum','quote':'Alum Example builds AI at Example. Education: Example University.','priority':5,'school_evidence':'Education: Example University.'})
+ candidates[0]['school_evidence']='Education: Example University.'
  for c in candidates:c.update(reason='Relevant AI work',angle='Discuss this role')
  reads=[]
  async def call(action,**kwargs):
   if action=='check':return {'mode':'research','connections':[]}
   u=kwargs['url'];reads.append(unquote(u))
   c=next((c for c in candidates if c['url']==u),None)
-  return {'url':u,'text':c['quote'] if c else 'Search results','links':[] if c else [{'url':c['url'],'label':c['name']} for c in (candidates[3:] if 'Virginia Tech' in reads[-1] else candidates[:3])]}
+  return {'url':u,'text':c['quote'] if c else 'Search results','links':[] if c else [{'url':c['url'],'label':c['name']} for c in (candidates[3:] if 'Example University' in reads[-1] else candidates[:3])]}
  ai=SimpleNamespace(decide=AsyncMock(return_value={'contacts':candidates}))
  await Research(store,ai,None,SimpleNamespace(call=call)).perform(run)
- assert 'hiring manager' in reads[0] and 'Virginia Tech' in reads[1]
+ assert 'hiring manager' in reads[0] and 'Example University' in reads[1]
  people=n.people(store,job_id=jid)
  assert people[0]['name']=='Manager Example' and people[0]['priority']==1
  assert all(p['priority']>=2 for p in people[1:])

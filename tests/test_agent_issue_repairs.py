@@ -20,12 +20,12 @@ async def test_searchable_dropdown_searches_even_with_initial_options(store, app
         page = (await runner.session(jid))['page']
         await page.set_content('''<label for="school">School</label>
           <input id="school" role="combobox" aria-expanded="true" aria-controls="schools"
-            oninput="setTimeout(()=>{document.querySelector('#schools').innerHTML='<div role=option onclick=pick(this)>Virginia Tech</div>'},300)">
+            oninput="setTimeout(()=>{document.querySelector('#schools').innerHTML='<div role=option onclick=pick(this)>Example University</div>'},300)">
           <div id="schools" role="listbox"><div role="option">Aalto University</div></div>
           <script>function pick(e){window.selected=e.textContent;document.querySelector('#school').value=e.textContent;document.querySelector('#schools').remove()}</script>''')
         target = next(c['id'] for c in (await runner.observe(jid))['controls'] if c['dom_id']=='school')
-        assert await runner.action(jid, {'action':'select','target':target,'value':'Virginia Tech'})=='continue'
-        assert await page.evaluate('window.selected')=='Virginia Tech'
+        assert await runner.action(jid, {'action':'select','target':target,'value':'Example University'})=='continue'
+        assert await page.evaluate('window.selected')=='Example University'
         assert not handler.submissions
     finally:
         await runner.close()
@@ -435,7 +435,7 @@ async def test_prime_route_uses_only_the_published_same_posting_link(store,monke
 
 def test_review_dialog_cannot_release_an_actual_submission():
  from app import recovery
- evidence={'url':'https://posthog.com/careers/technical-support-engineer','error':'','form_errors':[],
+ evidence={'url':'https://posthog.com/careers/sample-role','error':'','form_errors':[],
   'page_text':'Submit your application?\nYou cannot edit your answers after you submit. Check them before you continue.\nKeep editing\nSubmit application',
   'write_requests':[{'url':'https://internal-c.posthog.com/i/v0/e/','method':'POST'}]}
  assert recovery.confirmation_step(evidence)

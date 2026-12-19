@@ -10,7 +10,7 @@ from app.research_access import ResearchUnavailable
 from app.research import Research
 from app.notify import Telegram
 
-URL='https://www.indeed.com/viewjob?jk=ab5235b5ec0e74c5'
+URL='https://www.indeed.com/viewjob?jk=0123456789abcdef'
 
 def wrapper(target):
  return 'https://cts.indeed.com/v3/'+base64.urlsafe_b64encode(gzip.compress(json.dumps({'u':target,'m':'fixture'}).encode())).decode().rstrip('=')+'/signature'
@@ -24,21 +24,21 @@ def store(tmp_path):
 
 
 def test_indeed_wrapper_and_tracking_variants_have_one_identity():
- tracked=wrapper('https://www.indeed.com/rc/clk?jk=ab5235b5ec0e74c5&from=email')
+ tracked=wrapper('https://www.indeed.com/rc/clk?jk=0123456789abcdef&from=email')
  assert posting_url(tracked)==URL
- assert discovery.job_key(tracked)==discovery.job_key(URL)=='indeed:ab5235b5ec0e74c5'
+ assert discovery.job_key(tracked)==discovery.job_key(URL)=='indeed:0123456789abcdef'
  assert discovery.job_key('https://www.linkedin.com/comm/jobs/view/12345?tracking=x')=='linkedin:12345'
  assert discovery.job_key('https://jobs.lever.co/example/abc/apply')=='lever:abc'
 
 @pytest.mark.parametrize('target',[
  'https://127.0.0.1/admin',
- 'https://evil.example/viewjob?jk=ab5235b5ec0e74c5',
+ 'https://evil.example/viewjob?jk=0123456789abcdef',
  'https://www.indeed.com/unsubscribe',
  'https://www.indeed.com/rc/clk?jk=bad',
  'https://www.indeed.com/pagead/clk',
  'https://www.indeed.com/pagead/clk?ad=short',
  'https://www.indeed.com/unsubscribe?ad='+'a'*30,
- 'https://www.indeed.com/settings?jk=ab5235b5ec0e74c5',
+ 'https://www.indeed.com/settings?jk=0123456789abcdef',
  'https://www.indeed.com/pagead/clk?ad='+'a'*19,
 ])
 def test_wrapper_cannot_be_used_as_arbitrary_navigation(target):
@@ -50,7 +50,7 @@ def test_wrapper_decompression_is_bounded():
 
 @pytest.mark.asyncio
 async def test_signed_in_import_keeps_quick_apply_posting_and_source(store):
- tracked=wrapper('https://www.indeed.com/rc/clk?jk=ab5235b5ec0e74c5')
+ tracked=wrapper('https://www.indeed.com/rc/clk?jk=0123456789abcdef')
  store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('alert','thread','Indeed','Jobs','View job: '+tracked,now(),None,'job_alert','{}',1))
  client=SimpleNamespace(call=AsyncMock(return_value=page()))
  research=SimpleNamespace(client=client)
@@ -68,7 +68,7 @@ async def test_signed_in_import_keeps_quick_apply_posting_and_source(store):
 async def test_already_applied_legacy_url_is_not_imported_or_submitted_again(store):
  jid,_=store.upsert_job({'url':URL,'title':'Engineer','company':'Example','status':'applied','submission_state':'confirmed_manual'})
  research=SimpleNamespace(client=SimpleNamespace(call=AsyncMock()))
- result=await import_posting(store,research,{'url':wrapper('https://www.indeed.com/rc/clk?jk=ab5235b5ec0e74c5')})
+ result=await import_posting(store,research,{'url':wrapper('https://www.indeed.com/rc/clk?jk=0123456789abcdef')})
  assert result==jid and store.job(jid)['status']=='applied'
  research.client.call.assert_not_called();assert not store.rows('SELECT * FROM run')
 

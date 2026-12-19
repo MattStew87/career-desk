@@ -95,7 +95,7 @@ def test_office_guard(location,text,blocked):
 def test_direct_scope():
     from app.answer_search.rules import direct
     rules=[dict(id='1',question='Have you ever worked for or been employed by any company other than Acme and Example?',answer='No'),
-           dict(id='2',question='Citizenship?',answer='I have always been a citizen of the United States.')]
+           dict(id='2',question='Citizenship?',answer='I am a citizen of the United States.')]
     assert direct('Have you worked for Other?', 'Other',{},rules)['answer']=='No'
     assert not direct('Have you worked for Acme?', 'Acme',{},rules)
     assert not direct('Have you worked for Acme?', 'Other',{},rules)

@@ -60,11 +60,11 @@ try{
  await expect(page.getByLabel(/Model calls per/)).toHaveCount(0);
  await expect(page.getByLabel('General runs per day')).toHaveCount(0);
  const alumni=page.getByLabel('Prioritize alumni of');
- await alumni.fill('Virginia Tech');
+ await alumni.fill('Example University');
  await page.getByRole('button',{name:'Save networking settings'}).click();
  await expect(page.getByText('Networking settings saved')).toBeVisible();
  await page.reload();
- await expect(alumni).toHaveValue('Virginia Tech');
+ await expect(alumni).toHaveValue('Example University');
  await page.goto(`http://127.0.0.1:${port}/#settings/preferences`);
  await expect(page.getByLabel('Also consider hybrid and on-site roles in Boston, MA')).not.toBeChecked();
  await page.getByLabel('Also consider hybrid and on-site roles in Boston, MA').check();

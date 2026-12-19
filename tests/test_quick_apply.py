@@ -10,7 +10,7 @@ from app.mail import Gmail
 from test_application import prepared_store, Planner
 
 LINKEDIN='https://www.linkedin.com/jobs/view/123456'
-INDEED='https://www.indeed.com/viewjob?jk=ab5235b5ec0e74c5'
+INDEED='https://www.indeed.com/viewjob?jk=0123456789abcdef'
 
 @pytest.mark.parametrize('url',[LINKEDIN,INDEED])
 def test_research_does_not_gain_application_permissions(url):
@@ -18,7 +18,7 @@ def test_research_does_not_gain_application_permissions(url):
     assert not allowed_request(url,'POST')
     scope=application_scope(url)
     assert scope.native_url(url)
-    assert not scope.native_url(url.replace('123456','999999').replace('ab5235b5ec0e74c5','1111111111111111'))
+    assert not scope.native_url(url.replace('123456','999999').replace('0123456789abcdef','1111111111111111'))
 
 
 def test_account_state_is_scoped():
