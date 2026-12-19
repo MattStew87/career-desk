@@ -1,9 +1,10 @@
+.toast {pointer-events:none}
 .application-directory {padding:22px 24px}
 .application-directory .status-summary {display:flex;flex-wrap:wrap;gap:8px}
 .application-directory :is(.status-stage,.status-stage-options) {display:contents}
 .application-directory .status-summary button {padding:6px 9px;font-size:13px;min-height:34px}
 .application-directory .status-summary button.selected {outline:2px solid currentColor;outline-offset:1px;box-shadow:none}
-.application-directory .list-toolbar {display:flex;margin:18px 0 10px;gap:10px;align-items:center}
+.application-directory .list-toolbar {scroll-margin-top:84px;display:flex;margin:18px 0 10px;gap:10px;align-items:center}
 .application-directory .list-toolbar .search {flex:1;min-width:0}
 .application-directory .list-toolbar select {width:auto;min-width:150px}
 .review-toolbar {

@@ -283,14 +283,33 @@ function Task({task:t,openJob,openMessage,act}:any){
 }
 
 function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
-  const [rows,setJobs]=useState<Row[]>([]),[q,setQ]=useState(''),[status,setStatus]=useState(groupOrder.includes(location.hash.split('/')[1])?location.hash.split('/')[1]:''),[sort,setSort]=useState('newest'),[error,setError]=useState(''),[fetching,setLoading]=useState(true);
+  const [q,setQ]=useState(''),[status,setStatus]=useState(groupOrder.includes(location.hash.split('/')[1])?location.hash.split('/')[1]:''),[sort,setSort]=useState('newest'),[error,setError]=useState('');
   useEffect(()=>{const group=route.split('/')[1];setStatus(groupOrder.includes(group)?group:'')},[route]);
   const statusCounts=orderedGroups(counts);
-  const [search,setSearch]=useState(''),[page,setPage]=useState(0),[rowCount,setTotal]=useState(0);
-  const key='/jobs?'+new URLSearchParams({q:search,group:status,archived:'false',sort,view:'summary',paged:'true',limit:'50',offset:String(page*50)});
-  const [loadedKey,setLoadedKey]=useState('');
-  const current=key===loadedKey;
-  const jobs=current?rows:[],total=current?rowCount:0,loading=!current||fetching;
+  const [search,setSearch]=useState('');
+  const query='/jobs?'+new URLSearchParams({q:search,group:status,archived:'false',sort,view:'summary',paged:'true',limit:'50'});
+  const [target,setTarget]=useState({query,page:0});
+  if(target.query!==query)setTarget({query,page:0});
+  const page=target.page;
+  const [result,setResult]=useState<{query:string,page:number,items:Row[],total:number}|null>(null);
+  const shown=result?.query===query?result:null;
+  const jobs=shown?.items||[],total=shown?.total||0,shownPage=shown?.page??0;
+  const changingPage=!!shown&&shownPage!==page;
+  const loading=!error&&(!shown||changingPage);
+  const toolbar=useRef<HTMLDivElement>(null);
+  const requestedPage=useRef<number|null>(null);
+  function turnPage(next:number){
+    requestedPage.current=next;
+    setError('');
+    setTarget({query,page:next});
+  }
+  React.useLayoutEffect(()=>{requestedPage.current=null},[query]);
+  React.useLayoutEffect(()=>{
+    if(shown&&requestedPage.current===shown.page){
+      requestedPage.current=null;
+      toolbar.current?.scrollIntoView({block:'start'});
+    }
+  },[shown]);
   const [chosen,setChosen]=useState<Record<string,number>>({});
   useEffect(()=>setChosen({}),[q,status,sort,page,batch?.id,batch?.state,paused]);
   const adding=batch?.state==='applying'&&!paused;
@@ -308,26 +327,36 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
       if(selected.length===total)setStatus('');
     }
   }
-  const [retry,setRetry]=useState(0);
   const listCache=useRef(new Map<string,{items:Row[],total:number}>());
   useEffect(()=>{const timer=setTimeout(()=>setSearch(q),150);return()=>clearTimeout(timer)},[q]);
-  useEffect(()=>{setPage(0)},[search,status,sort]);
   useEffect(()=>{
+    const {query,page}=target;
+    const key=query+'&offset='+page*50;
     const controller=new AbortController();
+    const fail=(message:string)=>{
+      requestedPage.current=null;
+      setError(message);
+    };
     const timer=setTimeout(()=>{
-      controller.abort();setLoading(false);setError('The application list took too long to load.');
+      controller.abort();fail('The application list took too long to load.');
     },10000);
     const cached=listCache.current.get(key);setError('');
-    setLoadedKey(key);setJobs(cached?.items||[]);setTotal(cached?.total||0);setLoading(!cached);
+    if(cached)setResult({...cached,query,page});
     api(key,'GET',undefined,controller.signal).then(result=>{
       if(controller.signal.aborted)return;
+      if(page>0&&page*50>=result.total){
+        const last=Math.max(0,Math.ceil(result.total/50)-1);
+        if(requestedPage.current!==null)requestedPage.current=last;
+        setTarget({query,page:last});
+        return;
+      }
       listCache.current.set(key,result);
       if(listCache.current.size>12)listCache.current.delete(listCache.current.keys().next().value!);
-      if(page>0&&page*50>=result.total)setPage(Math.max(0,Math.ceil(result.total/50)-1));
-      setJobs(result.items);setTotal(result.total);
-    }).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{clearTimeout(timer);if(!controller.signal.aborted)setLoading(false)});
+      setResult({...result,query,page});
+    }).catch(e=>{if(!controller.signal.aborted)fail(e.message)}).finally(()=>clearTimeout(timer));
     return()=>{clearTimeout(timer);controller.abort()};
-  },[search,status,sort,refreshKey,page,retry]);
+  },[target,refreshKey]);
+  const failure=error&&<p role="alert" className="inline-error">{error} <button className="text-button" onClick={()=>changingPage?turnPage(page):setTarget({query,page})}>Retry</button></p>;
   return <>
     <div className="page-title">
       <h1>Applications</h1>
@@ -350,7 +379,7 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
           </div>
         })}
       </div>}
-      <div className="list-toolbar">
+      <div className="list-toolbar" ref={toolbar}>
         <label className="search"><Search size={18}/><input aria-label="Search applications" placeholder="Search roles, companies or notes" value={q} onChange={e=>setQ(e.target.value)}/></label>
         <select aria-label="Sort applications" value={sort} onChange={e=>setSort(e.target.value)}>
           <option value="newest">Newest first</option><option value="score">Highest score</option>
@@ -368,7 +397,8 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
     </section>}
     {status==='review'&&!adding&&batch&&['applying','searching','review'].includes(batch.state)&&
       <p className="helper">{batch.state==='applying'?'Resume your paused batch':'Finish your current search'} on <a href="#today">Today</a> before approving flagged roles.</p>}
-    {error&&<p role="alert" className="inline-error">{error} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}<section className={canSelect?'job-list reviewing':'job-list'}>{loading&&!jobs.length?<div className="loading small"><LoaderCircle className="spin"/>Loading applications</div>:error&&!jobs.length?null:!jobs.length?<Empty icon={BriefcaseBusiness} title={q||status?'No matching applications':'Your next opportunity starts here'}>{q||status?'Try another search or status.':<span>Jobs from your enabled discovery sources appear here.</span>}</Empty>:<>
+    {!changingPage&&failure}
+    <section className={canSelect?'job-list reviewing':'job-list'}>{loading&&!jobs.length?<div className="loading small"><LoaderCircle className="spin"/>Loading applications</div>:error&&!jobs.length?null:!jobs.length?<Empty icon={BriefcaseBusiness} title={q||status?'No matching applications':'Your next opportunity starts here'}>{q||status?'Try another search or status.':<span>Jobs from your enabled discovery sources appear here.</span>}</Empty>:<>
     {jobs.map(j=>{
       const group=j.workflow_group;
       const networking=['networking_hold','finding_contacts'].includes(group);
@@ -398,7 +428,14 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
         </label>}
         {row}
       </div>
-    })}</>}</section></section><div className="overview-links">{page>0&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n-1)}>Previous applications</button>}{(page+1)*50<total&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n+1)}>Next applications</button>}</div><p className="list-foot">{sort==='score'?'Highest score first':'Newest first'} · {total?`${page*50+1}–${page*50+jobs.length}`:'0'} of {total} jobs</p></>
+    })}</>}</section></section>
+    <div className="overview-links">
+      {shownPage>0&&<button className="subtle" disabled={loading} onClick={()=>turnPage(shownPage-1)}>Previous applications</button>}
+      {(shownPage+1)*50<total&&<button className="subtle" disabled={loading} onClick={()=>turnPage(shownPage+1)}>Next applications</button>}
+    </div>
+    {changingPage&&(failure||<p role="status" className="helper">Loading applications…</p>)}
+    <p className="list-foot">{sort==='score'?'Highest score first':'Newest first'} · {total?`${shownPage*50+1}–${shownPage*50+jobs.length}`:'0'} of {total} jobs</p>
+  </>
 }
 
 function JobForm({initial,onClose,onSave}:any){

@@ -41,12 +41,50 @@ try{
  await page.getByLabel('Dashboard password').fill('pagination-test-password');await page.getByLabel('Confirm password').fill('pagination-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
  await page.getByRole('link',{name:'Applications',exact:true}).click();
  await expect(page.locator('.job-row')).toHaveCount(50);
- const first=await page.locator('.job-row').first().innerText();
- await page.getByRole('button',{name:'Next applications',exact:true}).click();
- await expect(page.locator('.list-foot')).toContainText('51–100 of 223');
- expect(await page.locator('.job-row').first().innerText()).not.toBe(first);
- await page.getByRole('button',{name:'Previous applications',exact:true}).click();
- await expect(page.locator('.job-row').first()).toHaveText(first,{useInnerText:true});
+
+ const turnPage=async direction=>{
+   await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+   const button=page.getByRole('button',{name:direction+' applications',exact:true});
+   await expect(button).toBeInViewport({ratio:1});
+   await button.click();
+ };
+ const expectFirstVisible=async()=>{
+   const row=page.locator('.job-row').first();
+   await expect(row).toBeInViewport({ratio:1,timeout:1000});
+   expect((await row.boundingBox()).y).toBeGreaterThanOrEqual(await page.locator('.topbar').evaluate(el=>el.getBoundingClientRect().bottom));
+ };
+ await page.route('**/api/jobs?*offset=50',route=>route.fulfill({status:503,json:{detail:'Page unavailable'}}),{times:1});
+ await turnPage('Next');
+ await expect(page.getByRole('alert')).toContainText('Page unavailable');
+ await expect(page.locator('.list-foot')).toContainText('1–50 of 223');
+ await expect(page.locator('.job-row')).toHaveCount(50);
+ await expect(page.getByRole('alert')).toBeInViewport();
+ for(const width of [1440,390]){
+   await page.setViewportSize({width,height:844});
+   const first=await page.locator('.job-row').first().innerText();
+   await turnPage('Next');
+   await expect(page.locator('.list-foot')).toContainText('51–100 of 223');
+   expect(await page.locator('.job-row').first().innerText()).not.toBe(first);
+   await expectFirstVisible();
+   let resume;
+   const refresh=new Promise(resolve=>{resume=resolve});
+   await page.route('**/api/jobs?*offset=0',async route=>{await refresh;await route.continue()},{times:1});
+   const reloaded=page.waitForResponse('**/api/jobs?*offset=0');
+   await turnPage('Previous');
+   await expect(page.locator('.list-foot')).toContainText('1–50 of 223');
+   await expect(page.locator('.job-row').first()).toHaveText(first,{useInnerText:true});
+   await expectFirstVisible();
+   const middle=page.locator('.job-row').nth(25);
+   const position=await middle.evaluate(el=>{el.scrollIntoView({block:'center'});return scrollY});
+   resume();
+   await (await reloaded).finished();
+   await middle.click();
+   await expect(page.getByRole('dialog')).toBeVisible();
+   await page.getByRole('button',{name:'Close',exact:true}).last().click();
+   await expect(page.getByRole('dialog')).toHaveCount(0);
+   expect(await page.evaluate(()=>scrollY)).toBe(position);
+ }
+ await page.setViewportSize({width:1440,height:900});
  const groups=page.getByRole('group',{name:'Application groups'});
  await page.route('**/api/jobs?*',async route=>{if(new URL(route.request().url()).searchParams.get('group')==='applied')await new Promise(r=>setTimeout(r,350));await route.continue().catch(()=>{});});
  await groups.locator('[data-status="applied"]').click();await groups.locator('[data-status="review"]').click();
@@ -87,6 +125,7 @@ try{
  const beforeSave=await saved();
  await page.getByRole('button',{name:'Save preferences'}).click();
  await expect(page.getByText('Preferences saved',{exact:true})).toBeVisible();
+ await expect(page.locator('.toast')).toHaveCSS('pointer-events','none');
  expect(await saved()).toEqual(beforeSave);
  expect(errors).toEqual([]);console.log('Pagination, rapid filter cancellation, search reset, detail preservation, scoped requests and desktop/mobile passed:',directory);
 }finally{await browser?.close();server.kill('SIGTERM');if(server.exitCode===null)await new Promise(r=>server.once('exit',r));if(stderr.includes('Traceback'))console.error(stderr);}
