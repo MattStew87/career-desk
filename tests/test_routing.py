@@ -90,7 +90,7 @@ def test_review_panels_show_actual_gate_instead_of_informational_omissions(clien
     store.update_job(jid,fit=result)
     store.task('review','Review this match',result['summary'],jid,details={'concerns':result['concerns']})
     detail=client.get('/api/jobs/'+jid).json()
-    assert detail['review_blockers']==['Remote work eligibility is not established.']
+    assert detail['review_blockers']==['Verify remote eligibility']
     assert detail['fit']['concerns']==result['concerns']
     task=next(t for t in client.get('/api/state').json()['tasks'] if t['job_id']==jid)
     assert task['details']['concerns']==detail['review_blockers']
@@ -165,3 +165,10 @@ async def test_routes_retain_actual_model_prices_cache_and_failed_usage(store):
     assert rows[1]['cached_tokens']==40 and rows[1]['reasoning_tokens']==5
     assert rows[1]['cost']==pytest.approx((60+40*.05+20*5)/1e6)
     assert models.estimate('unknown',100,20) is None
+
+
+def test_review_flags_use_requirements_and_distinguish_conflicts():
+    required=dict(kind='essential',status='unknown',requirement='3 or more years of Python',reason='Long explanation')
+    conflict=dict(required,requirement='Certification',status='conflict')
+    result=dict(eligibility=[required,dict(required,reason='Another explanation'),conflict,dict(required,kind='preferred')])
+    assert matching.review_blockers(result,Profile().model_dump(),Preferences())==['Verify · 3+ years Python','Mismatch · Certification']

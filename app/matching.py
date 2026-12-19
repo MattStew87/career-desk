@@ -67,23 +67,28 @@ def review_blockers(result, profile, preferences, job=None):
     """Explain actual gates without presenting every informational concern as one."""
     flags=[]
     if job and location_policy.commute_review(job):
-        flags.append('Check the office address and days on site against a 45-minute commute each way.')
-    flags.extend(x['reason'] for x in result.get('eligibility',[]) if x['kind'] in ('essential','level') and x['status'] in ('unknown','conflict'))
-    labels={'remote':'Remote work eligibility is not established.',
-            'eligible_location':'Eligibility to work from your location is not established.',
-            'full_time':'Full-time employment is not established.',
-            'hours_compatible':'Compatibility with your working-hour band is not established.'}
-    required=required_fields(job or {},profile)
-    for field in required:
+        flags.append('Verify 45-minute commute and office days')
+    for item in result.get('eligibility',[]):
+        if item['kind'] not in ('essential','level') or item['status'] not in ('unknown','conflict'):
+            continue
+        text=' '.join((item.get('requirement') or item.get('reason') or 'Required qualification').split()).rstrip('.')
+        text=re.sub(r'^experience (?:with|in) ','',text,flags=re.I)
+        text=re.sub(r'^two years? ', '2 years ',text,flags=re.I)
+        text=re.sub(r'^two or more years ', '2+ years ',text,flags=re.I)
+        text=re.sub(r'^(\d+) or more years? (?:of )?',r'\1+ years ',text,flags=re.I)
+        flags.append(('Verify · ' if item['status']=='unknown' else 'Mismatch · ')+text)
+    labels={'remote':'Verify remote eligibility','eligible_location':'Verify work location',
+            'full_time':'Verify full-time status','hours_compatible':'Verify working hours'}
+    for field in required_fields(job or {},profile):
         if result.get(field)=='unclear': flags.append(labels[field])
     band=compensation.band(job if job and job.get('salary_max') is not None else result,profile)
     if band=='selective':flags.append(compensation.SELECTIVE)
     if band=='below_minimum':flags.append(compensation.EXCLUDED)
     if isinstance(result.get('score'),(int,float)) and result['score']<preferences.min_score:
-        flags.append(f"Role fit scored {result['score']}/100, below your automatic application threshold of {preferences.min_score}.")
+        flags.append(f"Fit {result['score']}/100 · minimum {preferences.min_score}")
     if not profile['apply_with_missing_terms'] and result.get('missing_facts') and not flags:
         flags.extend(result['missing_facts'])
-    return flags or [result.get('summary') or 'This match needs your decision.']
+    return list({flag.casefold():flag for flag in flags}.values()) or ['No current flags. Approval still required.']
 
 
 async def evaluate(store,ai,job_id):
@@ -105,7 +110,7 @@ async def evaluate(store,ai,job_id):
     facts=knowledge.search(store,job['title']+' '+job['description'],limit=14,max_chars=7000)
     preferences={k:v for k,v in profile.items() if not k.startswith('salary_') and k not in ('background','primary_email','phone','linkedin','github','portfolio')}
     prompt=MATCH_PROMPT+'''\nUse candidate_evidence from all supplied sources, including projects and saved answers, by meaning. A different question wording is not missing experience. In volume_mode, favor applications to reasonably relevant roles even with gaps in preferred tools, years, or depth. These gaps are visible concerns, not requests to the candidate for permission. Judge relevance to the core work, not perfect checklist coverage. Do not assume AI-assisted work means no programming experience. Unsupported proficiency must never become a claimed qualification. Preserve explicit remote, location, employment, hours, salary and excluded-role constraints. A score of 60-74 can represent a worthwhile adjacent opportunity; poor core-role fit scores below 60. When apply_with_missing_terms is enabled, do not describe omitted salary, hours, benefits, travel or on-call details as needing approval or confirmation before applying. Record them as not specified and leave the fit score unchanged. Only actual conflicting terms, genuine scope mismatch, or unresolved remote/residence eligibility should prevent an otherwise relevant role from progressing.'''
-    prompt+='''\nSeparately extract eligibility gates with exact posting quotes and supporting candidate source IDs. Include essential day-one skills and required level/scope. Distinguish preferred tools and transferable skills from mandatory expertise. If a required tool is explicitly known only through reading or not used at all, mark conflict when hands-on expertise is essential; do not pretend general experience satisfies it. Mark unknown for an important required qualification with insufficient evidence. Apply the explicit required-years policy; do not waive a mandatory experience minimum based on general scope similarity. Omitted employment terms are not qualification gates. A high fit score never overrides an essential or level conflict.'''
+    prompt+='''\nSeparately extract eligibility gates with exact posting quotes and supporting candidate source IDs. Write each requirement as a short, specific noun phrase (2–8 words), retaining thresholds and technology names. Put explanations only in reason. Include essential day-one skills and required level/scope. Distinguish preferred tools and transferable skills from mandatory expertise. If a required tool is explicitly known only through reading or not used at all, mark conflict when hands-on expertise is essential; do not pretend general experience satisfies it. Mark unknown for an important required qualification with insufficient evidence. Apply the explicit required-years policy; do not waive a mandatory experience minimum based on general scope similarity. Omitted employment terms are not qualification gates. A high fit score never overrides an essential or level conflict.'''
     prompt+='\n'+experience_policy.policy(store)+'\n'+networking_score.PROMPT
     schema=FIT_SCHEMA
     if store.get('daily_sessions'):

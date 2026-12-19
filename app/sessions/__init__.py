@@ -132,7 +132,7 @@ def review_rows(db, ids):
     from ..workflow import GROUP_SQL
     if not ids:
         return {}
-    rows=db.execute(f"""SELECT j.* FROM job j WHERE j.id IN ({','.join('?' for _ in ids)})
+    rows=db.execute(f"""SELECT j.id,j.updated_at,j.salary_min,j.salary_max,j.currency,j.salary_period FROM job j WHERE j.id IN ({','.join('?' for _ in ids)})
         AND j.status='review' AND j.submission_state='none' AND j.archived=0
         AND EXISTS (SELECT 1 FROM batch_item i WHERE i.job_id=j.id AND i.approved=1)
         AND ({GROUP_SQL})='review'
@@ -219,20 +219,25 @@ def action(store, name, body):
             ids=_selection(body)
             floor=store.get('preferences',{}).get('min_score',75)
             profile=store.get('profile',{})
-            for jid in ids:
-                job=c.execute("""SELECT j.* FROM batch_item i JOIN job j ON j.id=i.job_id
-                    WHERE batch_id=? AND job_id=? AND position IS NOT NULL AND j.archived=1
-                    AND j.status IN ('review','matched') AND j.submission_state='none'""",(batch['id'],jid)).fetchone()
-                if not job:
-                    raise ValueError('A selected role is no longer available')
-                if compensation.band(dict(job),profile)=='below_minimum':
+            selected=c.execute(f"""SELECT j.id,j.status,j.fit,j.salary_min,j.salary_max,j.currency,j.salary_period
+                FROM batch_item i JOIN job j ON j.id=i.job_id
+                WHERE i.batch_id=? AND j.id IN ({','.join('?' for _ in ids)})
+                AND i.position IS NOT NULL AND j.archived=1
+                AND j.status IN ('review','matched') AND j.submission_state='none'""",(batch['id'],*ids)).fetchall()
+            if len(selected)!=len(ids):
+                raise ValueError('A selected role is no longer available')
+            for job in selected:
+                jid=job['id']
+                band=compensation.band(dict(job),profile)
+                if band=='below_minimum':
                     raise ValueError(compensation.EXCLUDED)
                 fit=json.loads(job['fit'])
                 if fit['score']<floor:
                     raise ValueError('A selected role is below your current threshold')
                 c.execute("UPDATE batch_item SET approved=1 WHERE batch_id=? AND job_id=?",(batch['id'],jid))
-                c.execute('UPDATE job SET archived=0 WHERE id=?',(jid,))
-                if job['status']=='review':
+                status='review' if band=='selective' else job['status']
+                c.execute('UPDATE job SET archived=0,status=? WHERE id=?',(status,jid))
+                if status=='review':
                     c.execute("""INSERT INTO task(id,kind,title,body,job_id,state,priority,details,created_at,updated_at,dedup_key)
                         VALUES(?,'review','Review this match',?,?,'open',3,?,?,?,?)""",
                         (uid(),fit['summary'],jid,dump({'concerns':fit['concerns']}),now(),now(),'review:'+jid))

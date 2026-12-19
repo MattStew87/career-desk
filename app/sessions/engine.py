@@ -109,14 +109,16 @@ def dashboard(store):
         FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?""",(bid,)))
     batch['sources']=store.one("SELECT count(*) checked,count(last_error) errors FROM source WHERE last_checked BETWEEN ? AND ?",(batch['started'],batch['ended'] or now()))
     items=store.rows(f"""SELECT j.id,j.company,j.title,j.location,j.url,j.posted_at,j.created_at,j.status,
-        j.salary_min,j.salary_max,j.salary_period,j.currency, json_extract(j.fit,'$.pay_band') pay_band,
+        j.salary_min,j.salary_max,j.salary_period,j.currency,
         json_extract(j.fit,'$.score') score,json_extract(j.fit,'$.summary') summary,
         i.position,i.bonus,i.date_source,i.approved,
         {GROUP_SQL} stage,j.submission_state,
         EXISTS(SELECT 1 FROM event e WHERE e.job_id=j.id AND e.kind='submitting') attempted
         FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?
         AND (position IS NOT NULL OR approved=1) ORDER BY position""",(bid,))
+    profile=store.get('profile',{})
     for item in items:
+        item['pay_band']=compensation.band(item,profile)
         item['date']=rank(item,batch['started'])[2]
     batch['items']=[r for r in items if r['approved'] or batch['state']=='review']
     batch['confirmed']=sum(r['submission_state'] in ('confirmed','confirmed_manual') for r in batch['items'])

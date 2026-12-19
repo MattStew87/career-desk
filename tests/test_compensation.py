@@ -9,7 +9,7 @@ from app.browser import BrowserRunner
 from app.profile import Profile
 from app.sessions.engine import dashboard
 from test_core import client, store
-from test_daily_sessions import posting, setup
+from test_daily_sessions import approve, candidate, posting, setup, start, tick
 from test_review_selection import flagged_roles
 from test_workflow import fit_result
 
@@ -92,3 +92,16 @@ def test_manual_form_distinguishes_number_from_negotiation(client):
     assert not draft('What is your minimum salary?')
     assert not draft('What is your desired total compensation?')
     assert not s.job(jid)['answers'] and not s.rows("SELECT * FROM run WHERE kind='apply'")
+
+
+def test_pay_change_after_grading_requires_separate_review(store):
+    setup(store)
+    start(store)
+    jid=candidate(store,1)
+    store.update_job(jid,salary_max=110000)
+    tick(store)
+    store.set('profile',{**store.get('profile',{}),'salary_preferred_min':115000})
+    assert dashboard(store)['items'][0]['pay_band']=='selective'
+    approve(store,[jid])
+    assert store.job(jid)['status']=='review'
+    assert not store.one("SELECT id FROM run WHERE kind='apply'")

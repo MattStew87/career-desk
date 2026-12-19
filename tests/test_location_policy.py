@@ -41,7 +41,7 @@ async def test_location_exception_preserves_other_application_gates(store,locati
  assert store.job(jid)['status']==expected
  assert store.job(jid)['requirements']['remote']==changes.get('remote','yes')
  if expected=='matched':
-  assert 'Remote work eligibility is not established.' not in matching.review_blockers(store.job(jid)['fit'],store.get('profile'),SimpleNamespace(min_score=75),store.job(jid))
+  assert 'Verify remote eligibility' not in matching.review_blockers(store.job(jid)['fit'],store.get('profile'),SimpleNamespace(min_score=75),store.job(jid))
 
 
 def test_remote_hybrid_onsite_priority_within_role():

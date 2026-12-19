@@ -183,7 +183,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
     @app.get('/api/state')
     def state(scope:str="full"):
         with store.read_snapshot():
-            if scope not in ("full","today","applications","people","messages","settings/profile","settings/sources","settings/answers","settings/documents","settings/models","settings/resume","settings/review","settings/networking","settings/connections","settings/usage"):
+            if scope not in ("full","today","applications","people","messages","settings/profile","settings/preferences","settings/sources","settings/answers","settings/documents","settings/models","settings/resume","settings/review","settings/networking","settings/connections","settings/usage"):
                 scope="full"
             sources=scope in ("full","settings/sources")
             answers=scope in ('full','settings/answers')
@@ -400,6 +400,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 batch['state']=='applying' and not store.get('preferences',{}).get('paused',True)
                 and (job['status']=='review' or not job['in_batch']))
             job['previously_approved']=bool(store.one("SELECT 1 FROM batch_item WHERE job_id=? AND approved=1",(jid,)))
+            if job['can_continue'] and job['status']=='review':
+                with store.snapshot_connection() as db:
+                    job['can_continue']=jid in sessions.review_rows(db,[jid])
         job['recovery']=recovery.summary(store,jid)
         job['progress']=recovery.progress(store,job)
         job['review_blockers']=matching.review_blockers(job['fit'],Profile(**store.get('profile',{})).model_dump(),Preferences(**store.get('preferences',{})),job) if job['status']=='review' else []
