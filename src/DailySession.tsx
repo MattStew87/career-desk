@@ -45,7 +45,6 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
       <div className="daily-intro">
         {b.id&&<small className="overline">{finished?'Last batch':'Current batch'} · {batchTime.format(b.started*1000)}</small>}
         <h2 aria-live="polite">{title}</h2>
-        {finished&&b.items.length>0&&<p>Attempts count once per role. A receipt confirms the employer received your application.</p>}
         {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
         {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
         {review&&<p>{b.graded} of {b.searched} roles graded across {b.sources?.checked??0} {b.sources?.checked===1?'board':'boards'}. Flagged roles need separate approval.</p>}
@@ -61,7 +60,7 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
           {b.today?<Search size={16}/>:<Play size={16}/>}{b.today?'Next 40':'Start session'}</button>}
       </div>
     </div>
-    {b.id&&!review&&<dl className="daily-counts">{numbers.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n??0}</dd></div>)}</dl>}
+    {active&&<dl className="daily-counts">{numbers.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n??0}</dd></div>)}</dl>}
     {Boolean(b.sources?.errors||b.failures)&&<p className="helper">Partial coverage · {b.sources?.errors} board errors · {b.failures} unfinished checks. <a href="#settings/sources">View sources</a></p>}
     {review&&<>
       <div className="daily-actions">
@@ -95,7 +94,7 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
       <summary>
         <List size={17} aria-hidden/>
         {finished?'Roles in this batch':'Unfinished roles'}
-        <span>{results.length}</span>
+        {!finished&&<span>{results.length}</span>}
         <ChevronRight size={17} aria-hidden/>
       </summary>
       <div className="batch-roles">

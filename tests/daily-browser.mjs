@@ -89,8 +89,8 @@ try{
  await button('Approve 4 & start').click();
  await expect(card).toContainText('Batch complete',{timeout:35000});
  await expect(card.locator('.overline')).toContainText('Last batch');
- await expect(card.locator('.daily-counts dt')).toHaveText(['Roles approved','Submit attempts','Receipt confirmed','Need attention']);
- await expect(card.locator('.daily-counts dd')).toHaveText(['4','0','0','4']);
+ await expect(card.locator('.daily-counts')).toHaveCount(0);
+ await expect(card.locator('.daily-pending summary')).toHaveText('Roles in this batch');
  await check('finished');
  const state=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()));
  expect(state.activity.some(e=>e.kind==='parallel')).toBe(true);
@@ -248,7 +248,9 @@ try{
  expect(outcomes).toEqual(['received','not_received']);
  await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
- await expect(card.locator('.daily-counts dd')).toHaveText(['4','2','1','3']);
+ await expect(card.locator('.daily-counts')).toHaveCount(0);
+ const totals=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()).then(s=>s.batch));
+ expect(totals).toMatchObject({selected:4,attempted:2,confirmed:1,blocked:3});
  await button('Next 40').click();
  await expect(card).toContainText('No qualifying roles found',{timeout:20000});
  const one={...state.batch,selected:1,blocked:1,items:[{...state.batch.items[0],last_submission:'submission_prevented'}]};
