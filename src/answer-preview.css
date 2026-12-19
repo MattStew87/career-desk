@@ -1,4 +1,8 @@
-.task.needs-input.application-question {background:var(--surface)}
+.task.needs-input.application-question {
+  background:var(--amber-bg);
+  border:1px solid var(--amber-line);
+  border-left:3px solid #b5842b;
+}
 .application-question .task-body {flex:1;min-width:0;overflow-wrap:anywhere}
 .application-question .answer-form textarea {
   background:var(--surface);color:var(--ink);line-height:1.55;

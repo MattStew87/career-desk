@@ -168,8 +168,12 @@ try{
  async function capture(name){
    for(const width of [1440,390]){
      await page.setViewportSize({width,height:930});
-     if(name==='recorded')await recorded.evaluate(el=>el.scrollIntoView({block:'center'}));
-     else await page.locator('dialog').evaluate(d=>{d.scrollTop=0});
+     if(name==='recorded'){
+       await recorded.evaluate(el=>el.scrollIntoView({block:'center'}));
+       await expect(recorded).toHaveCSS('border-right-width','1px');
+       await expect(recorded).toHaveCSS('margin-top','18px');
+       expect(await recorded.evaluate(el=>getComputedStyle(el).backgroundColor!==getComputedStyle(el.parentElement).backgroundColor)).toBe(true);
+     }else await page.locator('dialog').evaluate(d=>{d.scrollTop=0});
      expect(await page.locator('dialog').evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1);
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
    }

@@ -177,6 +177,15 @@ async function checkAnswers(page){
  await expect(editor).toHaveValue('I built a website.');
  for(const width of [390,1440]){
   await page.setViewportSize({width,height:width===390?844:1000});
+  const card=page.locator('.task.application-question');
+  await expect(card).toHaveCSS('background-color','rgb(255, 243, 217)');
+  await expect(card).toHaveCSS('border-right-color','rgb(222, 194, 139)');
+  await expect(card).toHaveCSS('border-right-width','1px');
+  await expect(editor).toHaveCSS('background-color','rgb(255, 255, 255)');
+  await expect.poll(async()=>{
+   const box=await card.boundingBox(),drawer=await page.getByRole('dialog').boundingBox();
+   return drawer.x+drawer.width-box.x-box.width;
+  }).toBeGreaterThanOrEqual(12);
   await page.screenshot({path:path.join(directory,'answer-preview-'+width+'.png'),animations:'disabled'});
   expect(await editor.evaluate(el=>el.clientWidth/el.closest('.task').clientWidth)).toBeGreaterThan(.65);
   expect(await editor.evaluate(el=>el.closest('dialog').scrollWidth-el.closest('dialog').clientWidth)).toBeLessThanOrEqual(1);
