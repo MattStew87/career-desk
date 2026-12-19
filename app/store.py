@@ -286,6 +286,7 @@ CREATE TABLE IF NOT EXISTS job(
  document_id TEXT,submission_state TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS jobs_page_newest ON job(archived,coalesce(applied_at,created_at) DESC,created_at DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_page_score ON job(archived,CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,coalesce(applied_at,created_at) DESC,created_at DESC,id);
+CREATE INDEX IF NOT EXISTS jobs_search ON job(archived,title,company,notes);
 CREATE INDEX IF NOT EXISTS jobs_status ON job(status,archived,created_at);
 CREATE INDEX IF NOT EXISTS jobs_dashboard ON job(archived,status,submission_state,id,json_type(fit,'$.score'),json_extract(fit,'$.score'));
 CREATE INDEX IF NOT EXISTS jobs_confirmed_at ON job(applied_at,submission_state) WHERE applied_at IS NOT NULL;

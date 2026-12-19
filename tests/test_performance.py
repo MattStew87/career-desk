@@ -163,3 +163,48 @@ def test_pacing_preview_matches_policy_without_reserving_or_seeding_history(clie
     with s.connect(True) as db:
         company_policy.seed_history(s,connection=db)
         assert db.total_changes==0
+
+
+def test_application_filter_totals_match_workflow_even_for_queued_jobs(client):
+    s=client.app.state.store
+    def add(title,status='queued',**changes):
+        return s.upsert_job({'company':'Example','title':title,'status':status,**changes})[0]
+    queued=add('Ready for submission')
+    applying=add('In progress','applying',submission_state='pending')
+    blocked=add('Question')
+    s.task('browser','Question','',blocked,details={'question':'Available?'})
+    add('Awaiting receipt',submission_state='pending')
+    add('Error','needs_you')
+    check=add('Check this posting','saved')
+    s.execute('INSERT INTO posting_check(job_id) VALUES(?)',(check,))
+    add('Archived',archived=1)
+    add('Approved','matched')
+    for state in ('held','searching'):
+        jid=add('Contact '+state,'matched')
+        s.execute("INSERT INTO networking_job(job_id,fingerprint,state,updated_at) VALUES(?,'test',?,1)",(jid,state))
+    s.enqueue('evaluate',add('Evaluating','saved'))
+    jobs=client.get('/api/jobs?view=summary').json()
+    counts=client.get('/api/state?scope=applications').json()['groups']
+    for group in counts:
+        if group['archived']:continue
+        expected=[j['id'] for j in jobs if j['workflow_group']==group['name']]
+        page=client.get('/api/jobs',params={'view':'summary','paged':True,'group':group['name']}).json()
+        assert page['total']==group['count']==len(expected)
+        assert [row['id'] for row in page['items']]==expected
+    assert {j['id'] for j in jobs if j['workflow_group']=='applying'}=={queued,applying}
+
+
+def test_literal_search_last_page_stays_in_score_order(client):
+    s=client.app.state.store
+    term='100%_\\'
+    for title,score in [('Alpha',70),('Beta',90),('Gamma',80)]:
+        s.upsert_job({'title':title,'company':'Example','notes':term,'fit':json.dumps({'score':score})})
+    s.upsert_job({'title':'Decoy','company':'Example','notes':'100xx'})
+    params={'q':term,'view':'summary','sort':'score','paged':True,'limit':2}
+    single=client.get('/api/jobs',params={**params,'limit':3}).json()
+    assert [j['title'] for j in single['items']]==['Beta','Gamma','Alpha']
+    first,last,empty=[client.get('/api/jobs',params={**params,'offset':i}).json() for i in (0,2,4)]
+    assert [j['title'] for page in (first,last) for j in page['items']]==['Beta','Gamma','Alpha']
+    assert first['total']==last['total']==3
+    assert first['has_more'] and not last['has_more']
+    assert empty=={'items':[],'total':3,'offset':4,'has_more':False}

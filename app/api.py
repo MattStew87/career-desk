@@ -299,29 +299,47 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if view not in ('full','summary','choices'):raise ValueError('Unknown job list view')
         if view=='choices':return store.rows('SELECT id,company,title FROM job WHERE archived=? ORDER BY company,title,id',(int(archived),))
         fields='j.*' if view=='full' else "j.id,j.company,j.title,j.status,j.location,j.salary_min,j.salary_max,j.currency,j.salary_period,j.created_at,j.applied_at,j.source,j.archived,j.submission_state,json_extract(j.fit,'$.score') fit_score,json_extract(j.fit,'$.networking.score') networking_score"
-        params=[int(archived)];sql=f"SELECT {fields},(SELECT reason FROM networking_job n WHERE n.job_id=j.id) networking_reason,{workflow.GROUP_SQL} workflow_group,(SELECT coalesce(nullif(json_extract(t.details,'$.question'),''),t.body) FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind IN ({workflow.BLOCKING_KINDS}) ORDER BY t.priority,t.updated_at DESC LIMIT 1) blocker FROM job j WHERE archived=?"
-        if group:
-            if group not in workflow.GROUPS: raise ValueError('Unknown application group')
-            # Terminal statuses lead the workflow CASE. Restrict them via jobs_status.
-            if group=='applied':
-                sql+=" AND j.status IN ('applied','interview','assessment','offer')"
-            elif group in ('skipped','rejected','withdrawn','applying'):
-                sql+=' AND j.status=?';params.append(group)
-            else:
-                if group=='review':sql+=" AND j.status='review'"
-                sql+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
+        select=f"SELECT {fields},(SELECT reason FROM networking_job n WHERE n.job_id=j.id) networking_reason,{workflow.GROUP_SQL} workflow_group,(SELECT coalesce(nullif(json_extract(t.details,'$.question'),''),t.body) FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind IN ({workflow.BLOCKING_KINDS}) ORDER BY t.priority,t.updated_at DESC LIMIT 1) blocker"
+        params=[int(archived)]
+        where=" WHERE j.archived=?"
         if len(q)>500:raise ValueError('Search is too long')
         if q:
             term='%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
-            sql+=" AND (title LIKE ? ESCAPE '\\' OR company LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')";params.extend([term]*3)
-        if status: sql+=' AND status=?';params.append(status)
+            where+=" AND (title LIKE ? ESCAPE '\\' OR company LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')";params.extend([term]*3)
+        if status: where+=' AND status=?';params.append(status)
+        if group:
+            if group not in workflow.GROUPS: raise ValueError('Unknown application group')
+            if group=='applied':
+                where+=" AND j.status IN ('applied','interview','assessment','offer')"
+            elif group in ('skipped','rejected','withdrawn'):
+                where+=' AND j.status=?';params.append(group)
+            else:
+                # Narrow candidates before the full workflow checks. Queued jobs
+                # can be applying, waiting for input or on a networking hold.
+                if group=='review':where+=" AND j.status='review'"
+                elif group=='ready':where+=" AND j.status='matched'"
+                elif group=='applying':where+=" AND j.status IN ('applying','queued')"
+                elif group in ('networking_hold','networking_saic','finding_contacts'):
+                    where+=" AND j.id IN (SELECT job_id FROM networking_job)"
+                elif group=='needs_input':
+                    where+=" AND j.id IN (SELECT job_id FROM task WHERE state='open' AND kind IN ('browser','resume_review'))"
+                elif group=='agent_issue':where+=" AND (j.status='needs_you' OR j.id IN (SELECT job_id FROM posting_check WHERE state IN ('pending','unknown')))"
+                elif group=='unconfirmed':where+=" AND (j.status='uncertain' OR j.submission_state='pending')"
+                elif group=='scoring':where+=" AND j.id IN (SELECT job_id FROM run WHERE kind='evaluate' AND state IN ('queued','running'))"
+                where+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
         order="coalesce(applied_at,created_at) DESC,created_at DESC,id"
         if sort=='score': order="CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,"+order
         total=None
+        source=" FROM job j"
         if paged:
-            where=sql[sql.index(' FROM job j WHERE'): ]
-            total=store.one('SELECT count(*) n'+where,params)['n']
-        rows=store.rows(sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+[limit if paged else 1000,offset if paged else 0])
+            total=store.one('SELECT count(*) n'+source+where,params)['n']
+            if offset>=total:
+                return {'items':[],'total':total,'offset':offset,'has_more':False}
+            # If all matches fit on one page, scan the narrow search
+            # index instead of fetching full job records in date/score order.
+            if q and total<=limit:
+                source+=' INDEXED BY jobs_search'
+        rows=store.rows(select+source+where+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+[limit if paged else 1000,offset if paged else 0])
         reviews={}
         if group=='review' and view=='summary' and store.get('daily_sessions'):
             with store.snapshot_connection() as c:
