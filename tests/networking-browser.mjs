@@ -34,7 +34,7 @@ for i in range(35):n.add_person(s,{'name':'List Contact '+str(i),'role':'Enginee
 n.hold_for_contact(s,other)
 async def decide(purpose,*args,**kwargs):
  assert purpose=='networking_draft'
- return {'text':'Hi Ada, I would enjoy hearing about your AI integration work.'}
+ return {'interest':'Your work integrating AI into the product caught my eye. I’m curious how your team decides which tasks benefit from automation.', 'evidence_quote':'Leads AI integration work'}
 app.state.ai.decide=decide
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{cwd:root,stdio:['ignore','ignore','pipe']});
@@ -50,6 +50,12 @@ try{
  await expect(page.getByLabel('Research pages per job',{exact:true})).toHaveValue('40');
  await expect(page.getByLabel(/Model calls per/)).toHaveCount(0);
  await expect(page.getByLabel('General runs per day')).toHaveCount(0);
+ const alumni=page.getByLabel('Prioritize alumni of');
+ await alumni.fill('Virginia Tech');
+ await page.getByRole('button',{name:'Save networking settings'}).click();
+ await expect(page.getByText('Networking settings saved')).toBeVisible();
+ await page.reload();
+ await expect(alumni).toHaveValue('Virginia Tech');
  await page.goto(`http://127.0.0.1:${port}/#settings/preferences`);
  await expect(page.getByLabel('Also consider hybrid and on-site roles in Boston, MA')).not.toBeChecked();
  await page.getByLabel('Also consider hybrid and on-site roles in Boston, MA').check();
@@ -94,7 +100,7 @@ try{
  await page.getByRole('button',{name:'Save note',exact:true}).click();
  await expect(page.getByRole('button',{name:'Save note',exact:true})).toBeDisabled();
  await expect(page.getByText('Notes & referral',{exact:true})).toHaveCount(0);
- await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada/);
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
  await page.getByRole('button',{name:'Example Company · AI Engineer',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Networking hold'})).toBeVisible();
  await expect(page.locator('.networking-job')).toContainText('Priority 1');
@@ -105,12 +111,12 @@ try{
  await expect(page.locator('.people-job-focus')).toContainText('Example Company · AI Engineer');
  await expect(page.getByRole('region',{name:'People list'}).getByRole('button')).toHaveCount(1);
  await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
- await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada/);
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
  await page.reload();
  await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
  await expect(page.getByLabel('Contact note',{exact:true})).toHaveValue('Ada offered a referral. Follow up Thursday.');
  await expect(page.getByLabel('Conversation status',{exact:true})).toHaveValue('referral');
- await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada/);
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
  await page.screenshot({path:path.join(directory,'contact-desktop.png'),fullPage:true});
  await page.setViewportSize({width:390,height:844});
  await page.screenshot({path:path.join(directory,'contact-mobile.png'),fullPage:true});

@@ -26,3 +26,13 @@ long-poll request to the answer-status route. The worker wakes all listeners
 after processing. A task already completed returns immediately. The request
 renews after 20 seconds, and the normal detail refresh covers interruptions.
 Short answers such as Yes, No and None bypass wording cleanup entirely.
+
+The Review list uses [review.css](review.css) and versioned selections. Run
+`node tests/review-browser.mjs` for selecting multiple flags and adding to a
+running batch. The application drawer cancels superseded reads and offers a
+retry after a timeout. Use `node tests/pagination-browser.mjs` for rapid list
+changes and `npm run test:ui` for opening a failed drawer again.
+
+[PeopleWorkspace.tsx](PeopleWorkspace.tsx) and [people.css](people.css) keep
+the selected conversation separate from private notes and show one pane on
+small screens. Check both sizes with `node tests/networking-browser.mjs`.

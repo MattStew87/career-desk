@@ -266,3 +266,13 @@ def test_manual_form_answers_are_scoped_and_never_resume(client,monkeypatch):
     assert s.get('preferences')['paused']
     other,_=s.upsert_job(dict(posting(4),status='uncertain',submission_state='pending'))
     assert not client.post(f'/api/jobs/{other}/record-answer',json=dict(ask,answer='Unrelated')).is_success
+
+
+def test_new_evidence_does_not_regrade_frozen_reviews(store):
+    from app import knowledge
+    jid,_=store.upsert_job(posting(99))
+    setup(store)
+    store.update_job(jid,status='review',fit={'score':81,'concerns':['Google Cloud Platform experience']})
+    knowledge.refresh_reviews(store,'Google Cloud Platform experience')
+    assert not store.one("SELECT 1 FROM run WHERE kind='evaluate' AND job_id=?",(jid,))
+    assert store.job(jid)['fit']['score']==81

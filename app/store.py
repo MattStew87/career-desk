@@ -119,6 +119,11 @@ class Store:
             try:yield self
             finally:self._read_connection.reset(token)
 
+    @contextlib.contextmanager
+    def snapshot_connection(self):
+        with self.read_snapshot():
+            yield self._read_connection.get()
+
     def rows(self, sql: str, args=()) -> list[dict]:
         connection=self._read_connection.get()
         if connection is not None:
@@ -282,6 +287,8 @@ CREATE TABLE IF NOT EXISTS job(
 CREATE INDEX IF NOT EXISTS jobs_page_newest ON job(archived,coalesce(applied_at,created_at) DESC,created_at DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_page_score ON job(archived,CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,coalesce(applied_at,created_at) DESC,created_at DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_status ON job(status,archived,created_at);
+CREATE INDEX IF NOT EXISTS jobs_dashboard ON job(archived,status,submission_state,id,json_type(fit,'$.score'),json_extract(fit,'$.score'));
+CREATE INDEX IF NOT EXISTS jobs_confirmed_at ON job(applied_at,submission_state) WHERE applied_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS event(id TEXT PRIMARY KEY,job_id TEXT REFERENCES job(id),kind TEXT,text TEXT,details TEXT,created_at REAL);
 CREATE INDEX IF NOT EXISTS event_job ON event(job_id,created_at);
 CREATE INDEX IF NOT EXISTS event_recent ON event(created_at DESC);
@@ -295,6 +302,7 @@ CREATE INDEX IF NOT EXISTS run_job_kind_state ON run(job_id,kind,state);
 CREATE TABLE IF NOT EXISTS source(id TEXT PRIMARY KEY,kind TEXT,name TEXT,locator TEXT,enabled INTEGER DEFAULT 1,last_checked REAL,last_error TEXT,count INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS document(id TEXT PRIMARY KEY,name TEXT,kind TEXT,path TEXT,text TEXT,sha256 TEXT,created_at REAL,email TEXT,approved INTEGER DEFAULT 0,parent_id TEXT,purpose TEXT NOT NULL DEFAULT 'resume',deleted_at REAL);
 CREATE TABLE IF NOT EXISTS message(id TEXT PRIMARY KEY,thread_id TEXT,sender TEXT,subject TEXT,body TEXT,received_at REAL,job_id TEXT REFERENCES job(id),category TEXT,details TEXT,processed INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS message_job_received ON message(job_id,received_at DESC);
 CREATE TABLE IF NOT EXISTS draft(id TEXT PRIMARY KEY,job_id TEXT REFERENCES job(id),message_id TEXT,recipient TEXT,subject TEXT,body TEXT,state TEXT,created_at REAL,sent_at REAL);
 CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,provider TEXT,model TEXT,purpose TEXT,input_tokens INTEGER,output_tokens INTEGER,cost REAL,job_id TEXT,created_at REAL);
 CREATE INDEX IF NOT EXISTS usage_created ON usage(created_at);
@@ -310,5 +318,6 @@ CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY,category TEXT NOT NULL,t
 CREATE TABLE IF NOT EXISTS answer_review(answer_id TEXT PRIMARY KEY REFERENCES answer(id) ON DELETE CASCADE,state TEXT NOT NULL DEFAULT 'ready',note TEXT NOT NULL DEFAULT '',sources TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS answer_revision(id TEXT PRIMARY KEY,answer_id TEXT,question TEXT,answer TEXT,reason TEXT,created_at REAL);
 CREATE TABLE IF NOT EXISTS company_lead(id TEXT PRIMARY KEY,name TEXT,source TEXT,url TEXT,details TEXT,state TEXT,created_at REAL);
+CREATE INDEX IF NOT EXISTS lead_state_created ON company_lead(state,created_at DESC);
 CREATE TABLE IF NOT EXISTS result_cache(key TEXT PRIMARY KEY,value TEXT NOT NULL,created_at REAL NOT NULL);
 """

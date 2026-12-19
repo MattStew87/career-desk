@@ -248,7 +248,7 @@ async def test_ranked_contacts_ignore_legacy_call_caps_and_keep_person_limits(st
  assert len(rows)==3
  assert [p['priority'] for p in rows]==[2,2,2]
  assert 'Person 0' not in [p['name'] for p in rows]
- assert result['pages']==15  # Nine contact pages plus bounded email lookups.
+ assert result['pages']==15  # Three searches, six profiles and six email reads.
 
 
 def test_job_priority_does_not_overwrite_another_job(store):
@@ -265,25 +265,29 @@ def test_job_priority_does_not_overwrite_another_job(store):
 async def test_hiring_manager_searches_first_and_evidence_controls_top_priority(store):
  from urllib.parse import unquote
  jid=job(store);n.ensure(store,jid);run=store.one('SELECT * FROM research_run')
- store.set('networking_settings',{'job_people':3})
+ store.set('networking_settings',{'job_people':3,'alumni_school':'Virginia Tech'})
  candidates=[
   {'name':'Engineer Example','role':'Engineer','company':'Example','url':'https://example.org/engineer','quote':'Engineer Example builds AI at Example.','priority':1,'hiring_manager_evidence':''},
   {'name':'Manager Example','role':'Engineering Manager','company':'Example','url':'https://example.org/manager','quote':'Manager Example is the hiring manager for the AI Engineer opening at Example.','priority':5,'hiring_manager_evidence':'Manager Example is the hiring manager for the AI Engineer opening at Example.'},
   {'name':'Lead Example','role':'Team Lead','company':'Example','url':'https://example.org/lead','quote':'Lead Example leads AI at Example.','priority':1,'hiring_manager_evidence':'Invented hiring manager quote'},
  ]
+ candidates.append({'name':'Alum Example','role':'Developer','company':'Example','url':'https://example.org/alum','quote':'Alum Example builds AI at Example. Education: Virginia Tech.','priority':5,'school_evidence':'Education: Virginia Tech.'})
+ candidates[0]['school_evidence']='Education: Virginia Tech.'
  for c in candidates:c.update(reason='Relevant AI work',angle='Discuss this role')
  reads=[]
  async def call(action,**kwargs):
   if action=='check':return {'mode':'research','connections':[]}
   u=kwargs['url'];reads.append(unquote(u))
   c=next((c for c in candidates if c['url']==u),None)
-  return {'url':u,'text':c['quote'] if c else 'Search results','links':[] if c else [{'url':c['url'],'label':c['name']} for c in candidates]}
+  return {'url':u,'text':c['quote'] if c else 'Search results','links':[] if c else [{'url':c['url'],'label':c['name']} for c in (candidates[3:] if 'Virginia Tech' in reads[-1] else candidates[:3])]}
  ai=SimpleNamespace(decide=AsyncMock(return_value={'contacts':candidates}))
  await Research(store,ai,None,SimpleNamespace(call=call)).perform(run)
- assert 'hiring manager' in reads[0]
+ assert 'hiring manager' in reads[0] and 'Virginia Tech' in reads[1]
  people=n.people(store,job_id=jid)
  assert people[0]['name']=='Manager Example' and people[0]['priority']==1
  assert all(p['priority']>=2 for p in people[1:])
+ assert next(p for p in people if p['name']=='Alum Example')['priority']==2
+ assert not next(p for p in people if p['name']=='Engineer Example')['sources'][0]['school_evidence']
  assert store.one('SELECT state FROM research_run')['state']=='done'
 
 @pytest.mark.asyncio

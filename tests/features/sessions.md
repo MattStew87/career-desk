@@ -5,3 +5,8 @@ and `node tests/daily-browser.mjs`. Verify desktop and phone captures. Pause and
 resume, deselect a role and approve the rest. Two different employers can
 overlap. No unchecked job runs. Next 40 excludes prior picks. Restart blocks
 new reservations. Confirm that limits and referral holds persist.
+
+For Applications → Review, run `.venv/bin/python -m pytest tests/test_review_selection.py`
+and `node tests/review-browser.mjs`. Check that filtering clears selection,
+that only the checked roles advance together and that another role can join
+the running batch. A changed or held role must block the entire selection.

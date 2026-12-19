@@ -1,6 +1,7 @@
 """Atomic per-employer daily submission cap, using Eastern calendar days."""
 import json
 import re
+from functools import lru_cache
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -38,11 +39,38 @@ def role_keys(job):
     return keys
 
 
+HISTORY_SQL = """WITH submitted AS (
+    SELECT job_id,max(created_at) AS stamp FROM event WHERE kind='submitting' GROUP BY job_id
+)
+SELECT j.id,j.company,coalesce(e.stamp,j.applied_at,j.created_at) stamp
+FROM job j LEFT JOIN submitted e ON e.job_id=j.id
+WHERE e.job_id IS NOT NULL OR j.submission_state<>'none' OR j.applied_at IS NOT NULL"""
+
+
+@lru_cache(maxsize=2048)
+def _preview_keys(url, apply_url):
+    return role_keys({'url':url,'apply_url':apply_url})
+
+
+def preview(store, job_id):
+    """Project the historical slot upsert without taking the writer lock."""
+    with store.snapshot_connection() as con:
+        slots={r['job_id']:(r['company_key'],r['created_at']) for r in con.execute("SELECT * FROM company_slot")}
+        for row in con.execute(HISTORY_SQL):
+            old=slots.get(row['id'])
+            slots[row['id']]=(company_key(row['company']),max(row['stamp'],old[1]) if old else row['stamp'])
+        return _check(store,job_id,con,False,slots)
+
+
 def check(store,job_id,*,reserve=False,connection=None):
     if connection is None:
         with store.connect(True) as con:return check(store,job_id,reserve=reserve,connection=con)
-    con=connection;stamp=now();start,end=day_window(stamp)
-    seed_history(store,connection=con)
+    seed_history(store,connection=connection)
+    return _check(store,job_id,connection,reserve,None)
+
+
+def _check(store,job_id,con,reserve,slots):
+    stamp=now();start,end=day_window(stamp)
     job=con.execute('SELECT * FROM job WHERE id=?',(job_id,)).fetchone()
     if not job:return {'allowed':False,'reason':'Application no longer exists.','until':None}
     profile=con.execute("SELECT value FROM setting WHERE key='profile'").fetchone()
@@ -61,15 +89,25 @@ def check(store,job_id,*,reserve=False,connection=None):
     # posting/application URL is evidence of a duplicate, a shared title is not.
     identities=role_keys(job)
     if identities:
-        for other in con.execute("SELECT j.* FROM job j WHERE j.id<>? AND (j.submission_state<>'none' OR j.applied_at IS NOT NULL OR EXISTS(SELECT 1 FROM company_slot s WHERE s.job_id=j.id))",(job_id,)):
-            if identities & role_keys(other):return {'allowed':False,'reason':'This role already has an application or submission attempt. Reconcile that record before applying again.','until':None}
-    slot=con.execute('SELECT created_at FROM company_slot WHERE job_id=?',(job_id,)).fetchone()
-    if slot and start<=slot[0]<end:
+        if slots is None:
+            others=con.execute("SELECT j.url,j.apply_url FROM job j WHERE j.id<>? AND (j.submission_state<>'none' OR j.applied_at IS NOT NULL OR EXISTS(SELECT 1 FROM company_slot s WHERE s.job_id=j.id))",(job_id,))
+            duplicate=any(identities & role_keys(other) for other in others)
+        else:
+            others=con.execute("SELECT url,apply_url FROM job WHERE id<>? AND id IN (SELECT value FROM json_each(?))",(job_id,dump(list(slots))))
+            duplicate=any(identities & _preview_keys(r['url'],r['apply_url']) for r in others)
+        if duplicate:return {'allowed':False,'reason':'This role already has an application or submission attempt. Reconcile that record before applying again.','until':None}
+    if slots is None:
+        slot=con.execute('SELECT created_at FROM company_slot WHERE job_id=?',(job_id,)).fetchone()
+        continuing=slot and start<=slot[0]<end
+        used=con.execute('SELECT count(*) FROM company_slot WHERE company_key=? AND created_at>=? AND created_at<?',(key,start,end)).fetchone()[0]
+    else:
+        continuing=job_id in slots and start<=slots[job_id][1]<end
+        used=sum(k==key and start<=t<end for k,t in slots.values())
+    if continuing:
         return {'allowed':True,'reason':'Continuing today’s existing application slot.','until':None}
     row=con.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
     prefs=json.loads(row[0]) if row else {}
     cap=0 if prefs.get('daily_volume_uncapped',False) else max(1,min(10,int(prefs.get('company_daily_limit',10))))
-    used=con.execute('SELECT count(*) FROM company_slot WHERE company_key=? AND created_at>=? AND created_at<?',(key,start,end)).fetchone()[0]
     if cap and used>=cap:return {'allowed':False,'reason':f'Today’s limit of {cap} applications to this employer is reached. Resets at midnight Eastern time.','until':end}
     if reserve:
         con.execute('INSERT INTO company_slot VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET company_key=excluded.company_key,created_at=excluded.created_at',(job_id,key,stamp))
@@ -79,8 +117,14 @@ def check(store,job_id,*,reserve=False,connection=None):
 def seed_history(store,*,connection=None):
     if connection is None:
         with store.connect(True) as con:return seed_history(store,connection=con)
-    for row in connection.execute("SELECT j.id,j.company,coalesce(max(e.created_at),j.applied_at,j.created_at) stamp FROM job j LEFT JOIN event e ON e.job_id=j.id AND e.kind='submitting' WHERE (e.id IS NOT NULL OR j.submission_state<>'none' OR j.applied_at IS NOT NULL) GROUP BY j.id").fetchall():
-        connection.execute('INSERT INTO company_slot VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET company_key=excluded.company_key,created_at=max(company_slot.created_at,excluded.created_at)',(row['id'],company_key(row['company']),row['stamp']))
+    # A completed job rarely changes. Avoid rewriting every historical slot
+    # during each submission, while keeping newer reservations authoritative.
+    connection.executemany("""INSERT INTO company_slot VALUES(?,?,?)
+        ON CONFLICT(job_id) DO UPDATE SET company_key=excluded.company_key,
+            created_at=max(company_slot.created_at,excluded.created_at)
+        WHERE company_slot.company_key IS NOT excluded.company_key
+           OR company_slot.created_at<excluded.created_at""",
+        ((r['id'],company_key(r['company']),r['stamp']) for r in connection.execute(HISTORY_SQL)))
 
 
 def migrate_daily_policy(store):

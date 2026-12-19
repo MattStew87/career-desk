@@ -7,6 +7,7 @@ from .store import uid,now,dump
 from .net import canonical_url
 
 class NetworkingSettings(BaseModel):
+    alumni_school: str=Field('',max_length=120)
     job_people: int=Field(5,ge=1,le=5)
     job_pages: int=Field(40,ge=1,le=50)
     job_seconds: int=Field(300,ge=30,le=900)
@@ -194,10 +195,15 @@ def add_person(store,data,job_id=None):
     if not name:raise ValueError('Enter a name')
     sources=data.get('sources',[])
     if not isinstance(sources,list):raise ValueError('Invalid sources')
-    if job_id and not store.job(job_id):raise ValueError('Job not found')
     with store.connect(True) as c:
-        old=c.execute('SELECT id FROM person WHERE url=?',(url,)).fetchone();pid=old['id'] if old else uid()
-        if old:c.execute('UPDATE person SET updated_at=? WHERE id=?',(now(),pid))
+        old=c.execute('SELECT id,sources FROM person WHERE url=?',(url,)).fetchone();pid=old['id'] if old else uid()
+        if old:
+            previous=json.loads(old['sources'])
+            def same_evidence(left,right):
+                return all(left.get(k)==right.get(k) for k in ('url','context','quote','school_evidence','hiring_manager_evidence'))
+            fresh=[source for source in sources[:15] if isinstance(source,dict)
+                   and not any(same_evidence(source,prior) for prior in previous if isinstance(prior,dict))]
+            c.execute('UPDATE person SET sources=?,updated_at=? WHERE id=?',(dump(fresh+previous),now(),pid))
         else:c.execute('INSERT INTO person(id,name,role,company,url,reason,angle,sources,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(pid,name,str(data.get('role',''))[:300],str(data.get('company',''))[:200],url,str(data.get('reason',''))[:1500],str(data.get('angle',''))[:1500],dump(sources[:15]),now(),now()))
         if job_id:c.execute('INSERT OR IGNORE INTO job_person(job_id,person_id,reason) VALUES(?,?,?)',(job_id,pid,str(data.get('reason',''))[:1500]))
     return pid,not bool(old)

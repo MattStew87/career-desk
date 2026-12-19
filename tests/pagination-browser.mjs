@@ -51,6 +51,11 @@ try{
  await groups.locator('[data-status="applied"]').click();await groups.locator('[data-status="review"]').click();
  await expect(page.locator('.job-row').first()).toContainText('Review');
  await page.waitForTimeout(450);await expect(page.locator('.job-row').first()).toContainText('Review');
+ await groups.locator('[data-status="networking_hold"]').click();
+ await expect(page.locator('.job-row')).toHaveCount(2);
+ await expect(page.locator('.job-row').filter({hasText:'Legacy'})).toContainText('No networking score');
+ await expect(page.locator('.job-row').filter({hasText:'Example'})).toContainText('81/100 networking');
+ await groups.locator('[data-status="review"]').click();
  await page.getByRole('button',{name:'Next applications',exact:true}).click();
  await page.getByLabel('Search applications').fill('Saved note 117');
  await expect(page.locator('.job-row')).toHaveCount(1);await expect(page.locator('.list-foot')).toContainText('1–1 of 1');
@@ -59,5 +64,28 @@ try{
  for(const width of [1440,390]){await page.setViewportSize({width,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:path.join(directory,`applications-${width}.png`)});}
  expect(requests.filter(u=>new URL(u).pathname==='/api/jobs').every(u=>new URL(u).searchParams.get('paged')==='true')).toBe(true);
  expect(requests.filter(u=>new URL(u).pathname==='/api/state').every(u=>new URL(u).searchParams.has('scope'))).toBe(true);
+ expect(requests.filter(u=>new URL(u).pathname==='/api/jobs').every(u=>new URL(u).searchParams.get('view')==='summary')).toBe(true);
+ await page.getByRole('button',{name:'Toggle navigation'}).click();
+ const before=requests.length;await page.getByRole('link',{name:'People',exact:true}).click();
+ await expect(page.getByRole('button',{name:/Example Contact/})).toBeVisible();
+ expect(requests.slice(before).filter(u=>new URL(u).pathname==='/api/jobs')).toEqual([]);
+ await expect(page.getByRole('button',{name:/Past Contact/})).toHaveCount(0);
+ await page.route('**/api/people?*',async route=>{if(new URL(route.request().url()).searchParams.get('group')!=='jobs')await new Promise(r=>setTimeout(r,600));await route.continue().catch(()=>{});});
+ await page.getByRole('tab',{name:'Past job contacts',exact:true}).click();
+ await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
+ await expect(page.getByRole('button',{name:/Example Contact/})).toBeVisible();
+ await page.waitForTimeout(700);
+ await expect(page.getByRole('button',{name:/Past Contact/})).toHaveCount(0);
+ await page.getByRole('tab',{name:'Past job contacts',exact:true}).click();
+ await expect(page.getByRole('button',{name:/Past Contact/})).toBeVisible();
+ await expect(page.getByRole('button',{name:/Example Contact/})).toHaveCount(0);
+ await page.goto(`http://127.0.0.1:${port}/#settings/review`);
+ const uncapped=page.getByRole('checkbox',{name:'Temporarily remove daily grading and application caps'});
+ await uncapped.check();await expect(page.getByLabel('Maximum applications per day',{exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'Save automation settings',exact:true}).click();
+ await expect(page.getByText('Preferences saved',{exact:true})).toBeVisible();
+ await page.reload();await expect(uncapped).toBeChecked();
+ await uncapped.uncheck();await page.getByRole('button',{name:'Save automation settings',exact:true}).click();
+ await expect(page.getByLabel('Maximum applications per day',{exact:true})).toBeEnabled();
  expect(errors).toEqual([]);console.log('Pagination, rapid filter cancellation, search reset, detail preservation, scoped requests and desktop/mobile passed:',directory);
 }finally{await browser?.close();server.kill('SIGTERM');if(server.exitCode===null)await new Promise(r=>server.once('exit',r));if(stderr.includes('Traceback'))console.error(stderr);}

@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from fastapi import Request,WebSocket,HTTPException
 from fastapi.responses import Response
 import httpx
-from . import networking as n,knowledge
+from . import networking as n,knowledge,outreach
 from .store import now,dump
 from .providers import object_schema,STR
 
@@ -28,7 +28,8 @@ def install(app,store,worker,ai,session):
         return p
     @app.get('/api/people/{pid}')
     async def detail(pid:str):
-        return {**person(pid),'drafts':{r['context_key']:r['text'] for r in store.rows('SELECT context_key,text FROM outreach_draft WHERE person_id=? AND context_key IN (SELECT job_id FROM job_person WHERE person_id=outreach_draft.person_id)',(pid,))}}
+        contact=person(pid)
+        return {**contact,'drafts':outreach.drafts(store,contact)}
     @app.patch('/api/people/{pid}')
     async def update(pid:str,body:dict):
         person(pid)
@@ -57,9 +58,8 @@ def install(app,store,worker,ai,session):
     async def draft(pid:str,body:dict):
         p=person(pid);jid=body.get('job_id');job=store.job(jid) if jid else None
         if not job or not any(j['id']==jid for j in p['jobs']):raise ValueError('Choose a linked job')
-        from .outreach import prepare
         async with draft_locks.setdefault((pid,jid),asyncio.Lock()):
-            return await prepare(store,ai,worker.research,person(pid),job,refresh=body.get('refresh') is True)
+            return await outreach.prepare(store,ai,worker.research,p,job,refresh=body.get('refresh') is True)
     @app.get('/api/research')
     async def research():return n.snapshot(store)
     @app.put('/api/research/settings')

@@ -5,3 +5,9 @@ Run `node tests/networking-browser.mjs` and
 Open a contact, inspect a draft and verify the hold only changes on explicit
 release. The dedicated referral category requires the configured score and
 does not trigger contact lookup. Never send test outreach.
+
+Run `tests/test_networking_api.py` alongside the lookup suite. Confirm the
+exact opening's manager search runs first, Virginia Tech runs next and
+unverified school claims get no priority. Inspect the cited work detail
+and the short conversation request. An unsupported draft must not overwrite
+a valid one. Confirm history, notes, job links and independent scrolling.

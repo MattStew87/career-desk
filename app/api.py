@@ -181,40 +181,51 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         response=JSONResponse({'ok':True});response.delete_cookie('career_session');return response
 
     @app.get('/api/state')
-    async def state(scope:str="full"):
+    def state(scope:str="full"):
         with store.read_snapshot():
-            if scope not in ("full","today","applications","people","messages","settings/profile","settings/sources","settings/answers","settings/documents","settings/models","settings/connections","settings/usage"):
+            if scope not in ("full","today","applications","people","messages","settings/profile","settings/sources","settings/answers","settings/documents","settings/models","settings/resume","settings/review","settings/networking","settings/connections","settings/usage"):
                 scope="full"
             sources=scope in ("full","settings/sources")
-            settings=scope=="full" or scope.startswith("settings/")
-            tasks=store.rows(f"SELECT t.*,j.company,j.title role,j.status job_status,j.fit job_fit,json_extract(j.fit,'$.score') score FROM task t LEFT JOIN job j ON j.id=t.job_id WHERE t.state='open' AND NOT(t.kind='submission_uncertain' AND ({workflow.WATCHING_SQL})) AND NOT(t.kind='review' AND {workflow.EVALUATING_SQL}) ORDER BY t.priority,coalesce(t.due,1e20),t.created_at DESC")
+            answers=scope in ('full','settings/answers')
+            detailed=scope in ('full','messages')
             profile=Profile(**store.get('profile',{})).model_dump()
             preferences=Preferences(**store.get('preferences',{}))
+            task_fields="""t.*,j.company,j.title role,j.status job_status,j.fit job_fit,
+                json_extract(j.fit,'$.score') score,d.message_id draft_message""" if detailed else "t.kind,json_extract(t.details,'$.question') question"
+            drafts="LEFT JOIN draft d ON d.id=json_extract(t.details,'$.draft_id')" if detailed else ''
+            tasks=store.rows(f"""SELECT {task_fields} FROM task t LEFT JOIN job j ON j.id=t.job_id {drafts}
+                WHERE t.state='open' AND NOT(t.kind='submission_uncertain' AND ({workflow.WATCHING_SQL}))
+                AND NOT(t.kind='review' AND {workflow.EVALUATING_SQL})
+                ORDER BY t.priority,coalesce(t.due,1e20),t.created_at DESC""")
             for t in tasks:
-                t['details']=json.loads(t['details'])
-                fit=json.loads(t.pop('job_fit') or '{}')
-                if t['kind']=='review': t['details']['concerns']=matching.review_blockers(fit,profile,preferences)
+                if detailed:
+                    t['details']=json.loads(t['details'])
+                    fit=t.pop('job_fit')
+                    if t['kind']=='review':
+                        t['details']['concerns']=matching.review_blockers(json.loads(fit or '{}'),profile,preferences)
+                    message=t.pop('draft_message')
+                    if message:t['details']['message_id']=message
+                else:
+                    t['details']={'question':bool(t.pop('question'))}
                 t['attention_group']=workflow.attention_group(t)
-                if t['details'].get('draft_id'):
-                    draft=store.one('SELECT message_id FROM draft WHERE id=?',(t['details']['draft_id'],))
-                    if draft: t['details']['message_id']=draft['message_id']
-            if scope not in ('full','messages'):
-                tasks=[{'kind':t['kind'],'attention_group':t['attention_group'],'details':{'question':bool(t['details'].get('question'))}} for t in tasks]
             batch=None
             if store.get('daily_sessions'):
                 batch=dashboard(store) if scope in ('today','full') else store.one('SELECT id,state FROM daily_batch ORDER BY started DESC LIMIT 1') or {'state':'idle'}
             return {'batch':batch,
-                'profile':Profile(**store.get('profile',{})).model_dump(),'preferences':Preferences(**store.get('preferences',{})).model_dump(),
+                'profile':profile,'preferences':preferences.model_dump(),
                 'networking':networking.snapshot(store),
                 'application_drain':{k:v for k,v in store.get('application_drain',{}).items() if k!='job_ids'},
                 'posting_checks':store.one("SELECT count(*) n FROM posting_check p JOIN job j ON j.id=p.job_id WHERE p.state IN ('pending','unknown') AND j.archived=0 AND j.submission_state='none' AND j.status NOT IN ('skipped','rejected','withdrawn')")['n'],
                 'provider_cooldown':store.get('provider_cooldown',{}),
                 'readiness':readiness(store),'tasks':tasks,'counts':store.rows('SELECT status,archived,count(*) count FROM job GROUP BY archived,status'),
-                'groups':store.rows(f'SELECT {workflow.GROUP_SQL} name,j.archived,count(*) count FROM job j GROUP BY j.archived,name'),
+                # Classify once per job and group the two small columns instead of sorting full records.
+                'groups':store.rows(f"""WITH stages AS MATERIALIZED (
+                    SELECT {workflow.GROUP_SQL} name,j.archived FROM job j INDEXED BY jobs_dashboard
+                ) SELECT name,archived,count(*) count FROM stages GROUP BY archived,name"""),
                 'capacity':workflow.capacity(store),
                 'documents':store.rows("SELECT id,name,kind,created_at,email,approved,parent_id FROM document WHERE purpose='resume' AND deleted_at IS NULL ORDER BY created_at DESC"),
-                'sources':store.rows('SELECT * FROM source ORDER BY name') if sources else [],'answers':[{**a,'category':knowledge.answer_category(a['question'])} for a in store.rows("SELECT a.*,coalesce(r.state,'ready') review_state,coalesce(r.note,'') review_note FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')<>'superseded' ORDER BY a.question")] if settings else [],
-                'evidence':store.rows('SELECT * FROM evidence ORDER BY category,id') if settings else [],
+                'sources':store.rows('SELECT * FROM source ORDER BY name') if sources else [],'answers':[{**a,'category':knowledge.answer_category(a['question'])} for a in store.rows("SELECT a.*,coalesce(r.state,'ready') review_state,coalesce(r.note,'') review_note FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')<>'superseded' ORDER BY a.question")] if answers else [],
+                'evidence':store.rows('SELECT * FROM evidence ORDER BY category,id') if answers else [],
                 'base_resume_review_pending':store.get('base_resume_review_pending',False),
                 'resume_pair':store.get('resume_pair'),
                 'discovery_leads':store.rows("SELECT * FROM company_lead WHERE state='new' ORDER BY created_at DESC LIMIT 50") if sources else [],
@@ -228,7 +239,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 'activity':store.rows('SELECT e.id,e.job_id,e.kind,e.text,e.created_at,j.company,j.title role FROM event e LEFT JOIN job j ON j.id=e.job_id ORDER BY e.created_at DESC LIMIT 40')}
 
     @app.get('/api/usage')
-    async def usage_charts(days:int=30,bucket:str='day',provider:str='all'):
+    def usage_charts(days:int=30,bucket:str='day',provider:str='all'):
         return usage.charts(store,days,bucket,provider)
 
     @app.put('/api/profile')
@@ -276,7 +287,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         return {'ok':True}
 
     @app.get('/api/jobs')
-    async def jobs(q:str='',status:str='',archived:bool=False,group:str='',sort:str='newest',view:str='full',paged:bool=False,limit:int=50,offset:int=0):
+    def jobs(q:str='',status:str='',archived:bool=False,group:str='',sort:str='newest',view:str='full',paged:bool=False,limit:int=50,offset:int=0):
+        with store.read_snapshot():
+            return read_jobs(q,status,archived,group,sort,view,paged,limit,offset)
+
+    def read_jobs(q,status,archived,group,sort,view,paged,limit,offset):
         if limit<1 or limit>100 or offset<0:raise ValueError('Invalid page size or offset')
         if sort not in ('newest','score'): raise ValueError('Choose newest first or highest score')
         if view not in ('full','summary','choices'):raise ValueError('Unknown job list view')
@@ -285,7 +300,14 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         params=[int(archived)];sql=f"SELECT {fields},(SELECT reason FROM networking_job n WHERE n.job_id=j.id) networking_reason,{workflow.GROUP_SQL} workflow_group,(SELECT coalesce(nullif(json_extract(t.details,'$.question'),''),t.body) FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind IN ({workflow.BLOCKING_KINDS}) ORDER BY t.priority,t.updated_at DESC LIMIT 1) blocker FROM job j WHERE archived=?"
         if group:
             if group not in workflow.GROUPS: raise ValueError('Unknown application group')
-            sql+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
+            # Terminal statuses lead the workflow CASE. Restrict them via jobs_status.
+            if group=='applied':
+                sql+=" AND j.status IN ('applied','interview','assessment','offer')"
+            elif group in ('skipped','rejected','withdrawn','applying'):
+                sql+=' AND j.status=?';params.append(group)
+            else:
+                if group=='review':sql+=" AND j.status='review'"
+                sql+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
         if len(q)>500:raise ValueError('Search is too long')
         if q:
             term='%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
@@ -298,8 +320,18 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             where=sql[sql.index(' FROM job j WHERE'): ]
             total=store.one('SELECT count(*) n'+where,params)['n']
         rows=store.rows(sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+[limit if paged else 1000,offset if paged else 0])
+        reviews={}
+        if group=='review' and view=='summary' and store.get('daily_sessions'):
+            with store.snapshot_connection() as c:
+                reviews=sessions.review_rows(c,[row['id'] for row in rows])
+            profile=Profile(**store.get('profile',{})).model_dump()
+            preferences=Preferences(**store.get('preferences',{}))
         evaluations=workflow.evaluations(store)
         for row in rows:
+            if row['id'] in reviews:
+                review=reviews[row['id']]
+                row['review_version']=review['updated_at']
+                row['review_blockers']=matching.review_blockers(json.loads(review['fit']),profile,preferences,review)
             if view=='full':
                 for key in ('fit','requirements','answers'): row[key]=json.loads(row[key])
             else:
@@ -347,16 +379,27 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
 
     @app.get('/api/jobs/{jid}')
     async def job_detail(jid:str):
+        # Keep SQLite reads off the event loop. Only inspect the browser on its owner loop.
+        job=await asyncio.to_thread(snapshot_job,jid)
+        job['browser_view']=browser_view.status(jid)
+        return job
+
+    def snapshot_job(jid):
+        with store.read_snapshot():
+            return read_job_detail(jid)
+
+    def read_job_detail(jid):
         job=require_job(jid)
         job['networking']=networking.job_info(store,jid)
         job['answers']=display_answers(job['answers'])
-        job['browser_view']=browser_view.status(jid)
         job['daily']=bool(store.get('daily_sessions'))
         if job['daily']:
-            batch=store.one("SELECT * FROM daily_batch ORDER BY started DESC LIMIT 1")
+            batch=store.one("SELECT id,state FROM daily_batch ORDER BY started DESC LIMIT 1")
             job['last_batch']=batch['id'] if batch else None
-            job['can_continue']=not batch or batch['state']=='finished'
             job['in_batch']=bool(store.one(f"SELECT 1 WHERE ? IN ({sessions.MEMBERS})",(jid,)))
+            job['can_continue']=not batch or batch['state']=='finished' or (
+                batch['state']=='applying' and not store.get('preferences',{}).get('paused',True)
+                and (job['status']=='review' or not job['in_batch']))
             job['previously_approved']=bool(store.one("SELECT 1 FROM batch_item WHERE job_id=? AND approved=1",(jid,)))
         job['recovery']=recovery.summary(store,jid)
         job['progress']=recovery.progress(store,job)
@@ -364,7 +407,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         job['description_html']=description_html(job['description'])
         job['evaluation']=workflow.evaluations(store).get(jid)
         job['reported_manually']=manual.reported(store,jid)
-        job['messages']=store.rows("SELECT m.id,m.sender,m.subject,m.received_at FROM message m WHERE m.job_id=? OR EXISTS(SELECT 1 FROM event e WHERE e.job_id=? AND e.kind='job_alert_import' AND json_extract(e.details,'$.message_id')=m.id) ORDER BY m.received_at DESC",(jid,jid))
+        job['messages']=store.rows("""SELECT m.id,m.sender,m.subject,m.received_at FROM message m
+            WHERE m.job_id=? OR m.id IN (
+                SELECT json_extract(e.details,'$.message_id') FROM event e
+                WHERE e.job_id=? AND e.kind='job_alert_import'
+            ) ORDER BY m.received_at DESC""",(jid,jid))
         job['drafts']=store.rows('SELECT * FROM draft WHERE job_id=? ORDER BY created_at DESC',(jid,))
         job['posting_check']=store.one('SELECT state,reason,checked_at,next_check,evidence FROM posting_check WHERE job_id=?',(jid,))
         if job['posting_check']:job['posting_check']['evidence']=json.loads(job['posting_check']['evidence'])
@@ -379,12 +426,13 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         attempt=store.one("SELECT max(created_at) stamp FROM event WHERE job_id=? AND kind='submitting'",(jid,))
         job['receipt_watch_until']=(attempt['stamp'] or 0)+300 if job['submission_state']=='pending' else 0
         job['resume_variant']=store.one('SELECT * FROM job_document WHERE job_id=?',(jid,))
-        job['company_pacing']=company_policy.check(store,jid)
         if job['resume_variant']:job['resume_variant']['changes']=json.loads(job['resume_variant']['changes'])
         job['runs']=store.rows('SELECT id,kind,state,error,created_at,available_at FROM run WHERE job_id=? ORDER BY created_at DESC LIMIT 20',(jid,))
         pending=next((r for r in job['runs'] if r['kind'] in ('apply','evaluate') and r['state']=='queued'),None)
         job['queue']=job['evaluation'] or (workflow.queue_feedback(store,pending['kind'],job_id=jid) if pending else None)
-        if pending and pending['kind']=='apply' and pending['error'] and pending['available_at']>now() and job['queue']=={'message':'Application queued.'}:
+        needs_pacing=job['workflow_group'] in ('ready','applying') or pending and pending['kind']=='apply'
+        job['company_pacing']=company_policy.preview(store,jid) if needs_pacing and not job['archived'] and job['submission_state']=='none' else None
+        if job['company_pacing'] and pending and pending['kind']=='apply' and pending['error'] and pending['available_at']>now() and job['queue']=={'message':'Application queued.'}:
             job['queue']={'message':job['company_pacing']['reason'] if not job['company_pacing']['allowed'] else 'Continuing automatically from saved form progress.' if pending['error']=='Continuing from saved form progress' else 'Temporary agent error. Retrying automatically; no answer needed.','resume_at':pending['available_at']}
         return job
 

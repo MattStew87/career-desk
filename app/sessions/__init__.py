@@ -119,6 +119,47 @@ def _finish(c, batch, reason):
     _pause(c,True)
 
 
+def _selection(body):
+    jobs=body.get('jobs')
+    if (not isinstance(jobs,list) or not 1<=len(jobs)<=SIZE or
+            not all(isinstance(jid,str) and jid for jid in jobs) or len(set(jobs))!=len(jobs)):
+        raise ValueError('Select up to 40 distinct jobs')
+    return jobs
+
+
+def review_rows(db, ids):
+    """Use the same eligibility checks when showing and accepting a selection."""
+    from ..workflow import GROUP_SQL
+    if not ids:
+        return {}
+    rows=db.execute(f"""SELECT j.* FROM job j WHERE j.id IN ({','.join('?' for _ in ids)})
+        AND j.status='review' AND j.submission_state='none' AND j.archived=0
+        AND EXISTS (SELECT 1 FROM batch_item i WHERE i.job_id=j.id AND i.approved=1)
+        AND ({GROUP_SQL})='review'
+        AND NOT EXISTS (SELECT 1 FROM posting_check p WHERE p.job_id=j.id AND p.state='closed')
+        AND NOT EXISTS (SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state='held')
+        AND NOT EXISTS (SELECT 1 FROM run r WHERE r.job_id=j.id AND r.kind='apply'
+                        AND r.state IN ('queued','running'))""",ids)
+    return {row['id']:dict(row) for row in rows}
+
+
+def _approve_review(c, body, bid, stamp):
+    if 'job_id' in body and 'jobs' in body:
+        raise ValueError('Specify one selection of jobs')
+    ids=_selection(body if 'jobs' in body else {'jobs':[body.get('job_id')]})
+    jobs=review_rows(c,ids)
+    seen=body.get('reviewed')
+    if len(jobs)!=len(ids) or seen is not None and seen!={jid:j['updated_at'] for jid,j in jobs.items()}:
+        raise ValueError('A selected role changed. Refresh and review your selection again.')
+    for jid in ids:
+        c.execute("""UPDATE job SET status='matched',updated_at=?,
+                     fit=json_set(fit,'$.manual_approved',json('true'),'$.approved_at',?)
+                     WHERE id=?""",(stamp,stamp,jid))
+        c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND state='open' AND kind='review'",(stamp,stamp,jid))
+        c.execute("""INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)
+                     ON CONFLICT(batch_id,job_id) DO UPDATE SET approved=1""",(bid,jid))
+
+
 def action(store, name, body):
     with store.connect(True) as c:
         if not enabled(c):
@@ -128,34 +169,37 @@ def action(store, name, body):
         if (last['id'] if last else None)!=body.get('id'):
             raise ValueError('The batch changed. Refresh before continuing.')
         if name in ('start','continue','approve_review'):
-            if batch:
+            if batch and (name=='start' or batch['state']!='applying'):
                 raise ValueError('Finish or resume the current batch first')
+            if batch and store.get('preferences',{}).get('paused',True):
+                raise ValueError('Resume the paused batch on Today first')
             if store.get('application_drain',{}).get('enabled'):
                 raise ValueError('Finish the previous application batch first')
-            bid=uid()
+            bid=batch['id'] if batch else uid()
             stamp=now()
             state='searching' if name=='start' else 'applying'
-            c.execute("INSERT INTO daily_batch(id,day,state,started,profile_version) VALUES(?,?,?,?,?)",
-                      (bid,datetime.fromtimestamp(stamp,TZ).date().isoformat(),state,stamp,roles.VERSION))
+            if not batch:
+                c.execute("INSERT INTO daily_batch(id,day,state,started,profile_version) VALUES(?,?,?,?,?)",
+                          (bid,datetime.fromtimestamp(stamp,TZ).date().isoformat(),state,stamp,roles.VERSION))
             if state=='searching':
                 c.execute("""INSERT INTO run(id,kind,payload,state,available_at,created_at,updated_at)
                           VALUES(?,'scan',?,'queued',?,?,?)""",(uid(),dump({'batch':bid}),stamp,stamp,stamp))
                 if store.get('networking_installed') and store.get('research_browser_mode')=='research':
                     c.execute("""INSERT INTO research_run(id,run_key,state,available_at,created_at,updated_at)
                                VALUES(?,?,'queued',?,?,?)""",(uid(),'jobs:'+bid,stamp,stamp,stamp))
+            elif name=='approve_review':
+                _approve_review(c,body,bid,stamp)
             else:
                 jid=body.get('job_id')
                 previous=c.execute("""SELECT j.status FROM batch_item i JOIN job j ON i.job_id=j.id
                     WHERE i.approved=1 AND j.id=? AND j.archived=0 AND j.submission_state='none'""",(jid,)).fetchone()
-                allowed=('review',) if name=='approve_review' else ('matched','queued')
-                if not previous or previous['status'] not in allowed:
+                if not previous or previous['status'] not in ('matched','queued'):
                     raise ValueError('Only previously approved, ready jobs can resume')
-                if name=='approve_review':
-                    c.execute("""UPDATE job SET status='matched',fit=json_set(fit,'$.manual_approved',json('true'),'$.approved_at',?)
-                               WHERE id=?""",(stamp,jid))
-                    c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND state='open' AND kind='review'",(stamp,stamp,jid))
+                if c.execute("SELECT 1 FROM batch_item WHERE batch_id=? AND job_id=?",(bid,jid)).fetchone():
+                    raise ValueError('This application is already in the current batch')
                 c.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)",(bid,jid))
-            _pause(c,False)
+            if not batch:
+                _pause(c,False)
         elif not batch:
             raise ValueError('No open batch')
         elif name=='finish':
@@ -170,9 +214,7 @@ def action(store, name, body):
                 c.execute("UPDATE daily_batch SET reason='' WHERE id=?",(batch['id'],))
                 c.execute("UPDATE run SET available_at=? WHERE state='queued' AND error IS NULL AND job_id IN (SELECT job_id FROM batch_item WHERE batch_id=?)",(now(),batch['id']))
         elif name=='approve' and batch['state']=='review':
-            ids=body.get('jobs')
-            if not isinstance(ids,list) or not ids or len(ids)>SIZE or not all(isinstance(j,str) for j in ids) or len(set(ids))!=len(ids):
-                raise ValueError('Select up to 40 distinct jobs')
+            ids=_selection(body)
             floor=store.get('preferences',{}).get('min_score',75)
             for jid in ids:
                 job=c.execute("""SELECT j.* FROM batch_item i JOIN job j ON j.id=i.job_id

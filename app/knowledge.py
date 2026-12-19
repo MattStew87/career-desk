@@ -272,6 +272,10 @@ def mail_jobs(store,msg,limit=12):
 
 def refresh_reviews(store,changed_text,exclude=None):
     """Revisit only reviews that mention the facts just changed; no model call here."""
+    # Session shortlists are frozen. New evidence informs future searches,
+    # without moving prior Review items into an unclaimable grading queue.
+    if store.get('daily_sessions'):
+        return
     original,widened=expanded(changed_text)
     for job in store.rows("SELECT id,fit FROM job WHERE status='review' AND archived=0 AND submission_state='none' ORDER BY json_extract(fit,'$.score') DESC"):
         if job['id']==exclude: continue

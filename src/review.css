@@ -1,0 +1,20 @@
+.review-toolbar {position:sticky;top:8px;z-index:2;box-shadow:var(--shadow-panel);display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:14px;font-size:14px}
+.review-toolbar div {flex:1 1 300px}
+.review-toolbar p,.review-entry p {font-size:13px;line-height:1.45;margin:4px 0 0;color:var(--muted)}
+.review-entry {display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line)}
+.review-entry:last-child {border:0}
+.review-entry:has(input:checked) {background:var(--info-bg)}
+.review-entry label {display:grid;place-items:center;min-height:44px;padding-left:10px;cursor:pointer}
+.review-entry input {width:18px;height:18px;accent-color:var(--blue);cursor:pointer}
+.reviewing .job-list-head {padding-left:54px}
+.review-entry .job-row {grid-column:2;padding-left:12px;border-bottom:0}
+.review-entry p {grid-column:2;padding:0 18px 15px 12px;color:var(--amber-ink);overflow-wrap:anywhere}
+@media(max-width:680px){
+  .review-toolbar {gap:10px;padding:14px}
+  .review-entry .job-row {padding-left:4px;grid-template-columns:minmax(0,1fr) 82px;gap:8px}
+  .review-entry p {padding-left:4px}
+  .review-entry .company-avatar {display:none}
+  .reviewing .job-list-head {padding-left:46px;grid-template-columns:minmax(0,1fr) 82px;gap:8px}
+}
+
+.job-list + .overview-links:not(:empty) { display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:16px }

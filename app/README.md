@@ -12,6 +12,11 @@ persistent lanes and respects pause, provider and application batch controls.
    treats the selected office cities as local areas. Neighbor names require a state
    qualifier. Check the explicit list there before expanding regional coverage.
 3. [networking.py](networking.py) handles contact research and referral holds.
+   [research.py](research.py) looks for the opening's hiring manager, then the
+   configured alumni network and relevant team members within one page budget.
+   Only source-backed education influences alumni priority. [outreach.py](outreach.py)
+   prepares copy-only invitations based on verified work and keeps earlier drafts
+   separate. It has no delivery function.
    [browser.py](browser.py) checks eligibility before actions and reserves a final
    submission separately from recording a receipt.
 4. [workflow.py](workflow.py) validates answers. [Answer search](answer_search/README.md)

@@ -101,3 +101,64 @@ def test_search_is_literal_and_read_snapshots_release_on_errors(client):
     plan=s.rows('EXPLAIN QUERY PLAN SELECT id FROM job WHERE archived=0 ORDER BY coalesce(applied_at,created_at) DESC,created_at DESC,id LIMIT 50')
     assert any('jobs_page_newest' in r['detail'] for r in plan)
     assert not any('TEMP B-TREE' in r['detail'] for r in plan)
+
+
+def test_dashboard_task_details_and_bulk_draft_links(client,monkeypatch):
+    s=client.app.state.store
+    jid,_=s.upsert_job({'company':'Example','title':'Engineering'})
+    s.task('browser','Question','',jid,details={'question':'What experience do you have?'})
+    for i in range(8):
+        s.execute("INSERT INTO draft(id,message_id) VALUES(?,?)",(f'd{i}',f'm{i}'))
+        s.task('followup',f'Follow up {i}','',jid,key=f'follow:{i}',details={'draft_id':f'd{i}'})
+    calls=[]
+    original=s.rows
+    def rows(sql,*args,**kw):
+        calls.append(sql)
+        return original(sql,*args,**kw)
+    monkeypatch.setattr(s,'rows',rows)
+    full=client.get('/api/state?scope=messages').json()['tasks']
+    assert {t['details']['message_id'] for t in full if t['kind']=='followup'}=={f'm{i}' for i in range(8)}
+    assert not any('SELECT message_id FROM draft WHERE id=' in sql for sql in calls)
+    compact=client.get('/api/state?scope=today').json()['tasks']
+    assert [(t['kind'],t['attention_group'],t['details']['question']) for t in compact]==[
+        (t['kind'],t['attention_group'],bool(t['details'].get('question'))) for t in full]
+
+
+def test_closed_job_drawer_reads_one_snapshot_and_deduplicates_mail(client,monkeypatch):
+    s=client.app.state.store
+    jid,_=s.upsert_job({'company':'Example','title':'Engineering','status':'uncertain','submission_state':'pending'})
+    for i in range(4):
+        s.execute('INSERT INTO message(id,job_id,received_at) VALUES(?,?,?)',(str(i),jid if i<2 else None,i))
+    for mid in ('1','2','2'):
+        s.event('job_alert_import','Linked',jid,{'message_id':mid})
+    connects=[]
+    original=s.connect
+    def connect(immediate=False):
+        connects.append(immediate)
+        return original(immediate)
+    monkeypatch.setattr(s,'connect',connect)
+    detail=client.get('/api/jobs/'+jid).json()
+    assert detail['workflow_group']=='unconfirmed'
+    assert [m['id'] for m in detail['messages']]==['2','1','0']
+    assert connects==[False,False]  # Session validation, then the complete detail snapshot.
+    assert not s.one("SELECT * FROM company_slot WHERE job_id=?",(jid,))
+
+
+def test_pacing_preview_matches_policy_without_reserving_or_seeding_history(client):
+    from app import company_policy
+    s=client.app.state.store
+    s.set('preferences',{'company_daily_limit':1})
+    old,_=s.upsert_job({'company':'Example','title':'Other','url':'https://example.org/123','status':'applied','submission_state':'confirmed'})
+    s.event('submitting','Earlier submission',old)
+    cases=[]
+    for company,url,apply_url in [('Example','https://example.org/456',''),('Other','https://example.org/789','https://example.org/123'),('Third','https://example.org/987','')]:
+        jid,_=s.upsert_job({'company':company,'title':'Engineer','url':url,'apply_url':apply_url,'status':'matched'})
+        gate=client.get('/api/jobs/'+jid).json()['company_pacing']
+        cases.append((jid,gate))
+    assert not s.rows('SELECT * FROM company_slot')
+    assert [gate['allowed'] for _,gate in cases]==[False,False,True]
+    for jid,gate in cases:
+        assert company_policy.check(s,jid)==gate
+    with s.connect(True) as db:
+        company_policy.seed_history(s,connection=db)
+        assert db.total_changes==0

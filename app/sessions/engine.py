@@ -68,9 +68,10 @@ def tick(store):
             _pause(c,True)
             c.execute("UPDATE daily_batch SET reason='Daily limit reached' WHERE id=?",(batch['id'],))
         return
-    ready=store.rows(f"""SELECT j.id FROM job j WHERE j.id IN ({MEMBERS}) AND j.status IN ('matched','queued')
+    ready_query=f"""SELECT j.id FROM job j WHERE j.id IN ({MEMBERS}) AND j.status IN ('matched','queued')
         AND j.archived=0 AND j.submission_state='none' AND NOT EXISTS
-        (SELECT 1 FROM posting_check p WHERE p.job_id=j.id AND p.state IN ('pending','unknown','closed'))""")
+        (SELECT 1 FROM posting_check p WHERE p.job_id=j.id AND p.state IN ('pending','unknown','closed'))"""
+    ready=store.rows(ready_query)
     if ready and not all(item['ok'] for item in readiness(store)):
         with store.connect(True) as c:
             _pause(c,True)
@@ -85,7 +86,12 @@ def tick(store):
             return
         if c.execute(f"""SELECT 1 FROM research_run WHERE job_id IN ({MEMBERS}) AND state IN ('running','queued')""").fetchone() and store.get('research_browser_mode')=='research':
             return
-        _finish(c,batch,'Batch complete')
+        # An approval can join while the worker is dispatching the earlier list.
+        dispatched={row['id'] for row in ready}
+        if any(row['id'] not in dispatched for row in c.execute(ready_query)):
+            return
+        if c.execute("SELECT 1 FROM daily_batch WHERE id=? AND state='applying'",(batch['id'],)).fetchone():
+            _finish(c,batch,'Batch complete')
 
 
 def dashboard(store):

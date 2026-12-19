@@ -17,7 +17,7 @@ s.set('networking_installed',True);n.ensure(s,j)
 p,_=n.add_person(s,{'name':'Ada Example','company':'Example Co','role':'Hiring manager','url':'https://example.org/ada','sources':[{'url':'https://example.org/ada','quote':'Ada Example leads the team.'}]},j)
 s.execute("UPDATE networking_job SET state='held',held_at=? WHERE job_id=?",(now(),j))
 contact_email.save(s,p,{'address':'ada@example.org','source_url':'https://example.org/ada','quote':'Ada Example contact'})
-s.execute('INSERT INTO outreach_draft VALUES(?,?,?,?)',(p,j,'Hello Ada, I would like to discuss this role.',now()))
+s.execute('INSERT INTO outreach_draft VALUES(?,?,?,?)',(p,'conversation-v1:'+j,'Hi Ada, I’m curious about how you build your team. Would you be open to a short conversation about it?',now()))
 s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('call-message','call-thread','recruiter@example.org','Call with Example Recruiter','A short introductory call.',now(),j,'interview','{}',1))
 s.task('interview','Call with Example Recruiter','Discuss role',j,due=now()+86400,details={'message_id':'call-message'})
 from app.answers import save_clean
@@ -136,9 +136,12 @@ async function checkAnswers(page){
  await page.getByRole('button').filter({hasText:'Writing role'}).first().click();
  const waiting=page.waitForRequest(r=>r.url().endsWith('/answer-status'));
  await page.getByPlaceholder(/Write naturally/).fill('I built a website');
+ const acknowledged=page.waitForResponse(r=>r.url().endsWith('/answer')&&r.request().method()==='POST');
+ const start=Date.now();
  const posted=page.waitForRequest(r=>r.url().endsWith('/answer')&&r.method()==='POST');
  await page.getByRole('button',{name:'Answer and continue'}).click();
  const headers=(await posted).headers();
+ await acknowledged;expect(Date.now()-start).toBeLessThan(1500);
  await waiting;
  await expect(page.locator('.answer-preparing')).toBeVisible();
  await expect(page.locator('.answer-preparing .spin')).toHaveCount(0);
@@ -157,6 +160,12 @@ async function checkCorrespondence(page){
  await expect(page.getByRole('heading',{name:'Applications',exact:true})).toBeVisible();
  await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
  const role=page.getByRole('dialog',{name:'Example Co'});
+ await role.getByRole('button',{name:'Close',exact:true}).click();
+ await page.route('**/api/jobs/*',route=>route.fulfill({status:503,json:{detail:'Busy, try again'}}),{times:1});
+ await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
+ await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Busy, try again');
+ await page.getByRole('button',{name:'Retry',exact:true}).click();
+ await expect(role).toBeVisible();
  await expect(role.getByRole('button',{name:'Activity'})).toHaveCount(0);
  await role.getByRole('button',{name:'Messages',exact:true}).click();
  await role.getByRole('button',{name:/Call with Example Recruiter/}).click();

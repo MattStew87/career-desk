@@ -10,7 +10,15 @@ search. Stale actions fail. The normal authenticated session and CSRF controls a
 | approve | Accept a nonempty subset of the frozen ids in `jobs`. Expose those jobs to the normal pipeline. |
 | pause, resume | Stop or restart the active phase. No change to daily budgets or holds. |
 | finish | End a batch when workers are clear. No submissions from remaining jobs. |
-| continue, approve_review | Reopen one previously approved job by `job_id`. The latter explicitly accepts flagged concerns. |
+| continue | Resume a previously approved job by `job_id`. |
+| approve_review | Accept flags for one `job_id` or up to 40 distinct `jobs`. The list sends `reviewed`, a map from job ID to the version shown. |
+
+Applications → Review shows eligible roles from earlier approvals. Selections
+clear on a page, filter, sort or batch change. Validation and approval run
+in one transaction. If a selected job changed, none of the selection starts.
+Approved roles join an active application batch or start a continuation
+after the last batch finishes. Paused batches require an explicit resume.
+Daily budgets, referral holds and submission checks still apply.
 
 [The schema](schema.py) holds the one-open-batch constraint and the offline
 migration. [Session commands](__init__.py) register stable posting identities

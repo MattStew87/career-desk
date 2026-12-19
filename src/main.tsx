@@ -8,6 +8,8 @@ import {createRoot} from 'react-dom/client';
 import {Activity, ArrowUpRight, Bell, BriefcaseBusiness, Check, CheckCircle2, ChevronRight, Circle, Clock3, Download, ExternalLink, FileText, Inbox, LoaderCircle, LogOut, Menu, Image as ImageIcon, Plus, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Upload, X} from 'lucide-react';
 import './style.css';
 import './theme.css';
+import './review.css';
+import './people.css';
 import {UsageCharts} from './UsageCharts';
 import {BrowserView} from './BrowserView';
 import {EmployerPortals} from './EmployerPortals';
@@ -45,14 +47,31 @@ function App(){
   const [route,setRoute]=useState(location.hash.slice(1)||'today'),[job,setJob]=useState<string|null>(null),[message,setMessage]=useState<string|null>(null),[busy,setBusy]=useState(false),[mobile,setMobile]=useState(false);
   const scope=route.split('/')[0]==='messages'?'applications':route.startsWith('settings/')?route:route.split('/')[0];
   const stateRequest=useRef<AbortController|null>(null);
-  async function load(){stateRequest.current?.abort();const controller=new AbortController();stateRequest.current=controller;try{const next=await api('/state?'+new URLSearchParams({scope}),'GET',undefined,controller.signal);if(!controller.signal.aborted)setState(next)}catch(e){if(!controller.signal.aborted)setError((e as Error).message)}}
+  const currentScope=useRef(scope);
+  currentScope.current=scope;
+  async function load(){
+    stateRequest.current?.abort();
+    const controller=new AbortController();
+    stateRequest.current=controller;
+    const timer=setTimeout(()=>controller.abort(),10000);
+    try{
+      // A mutation can finish after the user has already changed sections.
+      const next=await api('/state?'+new URLSearchParams({scope:currentScope.current}),'GET',undefined,controller.signal);
+      if(!controller.signal.aborted)setState(next);
+    }catch(e){
+      if(stateRequest.current===controller)setError(controller.signal.aborted?'Dashboard refresh timed out.':(e as Error).message);
+    }finally{
+      clearTimeout(timer);
+      if(stateRequest.current===controller)stateRequest.current=null;
+    }
+  }
   useEffect(()=>{api('/auth/status').then(a=>{setAuth(a);csrf=a.csrf||''}).catch(e=>setError(e.message));const change=()=>{setRoute(location.hash.slice(1)||'today');setMobile(false)};window.addEventListener('hashchange',change);return()=>window.removeEventListener('hashchange',change)},[]);
-  useEffect(()=>{if(!auth?.authenticated)return;load();const refresh=()=>{if(!document.hidden)load()};const id=setInterval(refresh,scope==='today'&&state?.batch&&!state.preferences.paused?3000:12000);document.addEventListener('visibilitychange',refresh);return()=>{clearInterval(id);document.removeEventListener('visibilitychange',refresh);stateRequest.current?.abort()}},[auth?.authenticated,scope,state?.preferences.paused]);
+  useEffect(()=>{if(!auth?.authenticated)return;load();const refresh=()=>{if(!document.hidden&&!stateRequest.current)void load()};const id=setInterval(refresh,scope==='today'&&state?.batch&&!state.preferences.paused?3000:12000);document.addEventListener('visibilitychange',refresh);return()=>{clearInterval(id);document.removeEventListener('visibilitychange',refresh);stateRequest.current?.abort();stateRequest.current=null}},[auth?.authenticated,scope,state?.preferences.paused]);
   useEffect(()=>{if(!notice)return;const id=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(id)},[notice]);
   async function act(fn:()=>Promise<any>,success='Saved'){setBusy(true);setError('');try{const result=await fn();await load();if(success)setNotice(result?.message?result.message+(result.resume_at?' Resumes '+time(result.resume_at)+'.':''):success);return result}catch(e){setError((e as Error).message);return null}finally{setBusy(false)}}
   if(!auth)return <div className="loading"><LoaderCircle className="spin"/> Loading Career Desk{error&&<p>{error}</p>}</div>;
   if(!auth.authenticated)return <Login registered={auth.registered} onLogin={a=>{csrf=a.csrf;setAuth(a)}}/>;
-  if(!state)return <div className="loading"><LoaderCircle className="spin"/> Opening your desk{error&&<p>{error}</p>}</div>;
+  if(!state)return <div className="loading">{error?<><span role="alert">{error}</span><button className="subtle" onClick={()=>{setError('');void load()}}>Retry</button></>:<><LoaderCircle className="spin"/> Opening your desk</>}</div>;
   const section=['today','applications','people','settings'].includes(scope.split('/')[0])?scope.split('/')[0]:'today',missing=state.readiness.filter((x:Row)=>!x.ok);
   return <Feedback.Provider value={{error,notice,clear:()=>setError('')}}><div className="shell">
     {mobile&&<button className="nav-scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}<aside className={mobile?'sidebar open':'sidebar'}><a href="#today" className="brand"><span className="brand-mark">c<span>·</span></span><div>Career Desk<small>Your search, in motion.</small></div></a>
@@ -72,13 +91,13 @@ function App(){
       {section==='today'&&<><h1 className="sr-only">Today</h1>
         {missing.length>0&&<p className="helper">{missing.length} setup checks remain. <a href={'#settings/'+missing[0].section}>Review settings</a></p>}
         <Today state={state} openJob={setJob} act={act} busy={busy}/></>}
-      {section==='applications'&&<Jobs route={route} openJob={setJob} refreshKey={(state.activity[0]?.id||'')+JSON.stringify(state.groups)+JSON.stringify(state.worker.active)+state.capacity.evaluations} counts={state.groups}/>}
+      {section==='applications'&&<Jobs route={route} openJob={setJob} batch={state.batch} paused={state.preferences.paused} act={act} busy={busy} refreshKey={(state.activity[0]?.id||'')+JSON.stringify(state.groups)+JSON.stringify(state.worker.active)+state.capacity.evaluations} counts={state.groups}/>}
       {section==='people'&&<People key={route.startsWith('people/job/')?route.split('/').slice(0,3).join('/'):route.startsWith('people/history')?'history':'jobs'} route={route} state={state} api={api} act={act} openJob={setJob} ModalComponent={Modal}/>}
       {section==='settings'&&<Settings state={state} tab={route.split('/')[1]||'profile'} act={act} busy={busy}/>}
       </div>
     </main>
 
-    {job&&<JobDetail id={job} onClose={()=>setJob(null)} act={act} openMessage={setMessage}/>}
+    {job&&<JobDetail key={job} id={job} onClose={()=>setJob(null)} act={act} openMessage={setMessage}/>}
     {message&&<MessageView id={message} onClose={()=>setMessage(null)}/>}
   </div></Feedback.Provider>
 }
@@ -93,7 +112,7 @@ const groupStages=[{label:'Pipeline',groups:['unscored','scoring','review','find
 const groupOrder=groupStages.flatMap(stage=>stage.groups);
 const orderedGroups=(rows:Row[])=>{const groups=(rows||[]).filter(g=>!g.archived&&g.count>0);return groups.sort((a,b)=>groupOrder.indexOf(a.name)-groupOrder.indexOf(b.name))};
 const jobHint=(j:Row)=>['networking_hold','networking_saic'].includes(j.workflow_group)?'Waiting for you to release the referral hold':j.workflow_group==='finding_contacts'?'Contact research must finish before applying':j.evaluation?.message||(j.submission_state==='pending'&&j.workflow_group==='unconfirmed'?'Checking for a confirmation email':j.blocker||({saved:'Queue scoring to check this role',discovered:'Waiting for a fit check',review:'Waiting for your decision',matched:'Queued for the agent',queued:'Queued for the agent',applying:'Agent is completing the application',needs_you:'Waiting for your input',uncertain:'Agent investigation; no answer needed',applied:'Application received',interview:'Interview stage',assessment:'Assessment requested',offer:'Offer received',rejected:'Employer declined',withdrawn:'Withdrawn',skipped:'Not pursuing'} as Row)[j.status]);
-function GroupBadge({group,previousScore,status}:any){return <span className={'badge '+group}>{group==='scoring'&&typeof previousScore==='number'?'Re-scoring':group==='applied'&&['interview','assessment','offer'].includes(status)?pretty(status):groupLabels[group]||pretty(group)}</span>}
+function GroupBadge({group,previousScore,status,evaluation}:any){return <span className={'badge '+group}>{group==='scoring'&&evaluation?.state==='queued'?(typeof previousScore==='number'?'Re-score queued':'Scoring queued'):group==='scoring'&&typeof previousScore==='number'?'Re-scoring':group==='applied'&&['interview','assessment','offer'].includes(status)?pretty(status):groupLabels[group]||pretty(group)}</span>}
 
 const activityLabels:Record<string,string>={
   apply:'Applying',evaluate:'Grading',scan:'Finding jobs',import:'Importing jobs',
@@ -208,28 +227,79 @@ function Task({task:t,openJob,openMessage,act}:any){
   </div></article>
 }
 
-function Jobs({route,openJob,refreshKey,counts}:any){
-  const [jobs,setJobs]=useState<Row[]>([]),[q,setQ]=useState(''),[status,setStatus]=useState(groupOrder.includes(location.hash.split('/')[1])?location.hash.split('/')[1]:''),[sort,setSort]=useState('newest'),[error,setError]=useState(''),[loading,setLoading]=useState(true);
+function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
+  const [rows,setJobs]=useState<Row[]>([]),[q,setQ]=useState(''),[status,setStatus]=useState(groupOrder.includes(location.hash.split('/')[1])?location.hash.split('/')[1]:''),[sort,setSort]=useState('newest'),[error,setError]=useState(''),[fetching,setLoading]=useState(true);
   useEffect(()=>{const group=route.split('/')[1];setStatus(groupOrder.includes(group)?group:'')},[route]);
   const statusCounts=orderedGroups(counts);
-  const [search,setSearch]=useState(''),[page,setPage]=useState(0),[total,setTotal]=useState(0);
+  const [search,setSearch]=useState(''),[page,setPage]=useState(0),[rowCount,setTotal]=useState(0);
+  const key='/jobs?'+new URLSearchParams({q:search,group:status,archived:'false',sort,view:'summary',paged:'true',limit:'50',offset:String(page*50)});
+  const [loadedKey,setLoadedKey]=useState('');
+  const current=key===loadedKey;
+  const jobs=current?rows:[],total=current?rowCount:0,loading=!current||fetching;
+  const [chosen,setChosen]=useState<Record<string,number>>({});
+  useEffect(()=>setChosen({}),[q,status,sort,page,batch?.id,batch?.state,paused]);
+  const adding=batch?.state==='applying'&&!paused;
+  const eligible=status==='review'&&(adding||batch?.state==='finished')?jobs.filter(j=>j.review_version!=null):[];
+  const selected=eligible.filter(j=>chosen[j.id]===j.review_version);
+  const canSelect=eligible.length>0&&!loading&&!error&&q===search;
+  const selection=(rows:Row[])=>Object.fromEntries(rows.map(j=>[j.id,j.review_version]));
+  async function approveSelected(){
+    const result=await act(()=>api('/batches/approve_review','POST',{
+      id:batch.id,jobs:selected.map(j=>j.id),reviewed:selection(selected)
+    }),adding?'Added to the running batch':'Selected applications started');
+    if(result){
+      setChosen({});
+      listCache.current.clear();
+      if(selected.length===total)setStatus('');
+    }
+  }
+  const [retry,setRetry]=useState(0);
   const listCache=useRef(new Map<string,{items:Row[],total:number}>());
   useEffect(()=>{const timer=setTimeout(()=>setSearch(q),150);return()=>clearTimeout(timer)},[q]);
   useEffect(()=>{setPage(0)},[search,status,sort]);
   useEffect(()=>{
-    const controller=new AbortController(),key='/jobs?'+new URLSearchParams({q:search,group:status,archived:'false',sort,view:'summary',paged:'true',limit:'50',offset:String(page*50)});
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{
+      controller.abort();setLoading(false);setError('The application list took too long to load.');
+    },10000);
     const cached=listCache.current.get(key);setError('');
-    setJobs(cached?.items||[]);setTotal(cached?.total||0);setLoading(!cached);
+    setLoadedKey(key);setJobs(cached?.items||[]);setTotal(cached?.total||0);setLoading(!cached);
     api(key,'GET',undefined,controller.signal).then(result=>{
       if(controller.signal.aborted)return;
       listCache.current.set(key,result);
       if(listCache.current.size>12)listCache.current.delete(listCache.current.keys().next().value!);
+      if(page>0&&page*50>=result.total)setPage(Math.max(0,Math.ceil(result.total/50)-1));
       setJobs(result.items);setTotal(result.total);
-    }).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});
-    return()=>controller.abort();
-  },[search,status,sort,refreshKey,page]);
+    }).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{clearTimeout(timer);if(!controller.signal.aborted)setLoading(false)});
+    return()=>{clearTimeout(timer);controller.abort()};
+  },[search,status,sort,refreshKey,page,retry]);
   return <><h1 className="sr-only">Applications</h1>{statusCounts.length>0&&<div className="status-summary" role="group" aria-label="Application groups">{groupStages.map(stage=>{const items=statusCounts.filter((c:Row)=>stage.groups.includes(c.name));return items.length>0&&<div className="status-stage" key={stage.label}><span className="status-stage-label">{stage.label}</span><div className="status-stage-options">{items.map((c:Row)=><button key={c.name} className={status===c.name?'selected':''} data-status={c.name} aria-pressed={status===c.name} title={`Show ${groupLabels[c.name].toLowerCase()} jobs; click again to show all`} onClick={()=>setStatus(status===c.name?'':c.name)}><span>{groupLabels[c.name]}</span><strong>{c.count.toLocaleString()}</strong></button>)}</div></div>})}</div>}<div className="list-toolbar"><EmployerPortals api={api} Modal={Modal}/><a className="button subtle" href="/api/export?format=csv" download><Download size={16}/>Export</a><label className="search"><Search size={18}/><input aria-label="Search applications" placeholder="Search roles, companies, or notes" value={q} onChange={e=>setQ(e.target.value)}/></label><select aria-label="Sort applications" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="score">Highest score</option></select>{status&&<button className="subtle small" onClick={()=>setStatus('')}>Show all jobs</button>}</div>
-    {error&&<p className="inline-error">{error}</p>}<section className="panel job-list">{loading&&!jobs.length?<div className="loading small"><LoaderCircle className="spin"/>Loading applications</div>:!jobs.length?<Empty icon={BriefcaseBusiness} title={q||status?'No matching applications':'Your next opportunity starts here'}>{q||status?'Try another search or status.':<span>Jobs from your enabled discovery sources appear here.</span>}</Empty>:<><div className="job-list-head"><span>Role & company</span><span>Details</span><span>Status</span><span>Date</span></div>{jobs.map(j=><button key={j.id} className="job-row" onClick={()=>openJob(j.id)}><div className="job-company"><span className="company-avatar">{j.company.slice(0,1)||'?'}</span><div><strong>{j.title}</strong><span>{j.company||'Company not supplied'}</span></div></div><div className="job-meta"><span>{j.location||'Location not specified'}</span><small>{pay(j)}</small></div><div><GroupBadge group={j.workflow_group} previousScore={j.fit.score} status={j.status}/><small className="job-next">{jobHint(j)}</small>{j.fit.score!==undefined&&<small className="fit-score">{j.workflow_group==='scoring'?'Previous score: ':''}{j.fit.score}/100{j.workflow_group==='scoring'?'':' fit'}</small>}{['networking_hold','networking_saic','finding_contacts'].includes(j.workflow_group)&&<small className="fit-score">{['networking_hold','networking_saic'].includes(j.workflow_group)&&j.networking_reason?j.networking_reason:j.fit.networking?.score!==undefined?`${j.fit.networking.score}/100 networking`:'Networking score pending'}</small>}</div><small title={(j.applied_at?'Applied ':'Added ')+time(j.applied_at||j.created_at)}>{date(j.applied_at||j.created_at)}{j.source==='manual'&&<span className="manual-label">Added by you</span>}</small></button>)}</>}</section><div className="overview-links">{page>0&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n-1)}>Previous applications</button>}{(page+1)*50<total&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n+1)}>Next applications</button>}</div><p className="list-foot">{sort==='score'?'Highest score first':'Newest first'} · {total?`${page*50+1}–${page*50+jobs.length}`:'0'} of {total} jobs</p></>
+    {canSelect&&<section className="review-toolbar" aria-label="Review approvals">
+      <div><strong>{selected.length} selected</strong><p>Approving accepts the flags below. {adding?'Selected roles join your running batch.':'Regular limits and holds still apply.'}</p></div>
+      <button className="text-button" disabled={busy} onClick={()=>setChosen(selected.length?{}:selection(eligible.slice(0,40)))}>
+        {selected.length?'Clear selection':eligible.length>40?'Select first 40':'Select all on page'}
+      </button>
+      <button className="primary" disabled={busy||!selected.length} onClick={approveSelected}>
+        {adding?(selected.length?'Approve & add '+selected.length:'Approve & add'):(selected.length?'Approve '+selected.length+' & start':'Approve & start')}
+      </button>
+    </section>}
+    {status==='review'&&!adding&&batch&&['applying','searching','review'].includes(batch.state)&&
+      <p className="helper">{batch.state==='applying'?'Resume your paused batch':'Finish your current search'} on <a href="#today">Today</a> before approving flagged roles.</p>}
+    {error&&<p role="alert" className="inline-error">{error} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}<section className={canSelect?'panel job-list reviewing':'panel job-list'}>{loading&&!jobs.length?<div className="loading small"><LoaderCircle className="spin"/>Loading applications</div>:error&&!jobs.length?null:!jobs.length?<Empty icon={BriefcaseBusiness} title={q||status?'No matching applications':'Your next opportunity starts here'}>{q||status?'Try another search or status.':<span>Jobs from your enabled discovery sources appear here.</span>}</Empty>:<><div className="job-list-head"><span>Role & company</span><span>Details</span><span>Status</span><span>Date</span></div>
+    {jobs.map(j=>{
+      const row=<button key={j.id} className="job-row" onClick={()=>openJob(j.id)}><div className="job-company"><span className="company-avatar">{j.company.slice(0,1)||'?'}</span><div><strong>{j.title}</strong><span>{j.company||'Company not supplied'}</span></div></div><div className="job-meta"><span>{j.location||'Location not specified'}</span><small>{pay(j)}</small></div><div><GroupBadge group={j.workflow_group} previousScore={j.fit.score} evaluation={j.evaluation} status={j.status}/><small className="job-next">{jobHint(j)}</small>{j.fit.score!==undefined&&<small className="fit-score">{j.workflow_group==='scoring'?'Previous score: ':''}{j.fit.score}/100{j.workflow_group==='scoring'?'':' fit'}</small>}{['networking_hold','networking_saic','finding_contacts'].includes(j.workflow_group)&&<small className="fit-score">{j.workflow_group==='networking_saic'?j.networking_reason:j.fit.networking?.score!==undefined?`${j.fit.networking.score}/100 networking`:j.workflow_group==='networking_hold'?'No networking score':'Networking score pending'}</small>}{j.workflow_group==='networking_hold'&&j.networking_reason&&<small>{j.networking_reason}</small>}</div><small title={(j.applied_at?'Applied ':'Added ')+time(j.applied_at||j.created_at)}>{date(j.applied_at||j.created_at)}{j.source==='manual'&&<span className="manual-label">Added by you</span>}</small></button>;
+      if(!canSelect)return row;
+      const checked=selected.includes(j);
+      return <div className="review-entry" key={j.id}>
+        {j.review_version!=null&&<label>
+          <input type="checkbox" aria-label={'Select '+j.title+' at '+j.company} checked={checked}
+            disabled={busy||(!checked&&selected.length>=40)}
+            onChange={()=>setChosen(selection(checked?selected.filter(item=>item!==j):[...selected,j]))}/>
+        </label>}
+        {row}
+        {j.review_blockers&&<p>{j.review_blockers.join(' ')}</p>}
+      </div>
+    })}</>}</section><div className="overview-links">{page>0&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n-1)}>Previous applications</button>}{(page+1)*50<total&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n+1)}>Next applications</button>}</div><p className="list-foot">{sort==='score'?'Highest score first':'Newest first'} · {total?`${page*50+1}–${page*50+jobs.length}`:'0'} of {total} jobs</p></>
 }
 
 function JobForm({initial,onClose,onSave}:any){
@@ -248,21 +318,61 @@ function OutcomeSummary(){
   return <section className="detail-section"><h3>Application outcomes</h3><p className="helper">All-time results by source and role family. Cost includes attributable model calls, including unsuccessful work. Codex cost is an API-equivalent estimate.</p>{error&&<p className="inline-error">{error}</p>}<div className="outcome-table"><table><thead><tr><th>Source / family</th><th>Confirmed</th><th>Interview / assessment</th><th>Rejected</th><th>Cost / confirmed</th></tr></thead><tbody>{rows.map(r=><tr key={r.kind+r.name}><td>{r.name}</td><td>{r.confirmed}</td><td>{r.interviews}</td><td>{r.rejected}</td><td>{r.cost_per_confirmed===null?'—':'$'+r.cost_per_confirmed.toFixed(2)}{r.unpriced>0?' + unpriced calls':''}</td></tr>)}</tbody></table></div></section>
 }
 
-function ConfirmationOverride({onSave}:any){
-  const [evidence,setEvidence]=useState('');
-  return <details className="detail-section"><summary>Record outcome</summary><p>Use an explicit success or failure message. A missing email alone is inconclusive.</p><Field label="What confirms the outcome?"><textarea rows={2} value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder="Paste the receipt or explicit failure message."/></Field><div className="button-row"><button className="subtle" disabled={evidence.trim().length<10} onClick={()=>onSave('received',evidence)}>Confirmed received</button><button className="subtle" disabled={evidence.trim().length<10} onClick={()=>onSave('not_received',evidence)}>Confirmed failed</button></div></details>
+function ConfirmationOverride({onSave}:{onSave:(outcome:string,evidence:string)=>Promise<void>}){
+  const [evidence,setEvidence]=useState(''),[saving,setSaving]=useState(false);
+  const remaining=Math.max(0,10-Array.from(evidence.trim()).length);
+  async function record(outcome:string){
+    setSaving(true);
+    try{await onSave(outcome,evidence.trim())}finally{setSaving(false)}
+  }
+  return <details className="detail-section">
+    <summary>Record outcome</summary>
+    <Field label="What confirms the outcome?" hint={remaining?
+      (remaining===10?'Enter at least 10 characters.':remaining+' more '+(remaining===1?'character':'characters')+' needed.'):'Choose the outcome the employer confirmed.'}>
+      <textarea rows={2} value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder="Paste the receipt or explicit failure message."/>
+    </Field>
+    <div className="button-row">
+      <button className="subtle" disabled={!!remaining||saving} onClick={()=>record('received')}>Confirmed received</button>
+      <button className="subtle" disabled={!!remaining||saving} onClick={()=>record('not_received')}>Confirmed failed</button>
+    </div>
+    <small>A missing email alone doesn’t confirm failure.</small>
+  </details>
 }
 
 function JobDetail({id,onClose,act,openMessage}:any){
   const [job,setJob]=useState<Row|null>(null),[tab,setTab]=useState('details'),[editing,setEditing]=useState(false),[error,setError]=useState('');
-  async function load(){try{setJob(await api('/jobs/'+id))}catch(e){setError((e as Error).message)}}
-  useEffect(()=>{load();const t=setInterval(load,8000);return()=>clearInterval(t)},[id]);
+  const pending=useRef<AbortController|null>(null);
+  async function load(){
+    pending.current?.abort();
+    const controller=new AbortController();
+    pending.current=controller;
+    const timer=setTimeout(()=>controller.abort(),10000);
+    try{
+      const detail=await api('/jobs/'+id,'GET',undefined,controller.signal);
+      if(pending.current===controller){setJob(detail);setError('')}
+    }catch(e){
+      if(pending.current===controller)setError(controller.signal.aborted?'This application took too long to load.':(e as Error).message)
+    }finally{
+      clearTimeout(timer);
+      if(pending.current===controller)pending.current=null;
+    }
+  }
+  useEffect(()=>{
+    void load();
+    const refresh=()=>{if(!document.hidden&&!pending.current)void load()};
+    const t=setInterval(refresh,8000);
+    document.addEventListener('visibilitychange',refresh);
+    return()=>{clearInterval(t);document.removeEventListener('visibilitychange',refresh);pending.current?.abort();pending.current=null}
+  },[id]);
+  const [checking,setChecking]=useState(false);
   async function action(a:string,body?:Row){await act(()=>api('/jobs/'+id+'/'+a,'POST',body),({approve:'Application queued',evaluate:'Fit check queued',skip:'Job skipped',stop:'Application stopped',resume:'Application queued',reported:'Submission recorded. Watching for a receipt.'} as Row)[a]||'Saved');await load()}
   const screen=job?.progress?.receipt_image||job?.progress?.last_screen?.path;
   const issue=job?.workflow_group==='agent_issue';
   const manual=job?.daily&&(issue||job.reported_manually&&['unconfirmed','applied'].includes(job.workflow_group));
   const active=job&&['ready','applying','needs_input','agent_issue','unconfirmed'].includes(job.workflow_group);
-  return <><Modal title={job?.company||'Application'} onClose={onClose} wide>{!job?<div className="loading">{error||'Loading…'}</div>:<><div className="detail-title"><div><GroupBadge group={job.workflow_group} previousScore={job.fit.score} status={job.status}/><h2>{job.title}</h2><p>{job.location||'Location not specified'} · {pay(job)}</p></div>{!active&&<button className="subtle" onClick={()=>setEditing(true)}>Edit job</button>}</div><div className="detail-actions">{job.url&&<a href={job.url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Job posting</a>}
+  return <><Modal title={job?.company||'Application'} onClose={onClose} wide>
+    {error&&<div role="alert" className="banner error">{error}<button className="subtle" onClick={()=>{setError('');void load()}}>Retry</button></div>}
+    {!job?(!error&&<div role="status" className="loading small"><LoaderCircle size={18} className="spin"/>Opening application…</div>):<><div className="detail-title"><div><GroupBadge group={job.workflow_group} previousScore={job.fit.score} evaluation={job.evaluation} status={job.status}/><h2>{job.title}</h2><p>{job.location||'Location not specified'} · {pay(job)}</p></div>{!active&&<button className="subtle" onClick={()=>setEditing(true)}>Edit job</button>}</div><div className="detail-actions">{job.url&&<a href={job.url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Job posting</a>}
     {job.workflow_group==='agent_issue'&&job.apply_url&&job.apply_url!==job.url&&<a href={job.apply_url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Application form</a>}{!job.archived&&job.submission_state==='none'&&<>
     {job.daily&&job.can_continue&&job.previously_approved&&['matched','queued','review'].includes(job.status)&&
       <button className="primary" onClick={async()=>{await act(()=>api('/batches/'+(job.status==='review'?'approve_review':'continue'),'POST',{id:job.last_batch,job_id:id}),'Application resumed');await load()}}>
@@ -272,8 +382,11 @@ function JobDetail({id,onClose,act,openMessage}:any){
       <ManualOutcome reason={job.tasks.find((t:Row)=>t.kind==='browser')?.body} clicked={job.progress?.submit_clicks>0}
         report={()=>action('reported',{outcome:'pending'})}/>}
     {tab==='details'&&job.submission_state==='pending'&&<section className="receipt-status">
-      <div><div><strong>Awaiting confirmation</strong><p>Watching for a receipt. Resubmission is blocked.</p></div>
-        <button className="subtle" onClick={()=>action('check-confirmation')}>Check now</button></div>
+      <div><div><strong>Awaiting confirmation</strong><p>Checks the open form and inbox without resubmitting.</p></div>
+        <button className="subtle" disabled={checking} onClick={async()=>{
+          setChecking(true);
+          try{await action('check-confirmation')}finally{setChecking(false)}
+        }}>{checking?'Checking…':'Check now'}</button></div>
       <ConfirmationOverride onSave={(outcome:string,evidence:string)=>action('reconcile',{outcome,evidence})}/>
     </section>}
     {tab==='details'&&(job.recovery?.attempts>0||screen||issue||job.workflow_group==='unconfirmed')&&

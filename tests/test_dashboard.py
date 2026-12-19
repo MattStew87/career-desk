@@ -129,3 +129,33 @@ def test_telegram_mode_validation(client):
     assert client.put('/api/preferences',json={'telegram_mode':'daily'}).status_code==200
     assert client.get('/api/state').json()['preferences']['telegram_mode']=='daily'
     assert client.put('/api/preferences',json={'telegram_mode':'forever'}).status_code==400
+
+
+def test_usage_partial_weeks_keep_midnights_and_exclude_future_calls(store):
+    monday=datetime(2026,3,9,tzinfo=usage.TZ)
+    for offset in (-86400,-82800,-1,0,1):
+        record(store,monday.timestamp()+offset)
+    # The spring-forward Sunday is only 23 hours. Monday is included up to stamp.
+    weekly=usage.charts(store,days=2,bucket='week',stamp=monday.timestamp())
+    assert [(d['key'],d['calls']) for d in weekly['timeline']]==[('2026-03-02',2),('2026-03-09',1)]
+    assert len(usage.charts(store,days=366,stamp=monday.timestamp())['timeline'])==366
+
+
+def test_usage_prices_before_grouping_and_counts_unpriced_and_failed_calls(store):
+    job,_=store.upsert_job({'company':'Example','title':'Engineer','source':'example:1',
+                            'status':'applied','submission_state':'confirmed'})
+    stamp=datetime(2026,3,9,11,tzinfo=usage.TZ).timestamp()+0.0000004
+    for key,model,tokens in [('small','gpt-6-luna',10000),('long','gpt-6-luna',300000),
+                             ('stored','unknown',0),('unpriced','unknown',0)]:
+        store.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?)",
+                      (key,'api',model,'application',tokens,0,0,job,stamp))
+    store.execute("INSERT INTO usage_detail VALUES('stored',0,0,.5,'failed','{}')")
+    result=usage.charts(store,stamp=stamp)
+    for metrics in (result['total'],result['providers'][0],result['sections'][0],result['timeline'][-1]):
+        assert metrics['calls']==4 and metrics['failures']==1 and metrics['legacy_calls']==3
+        assert metrics['unpriced_calls']==1 and metrics['cost']==pytest.approx(.561)
+    groups=usage.outcomes(store)
+    assert {g['kind'] for g in groups}=={'source','family'}
+    for group in groups:
+        assert group['jobs']==group['confirmed']==group['unpriced']==1
+        assert group['cost_per_confirmed']==pytest.approx(.561)
