@@ -9,7 +9,14 @@ const server=spawn(path.join(root,'.venv/bin/python'),['-B','-c',`
 import sys,uvicorn
 from pathlib import Path
 from app.api import create_app
-from app import networking as n
+from app import networking as n, hunter
+async def account(key):
+ assert key=='fixture-value'
+async def finder(key,person):
+ assert key=='fixture-value' and person['name']=='Ada Example'
+ return {'address':'ada@example.org','quote':'Hunter · Inferred','source_url':hunter.FINDER}
+hunter.validate=account
+hunter.find=finder
 from app.store import now
 app=create_app(Path(sys.argv[1]),run_worker=False,bootstrap=False)
 s=app.state.store;s.set('networking_installed',True)
@@ -54,6 +61,20 @@ try{
  browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000}});await page.emulateMedia({reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(`http://127.0.0.1:${port}`);await page.getByLabel('Dashboard password').fill('networking-test-password');await page.getByLabel('Confirm password').fill('networking-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
+ await page.goto(`http://127.0.0.1:${port}/#settings/connections`);
+ const account=page.locator('details.account-row').filter({hasText:'Hunter.io'});
+ await account.locator('summary').click();
+ await page.setViewportSize({width:390,height:844});
+ const key=account.getByLabel('Hunter API key',{exact:true});
+ await expect(key).toHaveAttribute('type','password');
+ await key.fill('fixture-value');
+ await account.getByRole('button',{name:'Connect Hunter'}).click();
+ await expect(account.getByText(/Connected · Work email lookup/)).toBeVisible();
+ await expect(account.getByLabel('Replacement Hunter API key')).toHaveValue('');
+ await account.scrollIntoViewIfNeeded();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.screenshot({path:path.join(directory,'hunter-phone.png')});
+ await page.setViewportSize({width:1440,height:1000});
  await page.goto(`http://127.0.0.1:${port}/#settings/networking`);
  await expect(page.getByLabel('Contacts per job',{exact:true})).toHaveValue('5');
  await expect(page.getByLabel('Research pages per job',{exact:true})).toHaveValue('40');
@@ -80,6 +101,10 @@ try{
  await expect(page.getByRole('heading',{name:'Ada Example'})).toBeVisible();
  // The contact must scroll immediately while the long people list stays put.
  const contactPanel=page.getByRole('region',{name:'Contact: Ada Example'});
+ await contactPanel.getByRole('button',{name:'Find email with Hunter'}).click();
+ await expect(contactPanel.getByText('Hunter · Inferred · Valid mailbox')).toBeVisible();
+ await expect(contactPanel.getByRole('link',{name:'ada@example.org'})).toHaveAttribute('href','mailto:ada@example.org');
+ await expect(contactPanel.getByRole('link',{name:'View source',exact:true})).toHaveCount(0);
  await expect(contactPanel.getByLabel('Contact note')).toHaveCount(0);
  await expect(contactPanel.getByRole('link',{name:'View profile'})).toHaveAttribute('href',/linkedin.com\/in\/ada-example/);
  await contactPanel.getByText('Research sources',{exact:true}).click();
@@ -162,5 +187,11 @@ try{
  await page.getByRole('button',{name:/Booking confirmed/}).click();
  await expect(page.getByText('Call details',{exact:true})).toBeVisible();
  await expect(page.getByText('Calendar details')).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await page.reload();
+ await page.goto(`http://127.0.0.1:${port}/#settings/connections`);
+ await account.locator('summary').click();
+ await account.getByRole('button',{name:'Disconnect Hunter'}).click();
+ await expect(key).toBeVisible();
  expect(errors).toEqual([]);console.log(JSON.stringify({result:'passed',directory,checks:['job-only contacts','manual referral does not release hold','copy-only draft','explicit job release','paused application state preserved','mobile layout']}));
 }finally{await browser?.close();server.kill('SIGTERM')}

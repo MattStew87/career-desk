@@ -142,7 +142,7 @@ class Worker:
             await check(self.store,job_id)
         elif kind=='contact_email':
             from .contact_email import check
-            await check(self.store,payload['person_id'])
+            await check(self.store,payload['person_id'],public_checked=payload.get('public_checked',False))
         elif kind=='company_board':
             from .company_boards import discover
             await discover(self.store,payload['company'])

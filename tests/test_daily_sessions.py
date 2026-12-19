@@ -335,3 +335,35 @@ def test_new_evidence_does_not_regrade_frozen_reviews(store):
     knowledge.refresh_reviews(store,'Google Cloud Platform experience')
     assert not store.one("SELECT 1 FROM run WHERE kind='evaluate' AND job_id=?",(jid,))
     assert store.job(jid)['fit']['score']==81
+
+
+@pytest.mark.asyncio
+async def test_hunter_finishes_for_approved_contact_without_releasing_hold(client,monkeypatch):
+    from app import hunter, networking
+    s=client.app.state.store
+    setup(s)
+    s.set('networking_installed',True)
+    s.secret('hunter_key','temporary-test-value')
+    monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
+    find=AsyncMock(return_value=None)
+    monkeypatch.setattr(hunter,'find',find)
+    start(s)
+    jid=candidate(s,1,score=90)
+    s.update_job(jid,fit={**s.job(jid)['fit'],'networking':{'score':90,'essential_gap':False}})
+    tick(s)
+    approve(s,[jid])
+    networking.ensure(s,jid)
+    run=s.one("SELECT * FROM research_run WHERE job_id=?",(jid,))
+    networking.complete(s,run,[{'name':'Ada Example','company':'Example 1','url':'https://example.org/team/ada','email_contact':None}])
+    s.execute("UPDATE research_run SET state='done' WHERE job_id=?",(jid,))
+    tick(s)
+    assert dashboard(s)['state']=='applying'
+    check=s.claim(('contact_email',))
+    assert check and check['job_id']==jid
+    await client.app.state.worker.perform(check)
+    s.finish(check['id'])
+    tick(s)
+    find.assert_awaited_once()
+    assert dashboard(s)['state']=='finished'
+    assert dashboard(s)['items'][0]['stage']=='networking_hold'
+    assert not s.one("SELECT 1 FROM run WHERE kind='apply'")

@@ -14,6 +14,23 @@ and the short conversation request. An unsupported draft must not overwrite
 a valid one. Confirm history, job links and independent scrolling. The notes editor is gone.
 Existing notes stay in storage.
 
+## Work email
+
+Run `.venv/bin/python -m pytest tests/test_hunter.py tests/test_posting_boards_email.py tests/test_networking_api.py tests/test_networking.py tests/test_daily_sessions.py`.
+Use synthetic responses only. Verify that public hits skip Hunter, personal
+and mismatched addresses are excluded, opt-outs survive rediscovery and a
+concurrent public miss preserves a successful Hunter result. A provider
+failure should stop further calls during cooldown. Check that a session
+finishes after the contact lookup and the referral hold stays in place.
+
+In `node tests/networking-browser.mjs`, connect the fixture key at phone
+width and verify the password field clears. In People, run a single lookup.
+Check the inferred label, email link, absence of a fabricated source, and
+unchanged paused state. Disconnect and verify the setup control returns.
+Never enter a real API key in a test.
+
+## Directory and connections
+
 Filter already loaded contacts by name, company, role and status. Typing
 and clearing a filter must not fetch the list again. Switch jobs and verify
 the new list is scoped to the selected job.

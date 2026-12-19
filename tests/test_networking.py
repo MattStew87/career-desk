@@ -179,9 +179,13 @@ async def test_research_requires_observed_profile_evidence_before_holding_job(st
 def test_encoded_account_action_is_blocked(url):assert not allowed_request(url)
 
 @pytest.mark.asyncio
-async def test_saved_contact_is_rechecked_before_reuse(store):
+async def test_saved_contact_is_rechecked_before_reuse(store,monkeypatch):
+ from app import contact_email
  jid=job(store);n.ensure(store,jid);run=store.one('SELECT * FROM research_run')
  contact=person();pid,_=n.add_person(store,contact,job_id=jid)
+ contact_email.save(store,pid,None,'opt_out')
+ email_lookup=AsyncMock(return_value=None)
+ monkeypatch.setattr(contact_email,'lookup',email_lookup)
  store.execute("UPDATE person SET notes='Keep my conversation note' WHERE id=?",(pid,))
  quote='Ada Example leads the AI team at Example.';reads=[]
  async def call(action,**kwargs):
@@ -192,6 +196,7 @@ async def test_saved_contact_is_rechecked_before_reuse(store):
  ai=SimpleNamespace(decide=AsyncMock(return_value={'contacts':[contact]}))
  await Research(store,ai,Telegram(store),SimpleNamespace(call=call)).perform(run)
  assert contact['url'] in reads
+ email_lookup.assert_not_awaited()
  assert store.one('SELECT state FROM networking_job')['state']=='held'
  assert store.one('SELECT count(*) n FROM person')['n']==1
  assert store.one('SELECT notes FROM person')['notes']=='Keep my conversation note'

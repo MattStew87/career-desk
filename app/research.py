@@ -252,8 +252,11 @@ class Research:
             # must not discard a valid networking contact.
             from .contact_email import lookup
             for contact in valid[:s.job_people]:
+                if self.store.one("""SELECT 1 FROM person p JOIN contact_email e ON p.id=e.person_id
+                         WHERE p.url=? AND (e.state='opt_out' OR e.next_check>?)""",
+                         (n.profile_url(contact['url']),now())):continue
                 try:contact['email_contact']=await asyncio.wait_for(lookup(contact,read),20)
-                except Exception:pass
+                except Exception:contact['email_contact']=None
             return valid[:s.job_people]
         started=now()
         try:

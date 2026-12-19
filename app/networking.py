@@ -183,14 +183,18 @@ def people(store,group=None,job_id=None,*,person_id=None,compact=False):
     if group=='jobs':rows.sort(key=lambda p:min((j['priority'] or 6 for j in p['jobs']),default=6))
     return rows
 
-def add_person(store,data,job_id=None):
-    if not job_id or not store.job(job_id):raise ValueError('Choose an existing job')
-    url=canonical_url(str(data.get('url','')))
+def profile_url(raw):
+    url=canonical_url(str(raw))
     if not url:raise ValueError('A public profile or biography link is required')
     p=urlsplit(url)
     if p.hostname.endswith('linkedin.com'):
         if p.hostname not in ('linkedin.com','www.linkedin.com') or not p.path.startswith('/in/'):raise ValueError('Use the LinkedIn profile link')
         url='https://www.linkedin.com'+p.path.rstrip('/')
+    return url
+
+def add_person(store,data,job_id=None):
+    if not job_id or not store.job(job_id):raise ValueError('Choose an existing job')
+    url=profile_url(data.get('url',''))
     name=str(data.get('name','')).strip()[:200]
     if not name:raise ValueError('Enter a name')
     sources=data.get('sources',[])
@@ -263,6 +267,8 @@ def complete(store,run,contacts):
         if contact.get('email_contact'):
             from .contact_email import save
             save(store,pid,contact['email_contact'])
+        elif 'email_contact' in contact and store.secret('hunter_key') and not store.get('preferences',{}).get('paused',True):
+            store.enqueue('contact_email',job['id'],{'person_id':pid,'public_checked':True},priority=25)
         priority=contact.get('priority')
         if type(priority) is int and 1<=priority<=5:
             if job:store.execute('UPDATE job_person SET priority=?,reason=? WHERE job_id=? AND person_id=?',(priority,contact.get('reason','')[:1500],job['id'],pid))

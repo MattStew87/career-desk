@@ -17,6 +17,20 @@ persistent lanes and respects pause, provider and application batch controls.
    Only source-backed education influences alumni priority. [outreach.py](outreach.py)
    prepares copy-only invitations based on verified work and keeps earlier drafts
    separate. It has no delivery function.
+   [Contact email](contact_email.py) looks for a named work address first.
+   [Hunter](hunter.py) is an optional fallback. Connect a key in Settings →
+   Connections → Hunter.io. The API validates it against the account endpoint
+   before placing it in the encrypted vault. The dashboard never returns it.
+   Disconnecting removes the key and retains prior results.
+
+   New contacts without a public address can use Hunter during the approved
+   session. People also offers one explicit lookup for an existing job
+   contact while paused. A lookup shares the contact's name and employer and
+   may use a credit. Only valid work mailboxes matching the name and employer
+   are retained. Inferred addresses carry a separate label. A valid mailbox
+   does not prove who reads it. A miss waits 30 days, an opt-out stops lookup,
+   and provider failures pause Hunter independently of other work.
+
    [browser.py](browser.py) checks eligibility before actions and reserves a final
    submission separately from recording a receipt.
 4. [workflow.py](workflow.py) validates answers. [Answer search](answer_search/README.md)

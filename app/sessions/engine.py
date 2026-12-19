@@ -84,7 +84,7 @@ def tick(store):
             store.enqueue('apply',row['id'])
     with store.connect(True) as c:
         if c.execute(f"""SELECT 1 FROM run WHERE job_id IN ({MEMBERS}) AND state IN ('running','queued')
-                   AND kind IN ('answer','apply','network_score','evaluate')""").fetchone():
+                   AND kind IN ('answer','apply','network_score','evaluate','contact_email')""").fetchone():
             return
         if c.execute(f"""SELECT 1 FROM research_run WHERE job_id IN ({MEMBERS}) AND state IN ('running','queued')""").fetchone() and store.get('research_browser_mode')=='research':
             return

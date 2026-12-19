@@ -803,6 +803,36 @@ function ResumeSettings({state,act,busy}:any){
   </>
 }
 
+function HunterConnection({connection,act,busy}:any){
+  const [key,setKey]=useState('');
+  const {connected,error}=connection;
+  return <details className="account-row" onToggle={e=>{if(!e.currentTarget.open)setKey('')}}>
+    <summary>
+      <Search className="setting-glyph" aria-hidden/>
+      <span className="setting-text"><strong>Hunter.io</strong><small>{error?'Needs attention':connected?'Connected · Work email lookup':'Find work emails for job contacts'}</small></span>
+      <span className="account-action">{connected?'Manage':'Connect'}<ChevronRight size={16}/></span>
+    </summary>
+    <form className="connection" onSubmit={async e=>{
+      e.preventDefault();
+      if(!key.trim()||busy)return;
+      const value=key.trim();
+      setKey('');
+      await act(()=>api('/connections/hunter','POST',{key:value}),'Hunter connected');
+    }}>
+      {error&&<p className="inline-error">{error}</p>}
+      <p className="helper">If public search misses a work email, Career Desk shares the contact’s name and employer with Hunter. Matches can use Hunter credits. No emails are sent.</p>
+      <Field label={connected?'Replacement Hunter API key':'Hunter API key'}>
+        <input type="password" autoComplete="off" spellCheck={false} value={key} maxLength={256} onChange={e=>setKey(e.target.value)}/>
+      </Field>
+      <div className="button-row">
+        <button className="subtle" disabled={busy||!key.trim()}>{connected?'Update key':'Connect Hunter'}</button>
+        {connected?<button type="button" className="text-button muted" disabled={busy} onClick={()=>{setKey('');act(()=>api('/connections/hunter','DELETE'),'Hunter disconnected')}}>Disconnect Hunter</button>
+          :<a className="text-link" href="https://hunter.io/users/sign_up?from=api" target="_blank" rel="noreferrer">Get a key <ExternalLink size={13}/></a>}
+      </div>
+    </form>
+  </details>
+}
+
 function Connections({state,act,busy}:any){
   const [key,setKey]=useState(''),[token,setToken]=useState(''),[pair,setPair]=useState(''),[login,setLogin]=useState<Row|null>(null),[prefs,setPrefs]=useState<Row>(state.preferences),[apiModels,setApiModels]=useState<Row[]>([]),[codexModels,setCodexModels]=useState<Row[]>([]),[load,setLoad]=useState(false);
   const c=state.connections;
@@ -828,6 +858,7 @@ function Connections({state,act,busy}:any){
         </summary>
         <div className="connection"><p className="helper">Create a bot with <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a>, then paste its token here.</p><div className="inline-form"><Field label="Bot token"><input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)}/></Field><button className="subtle" disabled={!token||busy} onClick={async()=>{const r=await act(()=>api('/connections/telegram','POST',{token}),'');if(r){setPair(r.url);setToken('')}}}>Connect bot</button></div>{pair&&<p>Open <a href={pair} target="_blank" rel="noreferrer">your bot in Telegram</a> and press Start. Then send a test below.</p>}<button className="subtle notification-test" disabled={busy||!c.telegram.connected} onClick={()=>act(()=>api('/connections/telegram/test','POST'),'Test notification sent')}>Send test notification</button>{c.telegram.error&&<p className="inline-error">{c.telegram.error}</p>}{c.telegram.connected&&<><Field label="Telegram notifications"><select value={!state.preferences.telegram_enabled?'off':state.preferences.telegram_mode||'alerts'} disabled={busy} onChange={e=>act(()=>api('/preferences','PUT',{telegram_enabled:e.target.value!=='off',...(e.target.value!=='off'?{telegram_mode:e.target.value,telegram_digest:true}:{})}),'Telegram frequency saved')}><option value="daily">Daily summary only · 6 PM Boston</option><option value="alerts">Task alerts + daily summary</option><option value="off">Off</option></select></Field><p className="helper">Daily mode sends one summary, including replies and applications needing attention. Individual task alerts are silenced.</p></>}</div>
       </details>
+      <HunterConnection connection={c.hunter} act={act} busy={busy}/>
     </section>
     <section className="settings-card">
       <h2>AI accounts</h2>

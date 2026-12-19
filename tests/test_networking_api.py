@@ -244,3 +244,118 @@ def test_weak_message_does_not_trigger_more_searches_or_appear_as_a_draft(client
   response=client.post('/api/people/'+pid+'/draft',json={'job_id':jid,'refresh':True}).json()
   assert not response['text'] and response['notice']
  assert read.await_count==1
+
+
+def test_hunter_connection_uses_vault_and_never_starts_work(client,monkeypatch):
+ from app import hunter
+ s=client.app.state.store
+ s.set('preferences',{'paused':True})
+ url='/api/connections/hunter'
+ key='temporary-test-value'
+ validate=AsyncMock()
+ monkeypatch.setattr(hunter,'validate',validate)
+ assert client.post(url,json={'key':' '}).status_code==400
+ validate.assert_not_called()
+ assert client.post(url,json={'key':key}).json()=={'ok':True}
+ validate.assert_awaited_once_with(key)
+ state=client.get('/api/state')
+ assert state.json()['connections']['hunter']=={'connected':True,'error':''}
+ assert key not in state.text and key not in str(s.rows('SELECT * FROM secret'))
+ validate.side_effect=hunter.HunterError('auth')
+ failed=client.post(url,json={'key':'bad-example'})
+ assert failed.status_code==400 and 'bad-example' not in failed.text
+ assert s.secret('hunter_key')==key
+ assert client.delete(url).status_code==200
+ assert not s.secret('hunter_key')
+ assert s.get('preferences')['paused'] and not s.rows('SELECT * FROM run')
+
+
+@pytest.fixture
+def contact(client):
+ s=client.app.state.store
+ s.set('preferences',{'paused':False})
+ s.secret('hunter_key','fixture-value')
+ jid,_=s.upsert_job({'company':'Example','title':'AI Engineer','status':'matched'})
+ s.update_job(jid,fit={'decision':'match','score':90,'networking':{'score':85}})
+ n.ensure(s,jid)
+ n.complete(s,s.one('SELECT * FROM research_run'),[{
+     'name':'Ada Example','company':'Example','url':'https://example.org/ada','email_contact':None}])
+ return s,s.one('SELECT id FROM person')['id']
+
+
+@pytest.mark.asyncio
+async def test_new_contact_fallback_keeps_hold_and_deduplicates(client,contact,monkeypatch):
+ from app import hunter, contact_email
+ s,pid=contact
+ result={'address':'ada@example.org','source_url':hunter.FINDER,'quote':'Hunter · Inferred'}
+ find=AsyncMock(return_value=result)
+ monkeypatch.setattr(hunter,'find',find)
+ run=s.claim(('contact_email',))
+ assert run and run['job_id']
+ await client.app.state.worker.perform(run)
+ s.finish(run['id'])
+ await contact_email.find_with_hunter(s,pid,manual=True)
+ find.assert_awaited_once()
+ assert find.await_args.args[1]['id']==pid
+ assert s.one('SELECT state FROM networking_job')['state']=='held'
+ assert not s.one("SELECT * FROM run WHERE kind='apply'")
+ assert s.one('SELECT address,quote,source_url FROM contact_email')==result
+
+
+@pytest.mark.asyncio
+async def test_public_address_first_and_no_hunter_while_paused(contact,monkeypatch):
+ from app import hunter, contact_email
+ s,pid=contact
+ find=AsyncMock(return_value=None)
+ monkeypatch.setattr(hunter,'find',find)
+ s.set('preferences',{'paused':True})
+ assert not s.claim(('contact_email',))
+ await contact_email.find_with_hunter(s,pid)
+ find.assert_not_awaited()
+ s.set('preferences',{'paused':False})
+ read=AsyncMock(return_value={'url':'https://example.org/ada','text':'Ada Example at Example ada@example.org'})
+ await contact_email.check(s,pid,read)
+ await contact_email.find_with_hunter(s,pid)
+ assert s.one('SELECT address FROM contact_email')['address']=='ada@example.org'
+ find.assert_not_awaited()
+
+
+@pytest.mark.parametrize('failure',['auth','quota','rate','temporary','opt_out',None])
+def test_hunter_stops_without_repeated_requests(client,contact,monkeypatch,failure):
+ from app import hunter
+ s,pid=contact
+ find=AsyncMock(return_value=None,side_effect=hunter.HunterError(failure) if failure else None)
+ monkeypatch.setattr(hunter,'find',find)
+ path=f'/api/people/{pid}/hunter'
+ assert client.post(path).status_code==(400 if failure else 200)
+ client.post(path)
+ find.assert_awaited_once()
+ state=client.get('/api/state').json()['connections']['hunter']
+ assert bool(state['error'])==(failure not in (None,'opt_out'))
+ if failure in (None,'opt_out'):
+  assert s.one('SELECT state FROM contact_email')['state']==(failure or 'hunter_miss')
+ assert s.one('SELECT state FROM networking_job')['state']=='held'
+
+
+@pytest.mark.asyncio
+async def test_hunter_discards_result_after_disconnect(contact,monkeypatch):
+ from app import hunter, contact_email
+ s,pid=contact
+ async def disconnect(key,person):
+  s.secret('hunter_key',delete=True)
+  return {'address':'ada@example.org','source_url':hunter.FINDER,'quote':'Hunter · Inferred'}
+ monkeypatch.setattr(hunter,'find',disconnect)
+ await contact_email.find_with_hunter(s,pid)
+ assert not s.one('SELECT * FROM contact_email')
+
+
+@pytest.mark.asyncio
+async def test_public_miss_does_not_discard_concurrent_hunter_match(contact,monkeypatch):
+ from app import hunter, contact_email
+ s,pid=contact
+ async def finish_public_search(key,person):
+  contact_email.save(s,pid,None,'not_found')
+  return {'address':'ada@example.org','source_url':hunter.FINDER,'quote':'Hunter · Inferred'}
+ monkeypatch.setattr(hunter,'find',finish_public_search)
+ await contact_email.find_with_hunter(s,pid)
+ assert s.one('SELECT address FROM contact_email')['address']=='ada@example.org'

@@ -89,11 +89,13 @@ export function People({state,api,act,openJob,route='people'}:any){
   {selected&&<section ref={detail} tabIndex={-1} className="panel person-detail" aria-label={'Contact: '+selected.name}>
    <div className="person-heading"><div><h2>{selected.name}</h2><p>{[selected.role,selected.company].filter(Boolean).join(' · ')}</p></div><a className="icon" href={'#'+base} aria-label="Close contact"><X size={18}/></a></div>
    <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><label className={"conversation-stage "+selected.status}><span className="sr-only">Conversation status</span><span className="stage-dot" aria-hidden="true"/><select aria-label="Conversation status" value={selected.status} disabled={busy} onChange={e=>change(()=>api('/people/'+selected.id,'PATCH',{status:e.target.value}))}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><ChevronDown className="stage-chevron" size={14} aria-hidden="true"/></label></div>
-   {selected.email_contact?.state==='found'&&<section className="person-email" aria-label="Professional email">
-    <a href={'mailto:'+selected.email_contact.address}>{selected.email_contact.address}</a>
-    <a href={selected.email_contact.source_url} target="_blank" rel="noreferrer">View source <ArrowUpRight size={14}/></a>
-    <small>Published address · Delivery unverified</small>
-   </section>}
+   {selected.email_contact?.state==='found'?<WorkEmail email={selected.email_contact}/>:
+    group==='jobs'&&selected.status!=='closed'&&state.connections.hunter.connected&&selected.email_contact?.state!=='opt_out'&&
+    <section className="person-email" aria-label="Work email lookup">
+     {selected.email_contact?.state==='hunter_miss'?<small>No verified work email found.</small>:
+      state.connections.hunter.error?<a href="#settings/connections">Check Hunter connection</a>:
+      <><button className="subtle" disabled={busy} onClick={()=>change(()=>api('/people/'+selected.id+'/hunter','POST'),'')}>Find email with Hunter</button><small>May use a credit</small></>}
+    </section>}
    {group==='jobs'&&selected.jobs.length>1&&<label>Writing about<select aria-label="Draft for job" value={draftJob||''} onChange={e=>{setLink(e.target.value)}}>{selected.jobs.map((j:any)=><option key={j.id} value={j.id}>{j.company} · {j.title}</option>)}</select></label>}
    {draftJob&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
    {selected.jobs.length>0&&<section className="person-linked-jobs" aria-label="Linked jobs"><h3>Linked applications</h3>{selected.jobs.map((j:any)=><div key={j.id}><button className="text-button" onClick={()=>openJob?.(j.id)}>{j.company} · {j.title}<ArrowUpRight size={14}/></button>{j.referral&&<p className="referral-note">Referral recorded: {j.referral}</p>}</div>)}</section>}
@@ -105,9 +107,20 @@ export function People({state,api,act,openJob,route='people'}:any){
     {school&&<small>{school} · Education listed</small>}
    </details>}
    <details className="person-sources"><summary>Research sources</summary>
-    {selected.email_contact?.state!=='found'&&<p className="helper">{selected.email_contact?.state==='not_found'?'No public professional email found.':selected.email_contact?.state==='retry'?'Email lookup will retry.':'Email lookup pending.'}</p>}
+    {selected.email_contact?.state==='opt_out'&&<p className="helper">This contact opted out of email lookup.</p>}
+    {selected.email_contact?.state==='not_found'&&<p className="helper">No public professional email found.</p>}
+    {selected.email_contact?.state==='retry'&&<p className="helper">Email lookup will retry.</p>}
     {selected.sources.map((s:any,i:number)=><blockquote key={i}><a href={s.url} target="_blank" rel="noreferrer">Source · {s.checked_at?new Date(s.checked_at*1000).toLocaleDateString():'Added by you'}</a>{s.quote&&<p>{s.quote}</p>}{s.school_evidence&&<p>{s.school_evidence}</p>}</blockquote>)}</details>
   </section>}
   </div>
  </div>
+}
+
+function WorkEmail({email}:{email:{address:string;source_url:string;quote:string}}){
+ const hunter=email.quote==='Hunter · Inferred'||email.quote==='Hunter · Public';
+ return <section className="person-email" aria-label="Professional email">
+  <a href={'mailto:'+email.address}>{email.address}</a>
+  {email.source_url!=='https://hunter.io/email-finder'&&<a href={email.source_url} target="_blank" rel="noreferrer">View source <ArrowUpRight size={14}/></a>}
+  <small>{hunter?email.quote+' · Valid mailbox':'Published address · Delivery unverified'}</small>
+ </section>
 }

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import sessions
+from . import contact_email, sessions
 from .sessions.engine import dashboard
 from . import networking, discovery, documents, workflow, intake, models, knowledge, clarification, usage, recovery, matching, company_policy
 from .browser import BrowserRunner
@@ -233,7 +233,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 'reader_checks':[json.loads(r['value']) for r in store.rows("SELECT value FROM setting WHERE key LIKE 'reader_attempt:%'")] if sources else [],
                 'company_board_checks':store.get('company_board_checks',{}) if scope=='full' else {},
                 'discovery_health':{'hn_checked_at':store.get('hn_checked_at'),'hn_error':store.get('hn_discovery_error'),'sec_error':store.get('sec_discovery_error')},
-                'connections':{'gmail':{'connected':bool(store.secret('gmail_tokens')),'email':store.get('gmail_email'),'client_configured':bool(store.secret('gmail_client')),'last_sync':store.get('gmail_synced'),'error':store.get('gmail_error'),'organization':gmail.organization_status()},'api':{'connected':bool(store.secret('openai_key'))},'codex':{'connected':store.get('codex_connected',False),'account':store.get('codex_account'),'limits':store.get('codex_limits'),'login':store.get('codex_login_result')},'telegram':{'connected':bool(store.get('telegram_chat')),'bot':store.get('telegram_bot'),'error':store.get('telegram_error')}},
+                'connections':{'hunter':contact_email.hunter_status(store),
+                    'gmail':{'connected':bool(store.secret('gmail_tokens')),'email':store.get('gmail_email'),'client_configured':bool(store.secret('gmail_client')),'last_sync':store.get('gmail_synced'),'error':store.get('gmail_error'),'organization':gmail.organization_status()},'api':{'connected':bool(store.secret('openai_key'))},'codex':{'connected':store.get('codex_connected',False),'account':store.get('codex_account'),'limits':store.get('codex_limits'),'login':store.get('codex_login_result')},'telegram':{'connected':bool(store.get('telegram_chat')),'bot':store.get('telegram_bot'),'error':store.get('telegram_error')}},
                 'worker':{'active':store.get('worker_active'),'lanes':store.get('worker_lanes',[]),'heartbeat':store.get('worker_heartbeat'),'error':store.get('worker_error'),'inbox_watch_until':store.get('submission_mail_watch_until',0),'remaining_today':worker.daily_remaining(),'queued':store.one("SELECT count(*) n FROM run WHERE state='queued'")['n']},
                 'model_catalog':models.CATALOG,'price_date':models.PRICE_DATE,'model_sections':models.GROUPS,'recommended_routes':models.recommended_routes(),
                 'activity':store.rows('SELECT e.id,e.job_id,e.kind,e.text,e.created_at,j.company,j.title role FROM event e LEFT JOIN job j ON j.id=e.job_id ORDER BY e.created_at DESC LIMIT 40')}
@@ -657,6 +658,20 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if not path.is_file(): raise HTTPException(404)
         return FileResponse(path,media_type='image/png')
 
+    @app.post('/api/connections/hunter')
+    async def connect_hunter(body:dict):
+        from . import hunter
+        key=body.get('key')
+        if not isinstance(key,str) or not key.strip() or len(key)>256:
+            raise ValueError('Enter a Hunter API key')
+        try:
+            await hunter.validate(key.strip())
+        except hunter.HunterError as exc:
+            raise ValueError(contact_email.HUNTER_ERRORS[exc.code]) from None
+        store.secret('hunter_key',key.strip())
+        store.set('hunter_block',{})
+        return {'ok':True}
+
     @app.post('/api/connections/api')
     async def api_key(body:dict):
         key=str(body.get('key','')).strip()
@@ -735,6 +750,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
     @app.delete('/api/connections/{provider}')
     async def disconnect(provider:str):
         if provider=='api': store.secret('openai_key',delete=True)
+        elif provider=='hunter':
+            store.secret('hunter_key',delete=True)
+            store.set('hunter_block',{})
         elif provider=='gmail': store.secret('gmail_tokens',delete=True);store.set('gmail_email',None)
         elif provider=='telegram': store.secret('telegram_token',delete=True);store.set('telegram_chat',None)
         else: raise ValueError('Disconnect Codex from its own account settings on Pine')
