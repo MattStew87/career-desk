@@ -1,8 +1,10 @@
+import {pay, type PublishedPay} from './pay';
 import {useState} from 'react';
 import {ArrowRight, Check, ChevronRight, ExternalLink, Pause, Play, ScanSearch, Search} from 'lucide-react';
 import './daily.css';
 
-type Item = {
+type Item = PublishedPay & {
+  pay_band?:string;
   id:string; title:string; company:string; location:string; score:number; bonus:number;
   summary:string; status:string; date_source:string; date:number; url:string; stage:string;
 };
@@ -64,13 +66,16 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
           onChange={e=>setRemoved(e.target.checked?removed.filter(id=>id!==j.id):[...removed,j.id])}/>
         <details className="daily-match">
           <summary>
-            <span><strong>{j.title}</strong><small>{[j.company,j.location].filter(Boolean).join(' · ')}</small>
-              {j.status==='review'&&<small className="daily-flag">Needs review</small>}</span>
+            <span><strong>{j.title}</strong><small>{[j.company,j.location,pay(j)].filter(Boolean).join(' · ')}</small>
+              {(j.status==='review'||j.pay_band==='selective')&&<small className="daily-flag">Needs review</small>}</span>
             <span className="daily-rank">{j.score} <small>fit</small></span>
             <ChevronRight aria-hidden size={18}/><span className="sr-only">Match details</span>
           </summary>
           <div className="daily-evidence">
             <p>{j.summary}</p>
+            {j.pay_band==='above_target'&&<small>Published maximum above target</small>}
+            {j.pay_band==='target'&&<small>Published maximum in target range</small>}
+            {j.pay_band==='selective'&&<p>Consider only for exceptional fit, benefits, flexibility or growth.</p>}
             <small>{j.date_source} {shortDate(j.date)} · +{j.bonus.toFixed(1)} freshness</small>
             {j.url&&<a href={j.url} target="_blank" rel="noreferrer">View posting <ExternalLink size={13}/></a>}
           </div>

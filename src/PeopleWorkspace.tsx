@@ -85,7 +85,6 @@ export function People({state,api,act,openJob,route='people'}:any){
 
    <details className="person-sources"><summary>Research sources</summary>{selected.sources.map((s:any,i:number)=><blockquote key={i}><a href={s.url} target="_blank" rel="noreferrer">Source · {s.checked_at?new Date(s.checked_at*1000).toLocaleDateString():'Added by you'}</a>{s.quote&&<p>{s.quote}</p>}{s.school_evidence&&<p>{s.school_evidence}</p>}</blockquote>)}</details>
   </section>}
-  {!selected&&!loading&&!detailError&&visible.length>0&&<div className="people-placeholder"><h3>Choose a contact</h3><p>See why they’re relevant, get a personal message draft, and track the conversation.</p></div>}
   </div>
  </div>
 }

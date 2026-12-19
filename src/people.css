@@ -1,4 +1,3 @@
-/* Keep the directory quiet and reserve the largest area for the conversation. */
 .people-workspace .people-filters {grid-template-columns:minmax(0,1fr) minmax(170px,30%);gap:14px;align-items:end}
 .people-workspace .people-filters :is(input,select) {margin:0;height:42px}
 .people-workspace .person-card {
@@ -22,6 +21,10 @@
 .person-detail .outreach-heading h3 {color:var(--ink)}
 .person-detail .outreach-draft textarea {width:100%;background:var(--surface);border-color:var(--line);field-sizing:content;min-height:9em;max-height:24em;line-height:1.55}
 @media(min-width:901px) {
+  .people-workspace:not(.viewing-person) .people-layout {grid-template-columns:minmax(0,1fr)}
+  .people-workspace:not(.viewing-person) .person-card {grid-template-columns: minmax(0,2fr) minmax(0,3fr) auto;align-items:center;gap:18px}
+  .people-workspace:not(.viewing-person) .person-card>span {overflow-wrap:anywhere}
+  .people-workspace:not(.viewing-person) .contact-footer {margin:0}
   .people-workspace .people-layout {grid-template-columns:minmax(255px,32%) minmax(0,1fr);gap:18px}
 }
 @media(max-width:900px) {

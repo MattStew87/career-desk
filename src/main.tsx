@@ -1,3 +1,4 @@
+import {pay} from './pay';
 import {DailySession} from './DailySession';
 import {ApplicationAnswers,ManualOutcome} from './ManualApplication';
 import { ResumePairSettings } from './ResumePairSettings';
@@ -32,8 +33,6 @@ const pick=(row:Row,keys:string[])=>Object.fromEntries(keys.map(k=>[k,row[k]]));
 const pretty=(s:string)=>s?.replaceAll('_',' ').replace(/^./,x=>x.toUpperCase())||'';
 const date=(t:number|null)=>t?new Date(t*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'—';
 const time=(t:number|null)=>t?new Date(t*1000).toLocaleString(): 'Not yet';
-const money=(n:number)=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}).format(n);
-const pay=(j:Row)=>j.salary_min||j.salary_max?`${j.currency==='USD'?money(j.salary_min||j.salary_max):`${j.currency} ${j.salary_min||j.salary_max}`}${j.salary_min&&j.salary_max&&j.salary_min!==j.salary_max?` – ${j.currency==='USD'?money(j.salary_max):j.salary_max}`:''} / ${j.salary_period}`:'Salary not published';
 const manualStatuses:Row={saved:'Unscored',applied:'Submitted',interview:'Interview',assessment:'Assessment',offer:'Offer',rejected:'Rejected',withdrawn:'Withdrawn',skipped:'Skipped'};
 function Badge({status}:{status:string}){return <span className={'badge '+status}>{pretty(status)}</span>}
 function Empty({icon:Icon=Inbox,title,children}:{icon?:any,title:string,children?:ReactNode}){return <div className="empty"><Icon size={32}/><h3>{title}</h3><p>{children}</p></div>}
@@ -319,7 +318,7 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
     {jobs.map(j=>{
       const group=j.workflow_group;
       const networking=['networking_hold','finding_contacts'].includes(group);
-      const salary=j.salary_min||j.salary_max?pay(j):'';
+      const salary=pay(j);
       const row=<button key={j.id} className="job-row" onClick={()=>openJob(j.id)}>
         <span className="role-icon"><BriefcaseBusiness size={19}/></span>
         <span className="role-identity">
@@ -407,6 +406,22 @@ function ConfirmationOverride({onSave}:{onSave:(outcome:string,evidence:string)=
   </details>
 }
 
+function ReviewFlags({job}:{job:Row}){
+  const evidence=(job.fit.eligibility??[]).filter((item:Row)=>
+    ['essential','level'].includes(item.kind)&&['conflict','unknown'].includes(item.status)&&item.reason);
+  return <section className="review-flags">
+    <h3>Flagged for your review</h3>
+    <ul>{job.review_blockers.map((flag:string)=><li key={flag}>{flag}</li>)}</ul>
+    {evidence.length>0&&<details>
+      <summary>Why these requirements were flagged</summary>
+      {evidence.map((item:Row,i:number)=><div key={i}>
+        <strong>{item.requirement}</strong>
+        <p>{item.reason}</p>
+      </div>)}
+    </details>}
+  </section>
+}
+
 function JobDetail({id,onClose,act,openMessage}:any){
   const [job,setJob]=useState<Row|null>(null),[tab,setTab]=useState('details'),[editing,setEditing]=useState(false),[error,setError]=useState('');
   const pending=useRef<AbortController|null>(null);
@@ -451,7 +466,7 @@ function JobDetail({id,onClose,act,openMessage}:any){
         <div>
           <GroupBadge group={job.workflow_group} previousScore={job.fit.score} evaluation={job.evaluation} status={job.status}/>
           <h2>{job.title}</h2>
-          <p>{[job.location,(job.salary_min||job.salary_max)?pay(job):''].filter(Boolean).join(' · ')}</p>
+          <p>{[job.location,pay(job)].filter(Boolean).join(' · ')}</p>
         </div>
         {!active&&<button className="subtle" onClick={()=>setEditing(true)}>Edit job</button>}
       </div>
@@ -460,7 +475,7 @@ function JobDetail({id,onClose,act,openMessage}:any){
     {job.daily&&job.can_continue&&job.previously_approved&&['matched','queued','review'].includes(job.status)&&
       <button className="primary" onClick={async()=>{await act(()=>api('/batches/'+(job.status==='review'?'approve_review':'continue'),'POST',{id:job.last_batch,job_id:id}),'Application resumed');await load()}}>
         {job.status==='review'?'Approve flagged role and resume':'Resume this application'}</button>}
-    {(!job.daily||job.in_batch)&&<>{job.workflow_group==='unscored'&&!job.evaluation&&<button className="primary" onClick={()=>action('evaluate')}>Queue scoring</button>}{job.workflow_group==='review'&&<button className="primary" onClick={()=>action('approve')}>Apply despite flagged concerns</button>}{['review','unscored'].includes(job.workflow_group)&&job.fit.score!==undefined&&!job.evaluation&&<button className="subtle" onClick={()=>action('evaluate')}>Recheck with current facts</button>}</>}{active?<button className="text-button" onClick={()=>action('stop')}>{issue?'Skip':'Stop application'}</button>:['unscored','scoring','review'].includes(job.workflow_group)&&<button className="text-button" onClick={()=>action('skip')}>Skip</button>}</>}
+    {(!job.daily||job.in_batch)&&<>{job.workflow_group==='unscored'&&!job.evaluation&&<button className="primary" onClick={()=>action('evaluate')}>Queue scoring</button>}{!job.daily&&job.workflow_group==='review'&&<button className="primary" onClick={()=>action('approve')}>Apply despite flagged concerns</button>}{['review','unscored'].includes(job.workflow_group)&&job.fit.score!==undefined&&!job.evaluation&&<button className="subtle" onClick={()=>action('evaluate')}>Recheck with current facts</button>}</>}{active?<button className="text-button" onClick={()=>action('stop')}>{issue?'Skip':'Stop application'}</button>:['unscored','scoring','review'].includes(job.workflow_group)&&<button className="text-button" onClick={()=>action('skip')}>Skip</button>}</>}
       </div>
     </div>
     <div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
@@ -482,7 +497,7 @@ function JobDetail({id,onClose,act,openMessage}:any){
     {tab==='details'&&job.browser_view?.available&&!job.browser_view?.busy&&<BrowserView id={id} api={api} onChange={load} pending={job.submission_state==='pending'} resume={issue}/>}
     {tab==='details'&&job.posting_check&&<section className="callout"><h3>Posting availability: {pretty(job.posting_check.state)}</h3><p>{job.posting_check.reason||'Checking the employer posting before applying.'}</p>{['pending','unknown'].includes(job.posting_check.state)&&<p className="helper">Applications wait for verification. Next check: {job.posting_check.next_check?time(job.posting_check.next_check):'Queued'}.</p>}{job.posting_check.evidence.map((url:string)=><a key={url} href={url} target="_blank" rel="noreferrer">Employer evidence</a>)}</section>}
     {tab==='details'&&<JobNetworking job={job} api={api} act={act} reload={load} onClose={onClose}/>}
-    {tab==='details'&&job.workflow_group==='review'&&<div className="review-flags"><h3>Flagged for your review</h3><ul>{(job.review_blockers?.length?job.review_blockers:[job.fit.summary||'This match needs your decision.']).map((c:string,i:number)=><li key={i}>{c}</li>)}</ul></div>}
+    {tab==='details'&&job.workflow_group==='review'&&<ReviewFlags job={job}/>}
 
     {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{job.tasks?.filter((t:Row)=>t.kind==='browser'&&!(issue&&manual)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={async(fn:any,msg:string)=>{return act(async()=>{const r=await fn();await load();return r},msg)}}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section"><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
     {tab==='messages'&&(job.messages.length?<div className="messages">{job.messages.map((m:Row)=><button className="message" key={m.id} onClick={()=>openMessage(m.id)}><div><strong>{m.subject}</strong><span>{m.sender}</span></div><small>{date(m.received_at)}</small></button>)}</div>:<Empty title="No messages linked yet">Gmail replies will appear here when they can be matched to this application.</Empty>)}

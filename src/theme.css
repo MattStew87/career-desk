@@ -170,10 +170,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .person-records,.person-sources {border-top:1px solid var(--line);margin-top:18px;padding-top:14px;font-size:.82rem}
 .person-records summary,.person-sources summary {cursor:pointer;color:var(--muted)}
 .person-records .helper {font-size:.75rem;line-height:1.6;margin-top:12px}
-.people-placeholder {padding:44px 30px;text-align:center;color:var(--muted);border:1px dashed #c5d3e2;border-radius:12px;background:#f7fafd}
-.people-placeholder h3 {font-size:1rem;margin-bottom:10px}
-.people-placeholder p {font-size:.85rem;line-height:1.7}
-@media(max-width:900px){.people-layout:has(.person-detail)>.person-detail {grid-row:1}.people-placeholder{display:none}.person-detail{scroll-margin-top:20px;max-height:calc(100dvh - 40px)}}
+@media(max-width:900px){.people-layout:has(.person-detail)>.person-detail {grid-row:1}.person-detail{scroll-margin-top:20px;max-height:calc(100dvh - 40px)}}
 @media(max-width:680px){.people-job-focus{align-items:flex-start;flex-direction:column}.outreach-draft{padding:14px}.person-card-heading{align-items:flex-start}}
 .person-detail .detail-section {background:var(--surface-inset);padding:18px;border:1px solid var(--line);border-radius:12px;margin-top:20px}
 .research-access {border-color:#cfdfed;background:linear-gradient(110deg,#f0f6fc,#fff)}

@@ -11,3 +11,7 @@ exact opening's manager search runs first, Virginia Tech runs next and
 unverified school claims get no priority. Inspect the cited work detail
 and the short conversation request. An unsupported draft must not overwrite
 a valid one. Confirm history, notes, job links and independent scrolling.
+
+Check the LinkedIn and Indeed controls in Settings → Connections and Networking.
+Verify that unavailable access remains visible on People. Use fixture accounts
+only. The directory fills the available width until a contact opens.

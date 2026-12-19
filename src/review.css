@@ -58,3 +58,9 @@
   .role-identity strong {font-size:14px}
   .role-identity>span,.job-row small {font-size:12px}
 }
+
+.modal-body .review-flags {background:var(--amber-bg);color:var(--amber-ink);border:1px solid #e8cea0;padding:16px;overflow-wrap:anywhere}
+.review-flags details {margin-top:12px;font-size:.85rem}
+.review-flags details summary {cursor:pointer;font-weight:600}
+.review-flags details div {margin-top:12px}
+.review-flags details p {color:var(--ink);margin:4px 0 0;line-height:1.5}

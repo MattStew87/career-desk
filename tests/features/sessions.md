@@ -10,3 +10,8 @@ For Applications → Review, run `.venv/bin/python -m pytest tests/test_review_s
 and `node tests/review-browser.mjs`. Check that filtering clears selection,
 that only the checked roles advance together and that another role can join
 the running batch. A changed or held role must block the entire selection.
+
+Check one-sided salary ranges in the shortlist. A pay preference change before
+approval can require a new review. The Review list highlights a whole row,
+including its checkbox, and omits explanations. Open a role and expand its
+short requirement flags to read the original evidence.

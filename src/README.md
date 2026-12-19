@@ -36,3 +36,18 @@ changes and `npm run test:ui` for opening a failed drawer again.
 [PeopleWorkspace.tsx](PeopleWorkspace.tsx) and [people.css](people.css) keep
 the selected conversation separate from private notes and show one pane on
 small screens. Check both sizes with `node tests/networking-browser.mjs`.
+
+## Settings and review
+
+Today owns session controls. The former Automation bookmark opens Job preferences.
+Application permissions live in Profile. Saving a form preserves the other
+settings. [People.tsx](People.tsx) shares sign-in controls between Connections
+and Networking, and shows access problems on People. Discovery keeps leads,
+watchlist history and reader tests collapsed below the board list. Long answer
+previews are cropped with CSS. Edit opens the full text.
+
+Review keeps flag details out of the list response. Opening a job reads current
+checks from [matching.py](../app/matching.py). Unverified requirements and
+explicit mismatches have distinct labels. Expand the explanation for evidence.
+[pay.ts](pay.ts) formats the employer’s range, including one-sided ranges.
+Private screening thresholds belong in Job preferences.

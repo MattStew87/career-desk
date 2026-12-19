@@ -31,7 +31,7 @@ sys.path.insert(0,'tests')
 from test_workflow import fit_result
 async def score(purpose,prompt,context,schema,jid):
     assert purpose=='match'
-    return fit_result(score=95-int(context['job']['company'].split()[-1]),role_track='data',core_duty_quote='Build production data pipelines.')
+    return fit_result(salary_max=110000,score=95-int(context['job']['company'].split()[-1]),role_track='data',core_duty_quote='Build production data pipelines.')
 app.state.ai.decide=score
 active=set()
 async def apply(jid):
@@ -79,6 +79,7 @@ try{
  await card.locator('input').first().uncheck();
  await expect(card.getByText('4 of 5 selected')).toBeVisible();
  const match=card.locator('.daily-match').first();
+ await expect(match.locator('summary')).toContainText('Up to $110,000 / year');
  await match.locator('summary').click();
  await expect(match.getByRole('link',{name:'View posting'})).toHaveAttribute('href','https://example.org/jobs/0');
  await match.locator('summary').click();
@@ -95,6 +96,10 @@ try{
  await expect(button('Activity')).toHaveCount(0);
  await expect(page.getByText('Application progress')).toHaveCount(0);
  const question=page.getByLabel('Application question');
+ await question.fill('Desired annual base salary? Numbers only');
+ await button('Draft answer').click();
+ await expect(page.getByLabel('Answer for this application')).toHaveValue('110000');
+ await button('Clear').click();
  await question.fill('Have you ever worked for us?');
  await button('Draft answer').click();
  await expect(page.getByLabel('Answer for this application')).toHaveValue('No');
@@ -111,6 +116,10 @@ try{
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
    }
  }
+ await question.fill('Desired annual base salary? Numbers only');
+ await button('Draft answer').click();
+ await expect(page.getByLabel('Answer for this application')).toHaveValue('110000');
+ await button('Clear').click();
  await question.fill('Have you ever worked for us?');
  await button('Draft answer').click();
  await expect(page.getByLabel('Answer for this application')).toHaveValue('No');

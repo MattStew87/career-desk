@@ -9,3 +9,9 @@ to check referral holds, paused work and linked email.
 
 For migrations, follow the [offline runbook](../../tools/README.md). Compare every original
 job and its linked records. Repeat activation to check idempotence.
+
+Verify all Settings tabs at desktop and phone widths. The former Automation
+link should open Job preferences. Saving preferences must retain the background
+limits. Check that Edit reveals a long answer beyond the preview ellipsis.
+Expand the Discovery sections to check the company watchlist, early leads and
+reader results. Run the source checks with `.venv/bin/python -m pytest tests/test_generated_readers.py tests/test_regional_company_sources.py tests/test_source_repairs.py`.

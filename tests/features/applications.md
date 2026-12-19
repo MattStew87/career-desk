@@ -13,3 +13,9 @@ contact history and saved limits. `npm run test:ui` covers retrying a failed
 detail request. The daily browser fixture checks the evidence countdown
 and both manual outcomes. Use `tests/test_performance.py` to guard read-only
 detail access, bounded query counts and stable ordering.
+
+On an Agent Issue, use Open form and copy the recorded answers. Paste missing
+questions into Form answers. Check that Draft answer can return a number within
+the posting’s range and Save to application records only what the user used.
+Check for an existing receipt before submitting externally. I submitted this
+myself reports an external submission and must never send another one.
