@@ -201,7 +201,14 @@ class Gmail:
             if any(label in labels for label in ('SENT','TRASH')) or 'SPAM' in labels and message_id not in receipt_ids: continue
             headers={x['name'].lower():x['value'] for x in data.get('payload',{}).get('headers',[])}
             details={'message_id':headers.get('message-id',''),'reply_to':headers.get('reply-to',headers.get('from','')),'found_in_spam':'SPAM' in labels}
-            self.store.execute('INSERT OR IGNORE INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',(message_id,data.get('threadId'),headers.get('from',''),headers.get('subject',''),body_text(data.get('payload',{}))[:60000],int(data.get('internalDate',0))/1000,None,None,dump(details),0))
+            stamp=int(data.get('internalDate',0))/1000
+            body=body_text(data.get('payload',{}))[:60000]
+            with self.store.connect(True) as db:
+                inserted=db.execute('INSERT OR IGNORE INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',
+                    (message_id,data.get('threadId'),headers.get('from',''),headers.get('subject',''),body,stamp,None,None,dump(details),0))
+                if inserted.rowcount and 'SPAM' not in labels and 'DRAFT' not in labels:
+                    from .proactive.conversations import match_reply
+                    match_reply(db,message_id,headers,stamp)
         self.store.set('gmail_history',latest)
         self.store.set('gmail_synced',now())
         self.store.set('gmail_error',None)
