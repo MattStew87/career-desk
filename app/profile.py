@@ -24,7 +24,8 @@ class Profile(BaseModel):
     remote_only: bool = True
     nonremote_locations: list[str] = Field(default_factory=list)
     employment: str = 'Full-time employee with benefits'
-    salary_min: int = Field(100000, ge=0, le=1000000)
+    salary_min: int = Field(0, ge=0, le=1000000)
+    salary_preferred_min: int = Field(100000, ge=0, le=1000000)
     salary_target_low: int = Field(120000, ge=0, le=1000000)
     salary_target_high: int = Field(140000, ge=0, le=1000000)
     salary_default: int = Field(130000, ge=0, le=1000000)

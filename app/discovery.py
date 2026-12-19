@@ -146,8 +146,11 @@ def job_key(url):
 def salary_from_json(value):
     if not isinstance(value,dict): return {}
     salary=value.get('value',value)
-    if not isinstance(salary,dict): return {}
-    return {'salary_min':salary.get('minValue') or salary.get('value'),'salary_max':salary.get('maxValue') or salary.get('value'),'currency':value.get('currency','USD'),'salary_period':str(salary.get('unitText','YEAR')).lower()}
+    if not isinstance(salary,dict):
+        if not isinstance(salary,(float,int)):return {}
+        salary={'value':salary,'unitText':value.get('unitText')}
+    return {'salary_min':salary.get('minValue') or salary.get('value'),'salary_max':salary.get('maxValue') or salary.get('value'),
+            'currency':value.get('currency') or '', 'salary_period':str(salary.get('unitText') or '').lower()}
 
 
 async def import_url(url: str):
@@ -225,7 +228,7 @@ async def fetch_source(source):
             cat=j.get('categories',{})
             salary=j.get('salaryRange') or {}
             description=j.get('descriptionPlain','')+'\n'+'\n'.join(x.get('text','')+' '+plain(x.get('content','')) for x in j.get('lists',[]))+'\n'+j.get('additionalPlain','')
-            results.append({'title':j['text'],'company':company,'description':description,'url':j['hostedUrl'],'apply_url':j['applyUrl'],'location':cat.get('location','')+' '+j.get('workplaceType',''),'external_key':f"lever:{j['id']}",'salary_min':salary.get('min'),'salary_max':salary.get('max'),'currency':salary.get('currency','USD'),'salary_period':salary.get('interval','year')})
+            results.append({'title':j['text'],'company':company,'description':description,'url':j['hostedUrl'],'apply_url':j['applyUrl'],'location':cat.get('location','')+' '+j.get('workplaceType',''),'external_key':f"lever:{j['id']}",'salary_min':salary.get('min'),'salary_max':salary.get('max'),'currency':(salary.get('currency') or '') if salary else 'USD','salary_period':(salary.get('interval') or '') if salary else 'year'})
     elif kind=='ashby':
         data=(await fetch(f'https://api.ashbyhq.com/posting-api/job-board/{locator}?includeCompensation=true')).json()
         for j in data.get('jobs',[]):

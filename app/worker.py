@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from playwright.async_api import TimeoutError as BrowserTimeout
 
-from . import networking, discovery, matching, recovery, knowledge, company_policy
+from . import networking, discovery, matching, recovery, knowledge, company_policy, compensation
 from .browser import ApplicationStepLimit
 from .mail import classify_pending, classify_known_mail
 from .profile import Preferences, readiness
@@ -262,7 +262,10 @@ class Worker:
                     from .location_policy import blocker
                     resolution=self.store.get('question_resolution:'+job['id']) or {}
                     question=resolution.get('question','') if resolution.get('answer','').lower()=='no' else ''
-                    reason=blocker(job,self.store.get('profile',{}),question)
+                    profile=self.store.get('profile',{})
+                    if not delayed and compensation.band(job,profile)=='below_minimum' and skip(self.store,job,compensation.EXCLUDED,policy='salary'):
+                        self.store.finish(run['id'],'cancelled',compensation.EXCLUDED);continue
+                    reason=blocker(job,profile,question)
                     if reason and not delayed and skip(self.store,job,reason,policy='location'):
                         self.store.finish(run['id'],'cancelled',reason);continue
                     from .roles import ml_exclusion

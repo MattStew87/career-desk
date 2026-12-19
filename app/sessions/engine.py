@@ -3,7 +3,7 @@ import json
 import re
 from datetime import datetime
 
-from .. import networking, roles
+from .. import compensation, networking, roles
 from ..location_policy import priority
 from ..profile import readiness
 from ..store import now
@@ -25,7 +25,9 @@ def freeze(store,batch):
         AND status IN ('matched','review') AND submission_state='none'
         AND json_extract(fit,'$.score')>=?""",(floor,))
     eligible=[]
+    profile=store.get('profile',{})
     for job in rows:
+        if compensation.band(job,profile)=='below_minimum':continue
         fit=json.loads(job['fit'])
         bonus,source,_=rank(job,stamp)
         ordering=(-(fit['score']+bonus),(fit.get('role_track') or roles.family(job))!='ai',
@@ -107,6 +109,7 @@ def dashboard(store):
         FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?""",(bid,)))
     batch['sources']=store.one("SELECT count(*) checked,count(last_error) errors FROM source WHERE last_checked BETWEEN ? AND ?",(batch['started'],batch['ended'] or now()))
     items=store.rows(f"""SELECT j.id,j.company,j.title,j.location,j.url,j.posted_at,j.created_at,j.status,
+        j.salary_min,j.salary_max,j.salary_period,j.currency, json_extract(j.fit,'$.pay_band') pay_band,
         json_extract(j.fit,'$.score') score,json_extract(j.fit,'$.summary') summary,
         i.position,i.bonus,i.date_source,i.approved,
         {GROUP_SQL} stage,j.submission_state,

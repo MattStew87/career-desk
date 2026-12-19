@@ -43,7 +43,7 @@ def exclusion(job):
 
 def skip(store,job,reason,*,policy='experience'):
     from .store import dump,now
-    fit={**job['fit'],'decision':'skip','summary':reason,policy+'_policy':{'experience':'required-years-v1','location':'office-areas-v1','role':'applied-ai-v1'}[policy]}
+    fit={**job['fit'],'decision':'skip','summary':reason,policy+'_policy':{'experience':'required-years-v1','location':'office-areas-v1','role':'applied-ai-v1','salary':'base-pay-v1'}[policy]}
     with store.connect(True) as c:
         changed=c.execute("UPDATE job SET status='skipped',fit=?,updated_at=? WHERE id=? AND submission_state='none' AND archived=0 AND status IN ('review','matched','queued','needs_you','saved','discovered')",(dump(fit),now(),job['id'])).rowcount
         if not changed:return False

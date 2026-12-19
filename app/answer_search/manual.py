@@ -3,7 +3,8 @@ import asyncio
 import json
 import re
 
-from .. import answers, knowledge
+from .. import answers, compensation, knowledge
+from ..profile import Profile
 from ..store import dump, now, uid
 from ..workflow import GROUP_SQL
 from .ranking import tags
@@ -57,6 +58,9 @@ async def handle(store, ai, job, action, body):
         return {'answer':prior,'source':'This application','recorded':True}
     if 'consent' in tags(question) or re.search(r'\b(sign|signature|attest|certify)\b',key):
         return {'answer':'','source':'This decision needs your review.'}
+    if compensation.PAY_QUESTION.search(question):
+        value=compensation.form_answer(question,job,Profile(**store.get('profile',{})))
+        return {'answer':value or '', 'source':'Salary preference' if value else 'Check the pay question and units before answering.'}
     rows = store.rows("""SELECT a.question,a.answer FROM answer a LEFT JOIN answer_review r
         ON r.answer_id=a.id WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at DESC""")
     rule = direct(question,job['company'],store.get('profile',{}),rows)

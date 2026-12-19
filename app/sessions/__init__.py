@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from ..store import now, uid, dump
-from .. import roles
+from .. import compensation, roles
 
 TZ = ZoneInfo("America/New_York")
 SIZE = 40
@@ -140,7 +140,9 @@ def review_rows(db, ids):
         AND NOT EXISTS (SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state='held')
         AND NOT EXISTS (SELECT 1 FROM run r WHERE r.job_id=j.id AND r.kind='apply'
                         AND r.state IN ('queued','running'))""",ids)
-    return {row['id']:dict(row) for row in rows}
+    persisted=db.execute("SELECT value FROM setting WHERE key='profile'").fetchone()
+    profile=json.loads(persisted[0]) if persisted else {}
+    return {job['id']:job for job in map(dict,rows) if compensation.band(job,profile)!='below_minimum'}
 
 
 def _approve_review(c, body, bid, stamp):
@@ -216,12 +218,15 @@ def action(store, name, body):
         elif name=='approve' and batch['state']=='review':
             ids=_selection(body)
             floor=store.get('preferences',{}).get('min_score',75)
+            profile=store.get('profile',{})
             for jid in ids:
                 job=c.execute("""SELECT j.* FROM batch_item i JOIN job j ON j.id=i.job_id
                     WHERE batch_id=? AND job_id=? AND position IS NOT NULL AND j.archived=1
                     AND j.status IN ('review','matched') AND j.submission_state='none'""",(batch['id'],jid)).fetchone()
                 if not job:
                     raise ValueError('A selected role is no longer available')
+                if compensation.band(dict(job),profile)=='below_minimum':
+                    raise ValueError(compensation.EXCLUDED)
                 fit=json.loads(job['fit'])
                 if fit['score']<floor:
                     raise ValueError('A selected role is below your current threshold')

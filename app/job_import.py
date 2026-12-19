@@ -91,13 +91,16 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
         if not jid:
             from .location_policy import blocker
             from .roles import ml_exclusion
+            from . import compensation
+            profile=store.get('profile',{})
             role_reason=ml_exclusion(job)
-            reason=role_reason or blocker(job,store.get('profile',{}))
+            pay_excluded=compensation.band(job,profile)=='below_minimum'
+            reason=role_reason or pay_excluded or blocker(job,profile)
             if reason and (mid or payload.get('source')=='research'):
                 store.execute('''INSERT INTO research_listing(url,title,source,state,checked_at)
                     VALUES(?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET
                     state=excluded.state,checked_at=excluded.checked_at''',
-                    (url,job['title'],urlsplit(url).hostname,'role_excluded' if role_reason else 'location_excluded',now()))
+                    (url,job['title'],urlsplit(url).hostname,'role_excluded' if role_reason else 'pay_excluded' if pay_excluded else 'location_excluded',now()))
                 return None
             job['status']='discovered'
             job['source']='email' if mid else payload.get('source',job.get('source','manual'))

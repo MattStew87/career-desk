@@ -245,6 +245,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
     @app.put('/api/profile')
     async def profile(body:Profile):
         if body.earliest_hour>=body.latest_hour: raise ValueError('The end of your work band must be later than its start')
+        if not body.salary_min<=body.salary_preferred_min<=body.salary_target_low:
+            raise ValueError('Keep the screening minimum at or below the preferred minimum, and both at or below the target range.')
         if body.salary_target_low>body.salary_target_high: raise ValueError('Salary target minimum exceeds maximum')
         old=store.get('profile',{})
         changed=' '.join(k+' '+str(v) for k,v in body.model_dump().items() if old.get(k)!=v)

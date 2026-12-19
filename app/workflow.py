@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import json
 
 from .profile import Preferences
+from . import compensation
 from .store import dump, now, uid
 
 
@@ -85,6 +86,8 @@ def queue_application(store,job_id):
         raise ValueError('This application cannot be resumed in its current state')
     if job['status'] in ('saved','discovered','review') and not isinstance(job['fit'].get('score'),(int,float)):
         raise ValueError('Queue scoring first. This job has not been evaluated.')
+    if compensation.band(job,store.get('profile',{}))=='below_minimum':
+        raise ValueError(compensation.EXCLUDED)
     fit={**job['fit'],'manual_approved':True,'approved_at':now()}
     with store.connect(True) as c:
         c.execute("UPDATE job SET status='matched',fit=?,updated_at=? WHERE id=?",(dump(fit),now(),job_id))

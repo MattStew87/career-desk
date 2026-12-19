@@ -1,7 +1,8 @@
 """Explain an application question without treating chat as candidate evidence."""
 import json
 
-from . import knowledge
+from . import compensation, knowledge
+from .profile import Profile
 from .providers import STR, object_schema
 from .store import dump, now
 
@@ -23,6 +24,10 @@ async def explain(store, ai, tid, body):
              'job':knowledge.job_context(job or {},max_chars=2000),
              'relevant_facts':knowledge.search(store,question+' '+text,limit=5,max_chars=2500,application_answers=(job or {}).get('answers',{}))['evidence'],
              'conversation':history+[{'role':'user','text':text.strip()}]}
+    if compensation.PAY_QUESTION.search(question+' '+text):
+        profile=Profile(**store.get('profile',{}))
+        payload['annual_usd_base']={'single_number':compensation.desired(job or {},profile),
+                                    'target':compensation.statement(profile)}
     result=await ai.decide('clarification',PROMPT,payload,object_schema({'explanation':STR}),task['job_id'])
     reply=result.get('explanation','').strip()
     if not reply: raise ValueError('No explanation was returned. Try again.')
