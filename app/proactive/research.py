@@ -150,6 +150,8 @@ class Pipeline:
                                profile,tuple(company_key(c) for c in self.companies))
         self.rotation = max(0,store.one('SELECT count(*) n FROM network_session')['n']-1)
         self.seen = set()
+        self.reachable = set()
+        self.discovered_on_page = 0
         for key in ('linkedin','github','portfolio'):
             if profile.get(key):
                 self.seen.add(profile[key].rstrip('/').casefold())
@@ -222,6 +224,7 @@ class Pipeline:
             raise ResearchUnavailable('Profile or search site unavailable. Check research access.') from exc
 
     async def discover(self,page):
+        self.discovered_on_page = 0
         if not 0<=page<self.pages:
             return []
         query = quote(self._query(page))
@@ -238,17 +241,20 @@ class Pipeline:
 
     async def _extract(self,search):
         snippets = _snippets(search,self.seen)
+        if not self._linked():
+            snippets = [s for s in snippets if _host(s['url']) not in LINKEDIN]
         if not snippets:
             return []
         known = self.store.rows("""WITH pages(url) AS (SELECT value FROM json_each(?))
             SELECT url FROM pages WHERE EXISTS (SELECT 1 FROM person p WHERE lower(p.url)=lower(pages.url))
                 OR EXISTS (SELECT 1 FROM network_profile p WHERE p.url=pages.url)
-                OR EXISTS (SELECT 1 FROM network_candidate c WHERE c.url=pages.url AND c.state<>'queued')""",
+                OR EXISTS (SELECT 1 FROM network_candidate c WHERE c.url=pages.url AND c.state NOT IN ('queued','deferred'))""",
             (dump([item['url'] for item in snippets]),))
         skip = {row['url'] for row in known}
         snippets = [row for row in snippets if row['url'] not in skip]
         if not snippets:
             return []
+        self.discovered_on_page = len(snippets)
         # Some search cards omit the employer. Read at most two technical
         # profiles before extraction and reuse those same pages in preparation.
         sparse = [s for s in snippets if _host(s['url']) in LINKEDIN
@@ -364,6 +370,7 @@ class Pipeline:
         method = 'email' if email else linkedin_method
         if not method:
             raise ValueError('No public work email or accessible LinkedIn action was found.')
+        self.reachable.add(url)
         grade = self.targets.grade(person,text,method,verified=True)
         if not grade:
             raise ValueError('Professional fit or accessibility fell below the research threshold.')
@@ -373,4 +380,6 @@ class Pipeline:
             if source['url']==work_url:
                 source['quote']=work
                 source['points']=grade['points']
+        for proof in grade['affiliation_quotes']:
+            sources.append({'url':url,'kind':'affiliation','quote':proof,'checked_at':now()})
         return dict(person,**drafts,why=why)

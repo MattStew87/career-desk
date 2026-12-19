@@ -30,6 +30,9 @@ TARGETS = Targets('Coastal College',PREFS,{},('delta',))
 @pytest.mark.parametrize('text,badges',[
     ('Coastal College',[]),
     ('School fan of Coastal College and River Club',[]),
+    ('My spouse is an alumnus of Coastal College.',[]),
+    ('Volunteered with alumni of Coastal College and River Club.',[]),
+    ('Education\nCoastal College\nActivities and societies: River Club',['Coastal College','River Club · same chapter']),
     ('Never attended Coastal College. Not a member of River Club.',[]),
     ('Coastal College alumnus, supporter of River Club',['Coastal College']),
     ('Education\nCoastal College\nBachelor of Science',['Coastal College']),
@@ -126,12 +129,16 @@ async def test_discovery_to_ready_and_regeneration(pipeline):
     assert len(set(map(pipeline._query,range(pipeline.pages))))>=24
     candidate, = await pipeline.discover(0)
     assert candidate['url']==PROFILE and candidate['score']>0
+    assert pipeline.discovered_on_page==1
     assert await pipeline.discover(1)==[]
+    assert pipeline.discovered_on_page==0
     assert pipeline.ai.decide.await_count==1
     ready = await pipeline.prepare(candidate)
+    assert pipeline.reachable=={PROFILE}
     assert ready['method']==ready['linkedin_method']=='connect' and ready['score']>candidate['score']
     assert ready['affiliations']==['Coastal College','River Club · same chapter']
     assert ready['sources'][0]['quote']==WORK
+    assert [s['quote'] for s in ready['sources'][1:]]==['Graduated from Coastal College','Member of River Club at Coastal College']
     assert ready['why']==DRAFT['why'] and ready['subject']==DRAFT['subject']
     assert (await pipeline.regenerate(ready))['followup']==DRAFT['followup']
     assert pipeline.research.client.call.await_count==3
@@ -164,6 +171,8 @@ async def test_browser_backoff_and_public_discovery(pipeline):
     pipeline.research.client.call.side_effect=ResearchUnavailable('Rate limited')
     assert await pipeline.discover(0)==[]
     page = search('https://www.bing.com/search')
+    contact_email.public_read.return_value=page
+    assert await pipeline.discover(2)==[]
     page['links'][0]['url']='https://delta.test/team/ada'
     page['links']=page['links'][:1]
     page['text']=page['text'].split('Other Person')[0]
@@ -173,7 +182,7 @@ async def test_browser_backoff_and_public_discovery(pipeline):
     pipeline.research.client.call.assert_awaited_once()
     with pytest.raises(ResearchUnavailable):
         await pipeline._read('https://api.hunter.io/v2/email-finder')
-    assert contact_email.public_read.await_count==2
+    assert contact_email.public_read.await_count==3
 
 
 @pytest.mark.asyncio

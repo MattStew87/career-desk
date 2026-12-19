@@ -38,17 +38,18 @@ def affiliation_evidence(text,school,fraternity):
     text = re.sub(r'\n(?=(?:Bachelor|Master|Activities and societies|Class of)\b)',' ',text,flags=re.I)
     clean = '\n'.join(line for line in re.split(r'[.!?\n]',text)
                       if not re.search(r"\b(?:not|never|no|non|didn['’]t|without)\b",line,re.I))
+    owner = r"^\s*(?:(?:I(?: am|[’']m| was)?|As) (?:an? )?)?"
     alum = school and re.search(
-        rf'\b{SCHOOL}[\s:,-]{{1,4}}(?:the )?(?:{school})\b|\b(?:{school})\b[ ,:-]{{1,4}}'
-        rf'(?:alum(?:nus|na|ni)?|graduate|class of \d{{4}}|bachelor\w*|master\w*)\b',clean,re.I)
+        owner + rf'(?:{SCHOOL}[\s:,-]{{1,4}}(?:the )?(?:{school})\b|(?:{school})\b[ ,:-]{{1,4}}'
+        rf'(?:alum(?:nus|na|ni)?|graduate|class of \d{{4}}|bachelor\w*|master\w*)\b)',clean,re.I|re.M)
     member = fraternity and re.search(
-        rf'\b(?:{MEMBER} (?:of|at|in)|joined|activities and societies:?) (?:the )?(?:{fraternity})\b|'
-        rf'\b(?:{fraternity})\b[ ,:-]{{1,4}}{MEMBER}\b',clean,re.I)
+        owner + rf'(?:{MEMBER} (?:of|at|in)|joined) (?:the )?(?:{fraternity})\b|'
+        + owner + rf'(?:{fraternity})\b[ ,:-]{{1,4}}{MEMBER}\b|'
+        + rf'^(?:Education [^\n]{{1,110}} )?Activities and societies:? (?:{fraternity})\b',clean,re.I|re.M)
     same = alum and member and re.search(
-        rf'\b(?:{fraternity})\b (?:chapter )?(?:at|of|@) (?:{school})\b|'
-        rf'\b(?:{school})(?:[’\x27]s)? (?:chapter of )?(?:{fraternity})\b|'
-        rf'\b(?:{school})\b[^.!?\n]{{0,100}}activities and societies:? (?:{fraternity})\b',clean,re.I)
-    return bool(alum),bool(member),bool(same)
+        owner + rf'(?:{MEMBER} (?:of|at|in)|joined) (?:the )?(?:{fraternity}) (?:chapter )?(?:at|of|@) (?:{school})\b|'
+        + rf'^Education (?:{school})\b[^\n]{{0,100}}activities and societies:? (?:{fraternity})\b',clean,re.I|re.M)
+    return alum,member,same
 
 
 @dataclass(frozen=True)
@@ -68,10 +69,12 @@ class Targets:
         if member:
             badges.append(self.prefs['fraternity']+(' · same chapter' if same else ''))
         points = 25 if same else (19 if alum else 0) + (3 if member else 0)
-        if re.search(r'\b[1-9]\d* mutual connections?\b',text,re.I):
+        mutual = re.search(r'\b[1-9]\d* mutual connections?\b',text[:1300],re.I)
+        if mutual:
             badges.append('Mutual connections')
             points += 4
-        return badges,points
+        proof = [m[0].strip() for m in (alum,same or member,mutual) if m]
+        return badges,points,proof
 
     def grade(self, person, text, method='', *, verified=False):
         role = person['role']
@@ -101,7 +104,7 @@ class Targets:
         else:
             return None
 
-        badges,shared = self.links(text)
+        badges,shared,proof = self.links(text)
         specific = bool(WORK.search(text))
         if specific and (ai or data):
             shared += 5
@@ -121,5 +124,5 @@ class Targets:
         score = sum(points.values())
         if verified and (not method or score < (75 if method=='premium' else 55)):
             return None
-        return {'category':category,'affiliations':badges,'score':score,'points':points,
+        return {'category':category,'affiliations':badges,'score':score,'points':points,'affiliation_quotes':proof,
                 'audience':'opportunity' if priority else 'relationship','method':method}
