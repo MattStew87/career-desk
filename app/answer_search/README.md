@@ -1,9 +1,11 @@
 # Answer search and reuse
 
 [knowledge.py](../knowledge.py) builds evidence from approved résumé slots, profile
-fields, ready answers and verified facts. It excludes superseded answers and separates
-permissions. Prior form responses are scoped to the current job and cannot alone
-authorize automatic resolution of a waiting question.
+fields, ready answers and verified facts. Both approved PDFs are searched with one
+context budget. Identical résumé excerpts share one slot. The retired background
+field and archived documents are kept in storage. Their cited answers are skipped
+when looking for current evidence. Prior form responses are scoped to the current
+job and cannot alone authorize automatic resolution of a waiting question.
 
 ## Ranking
 

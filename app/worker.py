@@ -260,7 +260,7 @@ class Worker:
                     job=self.store.job(run['job_id'])
                     from .experience_policy import exclusion,skip
                     from .location_policy import blocker
-                    resolution=self.store.get('question_resolution:'+job['id']) or {}
+                    resolution=knowledge.question_resolution(self.store,job['id']) or {}
                     question=resolution.get('question','') if resolution.get('answer','').lower()=='no' else ''
                     profile=self.store.get('profile',{})
                     if not delayed and compensation.band(job,profile)=='below_minimum' and skip(self.store,job,compensation.EXCLUDED,policy='salary'):

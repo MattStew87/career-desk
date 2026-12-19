@@ -21,7 +21,7 @@ async def backfill(store,ai,job_id):
     if not job or job['archived'] or job['submission_state']!='none':return
     facts=knowledge.search(store,job['title']+' '+job['description'],limit=14,max_chars=7000)
     from .experience_policy import policy
-    value=await ai.decide('networking_score',PROMPT+'\n'+policy(store),{'job':knowledge.job_context(job,max_chars=10000),'candidate_facts':facts,'preferences':{k:v for k,v in store.get('profile',{}).items() if k in ('targets','exclusions','background','review_roles')}},SCHEMA,job_id)
+    value=await ai.decide('networking_score',PROMPT+'\n'+policy(store),{'job':knowledge.job_context(job,max_chars=10000),'candidate_facts':facts,'preferences':{k:v for k,v in store.get('profile',{}).items() if k in ('targets','exclusions','review_roles')}},SCHEMA,job_id)
     current=store.job(job_id)
     if not current or current['archived'] or current['submission_state']!='none':return
     fit={**current['fit'],'networking':normalize(value,current['fit'])}

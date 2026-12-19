@@ -711,9 +711,6 @@ function ProfileForm({state,tab,act,busy}:any){
       {toggle('authorized_us','Authorized to work in the United States')}
       {toggle('needs_sponsorship','Requires employment sponsorship')}
     </section>
-    <details className="settings-card"><summary>Candidate background</summary>
-      {text('background','Approved background','Career Desk uses this alongside your résumé.')}
-    </details>
     <details className="settings-card" open={!p.auto_submit}>
       <summary>Application permissions</summary>
       {toggle('auto_submit','Allow submission of approved roles','You still choose which roles to approve.')}

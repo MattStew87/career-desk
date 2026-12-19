@@ -249,8 +249,10 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             raise ValueError('Keep the screening minimum at or below the preferred minimum, and both at or below the target range.')
         if body.salary_target_low>body.salary_target_high: raise ValueError('Salary target minimum exceeds maximum')
         old=store.get('profile',{})
-        changed=' '.join(k+' '+str(v) for k,v in body.model_dump().items() if old.get(k)!=v)
-        store.set('profile',body.model_dump());store.event('profile','Profile updated')
+        updated=body.model_dump()
+        changed=' '.join(k+' '+str(v) for k,v in updated.items() if old.get(k)!=v)
+        if 'background' in old: updated['background']=old['background']
+        store.set('profile',updated);store.event('profile','Profile updated')
         if changed: knowledge.refresh_reviews(store,changed)
         return {'ok':True}
 

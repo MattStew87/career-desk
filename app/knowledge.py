@@ -1,6 +1,6 @@
 """Local, bounded retrieval of candidate evidence. Local embeddings and full-text ranking.
 
-Refreshes automatically when the approved resume, profile or saved answers change.
+Refreshes automatically when the approved résumés, profile or saved answers change.
 Original text and source IDs travel with each result; retrieval never invents facts.
 """
 import hashlib
@@ -129,18 +129,27 @@ def chunks(text,limit=1100):
         if line: yield line
 
 
+def approved_resumes(store, email):
+    pair=store.get('resume_pair')
+    if pair:
+        from .resume_policy import approved_pdf
+        resumes=[]
+        for slot in ('ai','general'):
+            try:
+                resumes.append(approved_pdf(store,pair.get(slot)))
+            except ValueError:
+                continue
+        return resumes
+    resume=approved_resume(store,email)
+    editable=approved_resume(store,email,'docx')
+    if resume and editable and resume.get('parent_id')==editable['id']:
+        resume=editable
+    return [resume] if resume else []
+
+
 def index(store):
-    profile=store.get('profile',{})
-    resume=approved_resume(store,profile.get('email',''))
-    editable=approved_resume(store,profile.get('email',''),'docx')
-    if resume and editable and resume.get('parent_id')==editable['id']: resume=editable
-    resumes=[resume] if resume else []
-    if store.get('resume_pair'):
-        from .resume_policy import selected
-        try:
-            other=selected(store, {'title':'Software Engineer'})
-            if other and all(r['id']!=other['id'] for r in resumes): resumes.append(other)
-        except ValueError: pass
+    profile={k:v for k,v in store.get('profile',{}).items() if k in Profile.model_fields}
+    resumes=approved_resumes(store,profile.get('email',''))
     answers=store.rows("SELECT a.id,a.question,a.answer,a.updated_at FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at DESC")
     library=store.rows("SELECT * FROM evidence WHERE state='verified' ORDER BY id")
     values={k:v for k,v in profile.items() if k!='primary_email' and not k.startswith('salary_') and v not in ('',None)}
@@ -153,11 +162,8 @@ def index(store):
             facts.append({'source':f'{source}:{n}','text':part,'priority':priority,'terms':terms(part),'category':category})
     for k,v in values.items():
         if k in ('auto_submit','auto_create_accounts','cover_letters','facts_confirmed','existing_reviewed','volume_mode','apply_with_missing_terms'): continue
-        if k in ('background','targets','secondary','exclusions','review_roles','employer_exclusions'):
-            # This candidate's background document also contains a search plan.
-            # Desired responsibilities must never become claimed experience.
-            if k=='background': add('profile:background',re.split(r'\*\*Target roles\*\*',str(v),maxsplit=1)[0])
-        else: add('profile:'+k,k.replace('_',' ')+': '+str(v),1,'preference' if k in ('remote_only','nonremote_locations','on_call','travel','start_date','earliest_hour','latest_hour','meeting_flexibility') else 'fact')
+        if k in ('targets','secondary','exclusions','review_roles','employer_exclusions'): continue
+        add('profile:'+k,k.replace('_',' ')+': '+str(v),1,'preference' if k in ('remote_only','nonremote_locations','on_call','travel','start_date','earliest_hour','latest_hour','meeting_flexibility') else 'fact')
     for resume in resumes:
         # Keep neighboring employer/project headings and dates with their bullets.
         # Prefer DOCX paragraphs over line-wrapped PDF extraction.
@@ -214,10 +220,18 @@ def answer_category(question):
 
 def search(store,query,*,limit=10,max_chars=5500,application_answers=None):
     original,widened=expanded(query)
-    facts=list(index(store))
+    indexed=index(store)
+    active_resume_ids={f['source'].split(':')[1] for f in indexed if f['source'].startswith('resume:')}
+    # Identical résumé sections count once for ranking and prompt space.
+    unique={}
+    for fact in indexed:
+        source=fact['source']
+        key=('resume',' '.join(fact['text'].casefold().split())) if source.startswith('resume:') else source
+        unique.setdefault(key,fact)
+    facts=list(unique.values())
     for key,value in current_answers(application_answers or {}).items():
-        if compensation.PAY_QUESTION.search(str(key)):continue
-        text=str(key)+': '+str(value.get('value','') if isinstance(value,dict) else value)
+        if compensation.PAY_QUESTION.search(str(key)) or not sources_current(value.get('sources',[]),active_resume_ids):continue
+        text=str(key)+': '+str(value.get('value',''))
         facts.append({'source':'application:'+str(key),'text':text[:1600],'priority':1,'terms':terms(text)})
     frequencies=Counter(t for fact in facts for t in fact['terms'])
     def score(fact):
@@ -240,19 +254,34 @@ def search(store,query,*,limit=10,max_chars=5500,application_answers=None):
     for weight,_,fact in ranked:
         if weight<=0 or len(picked)>=limit: break
         text=fact['text']
-        if text in seen or used+len(text)>max_chars: continue
-        picked.append({'source':fact['source'],'text':text,'category':fact.get('category','experience')});used+=len(text);seen.add(text)
+        normalized=' '.join(text.casefold().split())
+        if normalized in seen or used+len(text)>max_chars: continue
+        picked.append({'source':fact['source'],'text':text,'category':fact.get('category','experience')});used+=len(text);seen.add(normalized)
     return {'evidence':picked,'sources_searched':len(facts),'context_characters':used}
 
 
+def sources_current(sources, resume_ids):
+    for source in sources or ():
+        parts=re.split(r'[:.]',source,maxsplit=2)
+        if parts[:2]==['profile','background']:
+            return False
+        if parts[0]=='resume' and (len(parts)<2 or parts[1] not in resume_ids):
+            return False
+    return True
+
+
+def question_resolution(store, job_id):
+    saved=store.get('question_resolution:'+job_id)
+    if not saved:
+        return None
+    resumes=approved_resumes(store,store.get('profile',{}).get('email',''))
+    return saved if sources_current(saved.get('sources',[]),{r['id'] for r in resumes}) else None
+
+
 def job_context(job,max_chars=7000):
-    """Reuse scored responsibilities; otherwise retain bounded posting evidence."""
-    fit=job.get('fit') or {}
+    """Use the posting as job evidence. Earlier grades can contain stale candidate facts."""
     result={k:job.get(k) for k in ('company','title','location','currency','salary_period')}
-    if fit.get('summary'):
-        result.update(summary=fit['summary'],evidence=fit.get('evidence',[]),concerns=fit.get('concerns',[]))
-        result['description']=job.get('description','')[:max_chars]
-    else: result['description']=job.get('description','')[:max_chars]
+    result['description']=job.get('description','')[:max_chars]
     return result
 
 

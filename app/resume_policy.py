@@ -21,7 +21,11 @@ def selected(store, job=None):
     if not pair:
         return None
     slot = 'ai' if job is None or is_ai_role(job) else 'general'
-    doc = validate(store, pair.get(slot))
+    return approved_pdf(store, pair.get(slot))
+
+
+def approved_pdf(store, document_id):
+    doc = validate(store, document_id)
     if not doc['approved']:
         raise ValueError('Approve the selected résumé before applying')
     return doc

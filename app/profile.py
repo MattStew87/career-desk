@@ -42,7 +42,6 @@ class Profile(BaseModel):
     exclusions: str = EXCLUSIONS
     review_roles: str = ROLE_GUIDANCE
     employer_exclusions: str = ''
-    background: str = ''
     salary_statement: str = 'I’m targeting a base salary around $120,000–$140,000, depending on the role’s scope, benefits, and overall compensation. I’m open to discussing the budgeted range.'
     demographic_policy: str = 'Prefer not to disclose'
     cover_letters: bool = True

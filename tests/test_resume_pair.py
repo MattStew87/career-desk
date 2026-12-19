@@ -89,12 +89,14 @@ def test_invalid_pair_and_missing_file_fail_closed(pair):
     (store.root/general['path']).unlink()
     with pytest.raises(ValueError,match='missing'):resume_policy.selected(store,{'title':'Data Engineer'})
     assert not next(r for r in readiness(store) if r['section']=='resume')['ok']
+    assert [r['id'] for r in knowledge.approved_resumes(store,'jobs@example.com')]==[ai['id']]
 
 
 def test_api_replaces_only_one_slot_and_preserves_pause_and_drain(pair):
     store,ai,general,old=pair
     resume_policy.configure(store,ai['id'],general['id'])
     store.set('preferences',{'paused':True});store.set('application_drain',{'enabled':True,'completed_at':123})
+    store.set('profile',{**store.get('profile'),'background':'Private historical field'})
     jid,_=store.upsert_job({'company':'Example','title':'AI Engineer'})
     resume_policy.assign(store,jid)
     with TestClient(create_app(store.root,run_worker=False,bootstrap=False)) as client:
@@ -109,9 +111,11 @@ def test_api_replaces_only_one_slot_and_preserves_pause_and_drain(pair):
         assert client.get('/api/documents/'+ai['id']).content==payload
         state=client.get('/api/state').json()
         assert len(state['documents'])==2 and 'resume_families' not in state
-        assert 'tailor_resume' not in state['profile']
+        assert not {'tailor_resume','background'} & state['profile'].keys()
         assert client.post('/api/jobs/'+jid+'/resume-document',json={'choice':'variant'}).status_code==404
-        assert client.put('/api/profile',json={**state['profile'],'tailor_resume':True}).status_code==200
+        assert client.put('/api/profile',json={**state['profile'],'name':'Candidate','tailor_resume':True,'background':'New text'}).status_code==200
+        assert store.get('profile')['background']=='Private historical field'
+        assert store.get('profile')['name']=='Candidate'
         assert 'tailor_resume' not in store.get('profile')
         assert state['preferences']['paused'] and state['application_drain']['completed_at']==123
         assert client.delete('/api/documents/'+new).status_code==400
@@ -181,3 +185,71 @@ def test_retired_settings_removed_without_changing_files_history_or_run_controls
     count=len(backups)
     Store(store.root)
     assert len(list((store.root/'backups').glob('*.sqlite3')))==count
+
+def test_search_and_cached_resolution_use_only_current_evidence(pair):
+    store,ai,general,old=pair
+    store.set('profile',{**store.get('profile'),'background':'Built obsolete Perl systems.'})
+    store.execute('UPDATE document SET text=? WHERE id=?',('Built obsolete Ruby systems.',old['id']))
+    shared='Built shared infrastructure using Terraform.'
+    for doc in (ai,general):
+        store.execute('UPDATE document SET text=text||? WHERE id=?',('\n\n'+shared,doc['id']))
+    resume_policy.configure(store,ai['id'],general['id'])
+    application_answers={
+        'Perl work':{'value':'Built obsolete Perl systems.','sources':['profile:background:0']},
+        'Ruby work':{'value':'Built obsolete Ruby systems.','sources':[f'resume:{old["id"]}:0']},
+    }
+    result=knowledge.search(store,'MCP server Solana parsers Terraform Perl Ruby',application_answers=application_answers)
+    evidence=result['evidence']
+    sources={fact['source'].split(':')[1] for fact in evidence if fact['source'].startswith('resume:')}
+    assert sources=={ai['id'],general['id']}
+    text=' '.join(fact['text'] for fact in evidence)
+    assert text.count(shared)==1 and 'obsolete' not in text
+
+    key='question_resolution:job'
+    for source in ('profile:background:0',f'resume:{old["id"]}:0',f'resume:{general["id"]}:0','answer:confirmed'):
+        saved={'question':'Describe your work','answer':'Example','sources':[source]}
+        store.set(key,saved)
+        expected=saved if general['id'] in source or source.startswith('answer:') else None
+        assert knowledge.question_resolution(store,'job')==expected
+        assert store.get(key)==saved
+
+
+@pytest.mark.asyncio
+async def test_matching_networking_and_cover_letter_receive_current_evidence(pair):
+    from app import matching, networking_score
+    from app.browser import BrowserRunner
+    from app.mail import Gmail
+
+    store,ai,general,old=pair
+    store.set('profile',{**store.get('profile'),'background':'Built obsolete Perl systems.'})
+    resume_policy.configure(store,ai['id'],general['id'])
+    jid,_=store.upsert_job({'company':'Example','title':'Software Engineer',
+        'description':'Build MCP servers and Solana transaction parsers.'})
+    store.update_job(jid,document_id=old['id'],fit={'summary':'Obsolete grade from Perl history'})
+    previous=documents.letter(store,jid,'Obsolete letter based on Perl history.')
+
+    class Captured(Exception):
+        pass
+
+    async def decide(purpose,prompt,context,schema,job_id):
+        payload=str(context)
+        assert 'MCP server' in payload and 'Solana transaction parsers' in payload
+        assert 'obsolete' not in payload.casefold() and 'background' not in payload
+        if purpose=='cover_letter':
+            assert 'resume' not in context
+            return {'text':'I built an MCP server and Solana transaction parsers.','missing_facts':[]}
+        raise Captured
+
+    planner=AsyncMock()
+    planner.decide.side_effect=decide
+    for evaluate in (matching.evaluate,networking_score.backfill):
+        with pytest.raises(Captured):
+            await evaluate(store,planner,jid)
+    browser=BrowserRunner(store,planner,Gmail(store))
+    current=await browser.cover_letter(jid)
+    assert current['id']!=previous['id']
+    assert (store.root/previous['path']).is_file()
+    planner.decide.reset_mock()
+    assert (await browser.cover_letter(jid))['id']==current['id']
+    assert not planner.decide.called
+    await browser.close()
