@@ -178,6 +178,7 @@ async function checkAnswers(page){
  for(const width of [390,1440]){
   await page.setViewportSize({width,height:width===390?844:1000});
   await page.screenshot({path:path.join(directory,'answer-preview-'+width+'.png'),animations:'disabled'});
+  expect(await editor.evaluate(el=>el.clientWidth/el.closest('.task').clientWidth)).toBeGreaterThan(.65);
   expect(await editor.evaluate(el=>el.closest('dialog').scrollWidth-el.closest('dialog').clientWidth)).toBeLessThanOrEqual(1);
  }
  await page.setViewportSize({width:390,height:560});

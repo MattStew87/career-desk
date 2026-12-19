@@ -1,4 +1,5 @@
 .task.needs-input.application-question {background:var(--surface)}
+.application-question .task-body {flex:1;min-width:0;overflow-wrap:anywhere}
 .application-question .answer-form textarea {
   background:var(--surface);color:var(--ink);line-height:1.55;
   resize:vertical;field-sizing:content;min-height:6em;max-height:36vh
