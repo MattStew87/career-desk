@@ -29,7 +29,7 @@ p={'name':'Ada Example','role':'AI Team Lead','company':'Example Company','url':
 n.complete(s,s.one('SELECT * FROM research_run'),[p])
 other,_=s.upsert_job({'company':'Other Company','title':'Data Engineer','status':'matched'})
 s.update_job(other,fit={'decision':'match','score':90,'networking':{'score':85}})
-n.add_person(s,{'name':'Other Contact','role':'Engineer','company':'Other Company','url':'https://example.org/other'},job_id=other)
+n.add_person(s,{'name':'Other Contact','role':'Engineer','company':'Other Company','url':'https://example.org/other','sources':[{'url':'https://example.org/other','context':'Other Contact at Other Company.'}]},job_id=other)
 for i in range(35):n.add_person(s,{'name':'List Contact '+str(i),'role':'Engineer','company':'Other Company','url':'https://example.org/person/'+str(i)},job_id=other)
 n.hold_for_contact(s,other)
 async def decide(purpose,*args,**kwargs):
@@ -71,7 +71,8 @@ try{
  await expect(page.getByRole('heading',{name:'Ada Example'})).toBeVisible();
  // The contact must scroll immediately while the long people list stays put.
  const contactPanel=page.getByRole('region',{name:'Contact: Ada Example'});
- await contactPanel.getByText('Add a note (optional)',{exact:true}).click();
+ await expect(contactPanel.getByLabel('Contact note')).toHaveCount(0);
+ await expect(contactPanel.getByRole('link',{name:'View profile'})).toHaveAttribute('href',/linkedin.com\/in\/ada-example/);
  await contactPanel.getByText('Research sources',{exact:true}).click();
  for(const [width,height] of [[1920,1080],[2560,1440],[1440,650]]){
   await page.setViewportSize({width,height});
@@ -92,13 +93,8 @@ try{
  }
  await page.setViewportSize({width:1440,height:1000});
  await contactPanel.evaluate(el=>{el.scrollTop=0});
- await contactPanel.getByText('Add a note (optional)',{exact:true}).click();
  await contactPanel.getByText('Research sources',{exact:true}).click();
  await page.getByLabel('Conversation status',{exact:true}).last().selectOption('referral');
- await contactPanel.getByText('Add a note (optional)',{exact:true}).click();
- await page.getByLabel('Contact note',{exact:true}).fill('Ada offered a referral. Follow up Thursday.');
- await page.getByRole('button',{name:'Save note',exact:true}).click();
- await expect(page.getByRole('button',{name:'Save note',exact:true})).toBeDisabled();
  await expect(page.getByText('Notes & referral',{exact:true})).toHaveCount(0);
  await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
  await page.getByRole('button',{name:'Example Company · AI Engineer',exact:true}).click();
@@ -114,7 +110,6 @@ try{
  await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
  await page.reload();
  await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
- await expect(page.getByLabel('Contact note',{exact:true})).toHaveValue('Ada offered a referral. Follow up Thursday.');
  await expect(page.getByLabel('Conversation status',{exact:true})).toHaveValue('referral');
  await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
  await page.screenshot({path:path.join(directory,'contact-desktop.png'),fullPage:true});
@@ -136,6 +131,14 @@ try{
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);await page.screenshot({path:path.join(directory,'people-mobile.png'),fullPage:true});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:1000});
+ await page.getByRole('button',{name:/Other Contact/}).click();
+ await expect(page.getByText('General introduction',{exact:true})).toBeVisible();
+ await expect(page.getByLabel('Message draft')).toHaveValue(/work at Other Company/);
+ await expect(page.getByLabel('Message draft')).not.toHaveValue(/AI into the product/);
+ await page.getByLabel('Message draft').fill('My own introduction');
+ await page.getByRole('button',{name:'Personalize',exact:true}).click();
+ await expect(page.getByText(/Kept your draft/)).toBeVisible();
+ await expect(page.getByLabel('Message draft')).toHaveValue('My own introduction');
  await page.evaluate(()=>{location.hash='applications/unconfirmed'});
  await page.getByRole('button').filter({hasText:'Unconfirmed Example'}).first().click();
  await page.getByRole('button',{name:'Messages',exact:true}).click();

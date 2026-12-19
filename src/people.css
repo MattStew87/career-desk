@@ -1,26 +1,51 @@
+.people-head {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 20px}
+.people-head h1 {font-size:1.8rem;letter-spacing:-.04em;margin:0}
+.people-head .people-tabs {margin:0}
+.people-workspace .people-head .people-tabs button {box-shadow:none;padding:9px 14px;font-size:.85rem}
+.people-layout>section[aria-label="People list"]:has(.person-card) {
+  border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:0;overflow-x:hidden;scrollbar-gutter:auto
+}
 .people-workspace .people-filters {grid-template-columns:minmax(0,1fr) minmax(170px,30%);gap:14px;align-items:end}
 .people-workspace .people-filters :is(input,select) {margin:0;height:42px}
 .people-workspace .person-card {
-  display:grid;gap:7px;padding:16px;border:1px solid var(--line);
-  border-radius:12px;box-shadow:none;background:var(--surface);text-align:left
+  display:grid;gap:5px;padding:15px 16px;border:0;margin:0;min-width:0;
+  border-radius:0;box-shadow:none;background:var(--surface);text-align:left
 }
-.people-workspace .person-card:hover {border-color:#9ebbe9}
-.people-workspace .person-card.selected {border-color:var(--blue);background:var(--info-bg);outline:none}
-.people-workspace .person-card:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+.people-workspace .person-card+.person-card {border-top:1px solid var(--line)}
+.people-workspace .person-card:hover {background:var(--surface-inset)}
+.people-workspace .person-card.selected {box-shadow:inset 3px 0 var(--blue);background:var(--info-bg);outline:none}
+.people-workspace .person-card:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
 .person-card-heading strong {overflow-wrap:anywhere}
 .person-card .person-card-heading .badge {color:var(--muted);background:transparent;padding:2px 0}
 .people-workspace .person-card>span {font-size:.85rem;color:var(--muted);line-height:1.45}
-.contact-footer {display:flex;gap:10px;align-items:center;margin-top:5px}
+.contact-footer {display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:.85rem}
 .contact-footer small {color:var(--muted)}
 .people-workspace .person-detail {border:1px solid var(--line);box-shadow:none;border-radius:14px}
-.person-detail .person-email {margin:10px 0}
-.person-detail .person-angle {border-left:3px solid #a6bee6;padding:0 14px;line-height:1.5;margin:18px 0}
-.person-angle h3 {color:var(--ink);font-size:.88rem;margin-bottom:5px}
+.person-detail .person-meta {justify-content:flex-start;gap:10px}
+.person-meta .profile-link {
+  display:inline-flex;align-items:center;gap:7px;color:var(--info-ink);background:var(--info-bg);
+  font-size:.84rem;font-weight:600;padding:0 12px;height:38px;border:1px solid var(--info-line);border-radius:9px;text-decoration:none
+}
+.person-meta .profile-link:hover {border-color:var(--blue);background:#e0ecff}
+.person-detail .person-email {display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:14px 0;font-size:.85rem}
+.person-email a {display:inline-flex;gap:5px;align-items:center}
+.person-email small {color:var(--muted)}
+.person-detail .person-angle,.person-detail .person-sources {border:0;border-top:1px solid var(--line);margin:0;padding:14px 0;line-height:1.55;overflow-wrap:anywhere}
+.person-detail :is(.person-angle,.person-sources) summary {color:var(--ink);font-weight:550;cursor:pointer}
 .person-angle small {display:block;color:var(--green-ink);margin-top:6px}
-.person-detail .outreach-draft {background:var(--surface-inset);border-color:var(--line);margin:16px 0}
+.person-detail .outreach-draft {background:none;padding:18px 0;border:0;border-top:1px solid var(--line);border-radius:0;margin:18px 0 0;box-shadow:none}
 .person-detail .outreach-heading h3 {color:var(--ink)}
-.person-detail .outreach-draft textarea {width:100%;background:var(--surface);border-color:var(--line);field-sizing:content;min-height:9em;max-height:24em;line-height:1.55}
+.person-detail .outreach-draft textarea {width:100%;background:var(--surface-inset);border-color:var(--line);field-sizing:content;min-height:9em;max-height:24em;line-height:1.55}
+.outreach-draft .draft-notice {display:block;color:var(--muted);margin:0 0 12px;line-height:1.4}
+.person-detail .person-linked-jobs {border-top:1px solid var(--line);margin:0;padding:14px 0}
+.person-detail .person-linked-jobs h3 {margin:0 0 4px}
 @media(min-width:901px) {
+  .people-workspace .people-job-focus {background:transparent;border:0;margin-bottom:14px;padding:0}
+  .people-workspace .people-job-focus small {display:none}
+  .people-workspace .people-job-focus strong {font-size:.95rem}
+  .people-workspace .person-detail {padding:20px 22px}
+  .person-detail .outreach-draft {margin-top:14px;padding:14px 0}
+  .person-detail .person-linked-jobs {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:10px 0}
   .people-workspace:not(.viewing-person) .people-layout {grid-template-columns:minmax(0,1fr)}
   .people-workspace:not(.viewing-person) .person-card {grid-template-columns: minmax(0,2fr) minmax(0,3fr) auto;align-items:center;gap:18px}
   .people-workspace:not(.viewing-person) .person-card>span {overflow-wrap:anywhere}
@@ -28,9 +53,12 @@
   .people-workspace .people-layout {grid-template-columns:minmax(255px,32%) minmax(0,1fr);gap:18px}
 }
 @media(max-width:900px) {
-  .people-workspace.viewing-person :is(.people-filters,.people-tabs,section[aria-label="People list"]) {display:none}
+  .people-workspace.viewing-person :is(.people-filters,.people-head,section[aria-label="People list"]) {display:none}
   .people-workspace .person-detail {max-height:none;overflow:visible;position:static;padding:16px;scrollbar-gutter:auto}
   .people-workspace .people-filters {grid-template-columns:1fr}
   .people-workspace .people-layout {margin-top:12px}
+  .people-workspace .people-job-focus {padding:0;gap:6px;margin:0;background:none;border:none;align-items:flex-start}
+  .people-workspace.viewing-person .people-job-focus small {display:none}
+  .people-workspace .people-job-focus strong {font-size:.92rem}
   .person-detail .outreach-draft textarea {min-height:12em}
 }

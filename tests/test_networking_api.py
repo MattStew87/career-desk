@@ -88,13 +88,39 @@ def test_outreach_profile_enrichment_is_read_only_and_optional(client):
  assert client.get('/api/people/'+pid).json()['sources'][0]['context']=='Ada builds developer tools.'
  pid2,_=n.add_person(s,{'name':'Grace','url':'https://www.linkedin.com/in/grace'},job_id=jid)
  research.client.call=AsyncMock(side_effect=ResearchUnavailable('Sign in needed'))
- assert client.post('/api/people/'+pid2+'/draft',json={'job_id':jid}).status_code==400
+ intro=client.post('/api/people/'+pid2+'/draft',json={'job_id':jid}).json()
+ assert intro['text'].startswith('Hi Grace,\n\n') and 'No verified work' in intro['notice']
+ assert client.post('/api/people/'+pid2+'/draft',json={'job_id':jid}).json()==intro
+ assert research.client.call.await_count==1
  assert client.app.state.ai.decide.await_count==1
  for quote,text in [('No source for this work','Your tools sound interesting.'),('Ada builds developer tools.','I applied and need a referral.')]:
   client.app.state.ai.decide.return_value={'interest':text,'evidence_quote':quote}
-  assert client.post('/api/people/'+pid+'/draft',json={'job_id':jid,'refresh':True}).status_code==400
+  result=client.post('/api/people/'+pid+'/draft',json={'job_id':jid,'refresh':True}).json()
+  assert result['notice'] and 'developer tools' in result['text'] and 'referral' not in result['text']
  assert 'developer tools' in client.get('/api/people/'+pid).json()['drafts'][jid]
  assert s.get('research_browser_mode')=='research'
+
+def test_outreach_weak_evidence_offers_intro_until_refresh_or_new_sources(client):
+ s=client.app.state.store
+ jid,_=s.upsert_job({'company':'Example','title':'AI Engineer'})
+ contact={'name':'Ada','company':'Example','url':'https://www.linkedin.com/in/ada',
+          'sources':[{'quote':'Ada, Engineer at Example'}]}
+ pid,_=n.add_person(s,contact,job_id=jid)
+ ai=client.app.state.ai
+ ai.decide=AsyncMock(return_value={'interest':'Your unrelated work was great.','evidence_quote':'A fabricated quote'})
+ endpoint='/api/people/'+pid+'/draft'
+ for refresh,count in [(False,1),(False,1),(True,2)]:
+  draft=client.post(endpoint,json={'job_id':jid,'refresh':refresh}).json()
+  assert ai.decide.await_count==count
+  assert 'match a research source' in draft['notice'] and 'unrelated' not in draft['text']
+  assert 'work at Example' in draft['text'] and 'short conversation' in draft['text']
+ assert not client.get('/api/people/'+pid).json()['drafts']
+ contact['sources']=[{'quote':'Ada builds\n  developer tools.'}]
+ n.add_person(s,contact,job_id=jid)
+ ai.decide.return_value={'interest':'I am curious about your developer tools.','evidence_quote':'Ada builds developer tools.'}
+ verified=client.post(endpoint,json={'job_id':jid}).json()
+ assert 'developer tools' in verified['text'] and not verified.get('notice')
+ assert ai.decide.await_count==3
 
 def test_imported_messages_stay_accessible_without_job_or_reminder(client):
  from app.store import now
