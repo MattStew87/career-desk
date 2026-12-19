@@ -345,7 +345,7 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
     }
   }
   const listCache=useRef(new Map<string,{items:Row[],total:number}>());
-  useEffect(()=>{const timer=setTimeout(()=>setSearch(q),150);return()=>clearTimeout(timer)},[q]);
+  useEffect(()=>{const timer=setTimeout(()=>setSearch(q),55);return()=>clearTimeout(timer)},[q]);
   useEffect(()=>{
     const {query,page}=target;
     const key=query+'&offset='+page*50;
@@ -690,6 +690,11 @@ function ProfileForm({state,tab,act,busy}:any){
   const field=(key:string,label:string,type='text',hint?:string)=><Field label={label} hint={hint}><input type={type} value={p[key]??''} onChange={e=>setP({...p,[key]:type==='number'?Number(e.target.value):e.target.value})}/></Field>;
   const text=(key:string,label:string,hint?:string)=><Field label={label} hint={hint}><textarea rows={3} value={p[key]} onChange={e=>setP({...p,[key]:e.target.value})}/></Field>;
   const toggle=(key:string,label:string,hint?:string)=><Toggle checked={p[key]} onChange={v=>setP({...p,[key]:v})} hint={hint}>{label}</Toggle>;
+  const eligibility=(key:string,label:string)=><Field label={label}>
+    <select value={String(p[key]??'')} onChange={e=>setP({...p,[key]:e.target.value===''?null:e.target.value==='true'})}>
+      <option value="">Not specified</option><option value="true">Yes</option><option value="false">No</option>
+    </select>
+  </Field>;
   const profile=tab==='profile';
   return <form className="settings-stack profile-settings" onSubmit={e=>{
     e.preventDefault();
@@ -707,9 +712,11 @@ function ProfileForm({state,tab,act,busy}:any){
     </section>
     <section className="settings-card">
       <h2>Work eligibility</h2>
-      {toggle('citizen','United States citizen')}
-      {toggle('authorized_us','Authorized to work in the United States')}
-      {toggle('needs_sponsorship','Requires employment sponsorship')}
+      <div className="form-grid">
+      {eligibility('citizen','United States citizen')}
+      {eligibility('authorized_us','Authorized to work in the United States')}
+      {eligibility('needs_sponsorship','Requires employment sponsorship')}
+      </div>
     </section>
     <details className="settings-card" open={!p.auto_submit}>
       <summary>Application permissions</summary>
@@ -940,7 +947,7 @@ function Answers({state,act}:any){
     setMatches([]);
     if(!term)return;
     const controller=new AbortController();
-    const timer=setTimeout(()=>api('/answers/search','POST',{query:term},controller.signal).then(ids=>{if(!controller.signal.aborted)setMatches(ids)}).catch(()=>{}),250);
+    const timer=setTimeout(()=>api('/answers/search','POST',{query:term},controller.signal).then(ids=>{if(!controller.signal.aborted)setMatches(ids)}).catch(()=>{}),100);
     return ()=>{clearTimeout(timer);controller.abort()};
   },[term]);
   const ranks=new Map(matches.map((id,i)=>[id,i+1]));

@@ -318,6 +318,8 @@ async function auditNavigation(page){
     await expect(download).toBeDisabled();
    }
    if(route==='settings/profile'){
+    await expect(page.getByText('Candidate background',{exact:true})).toHaveCount(0);
+    await expect(page.getByLabel('United States citizen',{exact:true})).toHaveValue('');
     const permissions=page.locator('details').filter({hasText:'Application permissions'});
     await expect(permissions.getByRole('switch')).toHaveCount(3);
     await expect(permissions).toContainText('Allow submission of approved roles');

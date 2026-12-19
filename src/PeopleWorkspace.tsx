@@ -36,11 +36,12 @@ function OutreachDraft({person,jobId,api,act}:any){
 export function People({state,api,act,openJob,route='people'}:any){
  const [,view,routeId,routePerson]=route.split('/');
  const group=view==='history'?'history':'jobs',jobId=view==='job'?routeId:'',personId=view==='job'?routePerson:['history','person'].includes(view)?routeId:'';
- const [search,setSearch]=useState(''),[listLoading,setListLoading]=useState(true),[listError,setListError]=useState('');
+ const [listLoading,setListLoading]=useState(true),[listError,setListError]=useState('');
  const [rows,setRows]=useState<any[]>([]),[q,setQ]=useState(''),[status,setStatus]=useState(''),[selected,setSelected]=useState<any>(null),[link,setLink]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[detailError,setDetailError]=useState('');
  const detail=useRef<HTMLElement>(null);
  const focusJob=rows[0]?.jobs.find((j:any)=>j.id===jobId);
- const visible=rows.filter(p=>(!jobId||p.jobs.some((j:any)=>j.id===jobId))&&(!status||p.status===status));
+ const needle=q.trim().toLowerCase();
+ const visible=rows.filter(p=>(!needle||(p.name+' '+p.role+' '+p.company).toLowerCase().includes(needle))&&(!jobId||p.jobs.some((j:any)=>j.id===jobId))&&(!status||p.status===status));
  if(jobId)visible.sort((a,b)=>(a.jobs.find((j:any)=>j.id===jobId)?.priority||6)-(b.jobs.find((j:any)=>j.id===jobId)?.priority||6));
  const reason=selected?.jobs.find((j:any)=>j.id===link)?.reason||selected?.reason;
  const school=selected?.sources.find((s:any)=>s.school_evidence)?.school;
@@ -50,9 +51,8 @@ export function People({state,api,act,openJob,route='people'}:any){
  const [reload,setReload]=useState(0),[retry,setRetry]=useState(0);
  const currentRoute=useRef(route);
  currentRoute.current=route;
- useEffect(()=>{const timer=setTimeout(()=>setSearch(q),150);return()=>clearTimeout(timer)},[q]);
- useEffect(()=>{const controller=new AbortController();setListLoading(true);setListError('');api('/people?'+new URLSearchParams({group,q:search,...(jobId?{job_id:jobId}:{})}),'GET',undefined,controller.signal).then((r:any)=>{if(!controller.signal.aborted)setRows(r)}).catch((e:Error)=>{if(!controller.signal.aborted)setListError(e.message)}).finally(()=>{if(!controller.signal.aborted)setListLoading(false)});return()=>controller.abort()},[group,jobId,search,state.activity?.[0]?.id,reload]);
- useEffect(()=>{setQ('');setSearch('');setStatus('');setRows([])},[group,jobId]);
+ useEffect(()=>{const controller=new AbortController();setListLoading(true);setListError('');api('/people?'+new URLSearchParams({group,...(jobId?{job_id:jobId}:{})}),'GET',undefined,controller.signal).then((r:any)=>{if(!controller.signal.aborted)setRows(r)}).catch((e:Error)=>{if(!controller.signal.aborted)setListError(e.message)}).finally(()=>{if(!controller.signal.aborted)setListLoading(false)});return()=>controller.abort()},[group,jobId,state.activity?.[0]?.id,reload]);
+ useEffect(()=>{setQ('');setStatus('');setRows([])},[group,jobId]);
  useEffect(()=>{
   const controller=new AbortController();setSelected(null);setDetailError('');setLink('');
   if(!personId){setLoading(false);return}
@@ -76,7 +76,7 @@ export function People({state,api,act,openJob,route='people'}:any){
   }return r}catch(e){if(currentRoute.current===route)setDetailError((e as Error).message)}finally{setBusy(false)}
  }
  return <div className={'people-workspace'+(personId?' viewing-person':'')}>{listError&&<p role="alert" className="inline-error">{listError}</p>}{listLoading&&<p role="status" className="helper">Loading contacts…</p>}<div className="people-head"><h1>People</h1>
-  <div className="attention-tabs people-tabs" role="tablist" aria-label="People groups">{[['jobs','Job contacts'],['history','Past job contacts']].map(([id,label])=><button role="tab" data-group={id} aria-selected={id===group} key={id} className={id===group?'active':''} onClick={()=>{location.hash=id==='jobs'?'people':'people/'+id;setQ('');setSearch('');setStatus('')}}>{label}</button>)}</div></div>
+  <div className="attention-tabs people-tabs" role="tablist" aria-label="People groups">{[['jobs','Job contacts'],['history','Past job contacts']].map(([id,label])=><button role="tab" data-group={id} aria-selected={id===group} key={id} className={id===group?'active':''} onClick={()=>{location.hash=id==='jobs'?'people':'people/'+id;setQ('');setStatus('')}}>{label}</button>)}</div></div>
   {group==='history'&&<p className="helper">Only job contacts you have marked Closed.</p>}
   {jobId&&<div className="people-job-focus"><div><small>Contacts for this application</small><strong>{focusJob?focusJob.company+' · '+focusJob.title:listLoading?'Loading application…':'Linked application'}</strong></div><a href="#people"><ArrowLeft size={14}/> All job contacts</a></div>}
   <div className="form-grid people-filters"><label>Search people<input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Name, company, or role"/></label><label>Conversation status<select aria-label="Filter by conversation status" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>

@@ -109,6 +109,14 @@ try{
  await expect(page.getByRole('button',{name:/Example Contact/})).toBeVisible();
  expect(requests.slice(before).filter(u=>new URL(u).pathname==='/api/jobs')).toEqual([]);
  await expect(page.getByRole('button',{name:/Past Contact/})).toHaveCount(0);
+ const peopleSearch=page.getByLabel('Search people');
+ const startFilter=requests.length;
+ await peopleSearch.fill('not in directory');
+ await expect(page.getByText('No matching contacts')).toBeVisible();
+ await peopleSearch.fill('EXAMPLE');
+ await expect(page.getByRole('button',{name:/Example Contact/})).toBeVisible();
+ await peopleSearch.fill('');
+ expect(requests.slice(startFilter).filter(u=>new URL(u).pathname==='/api/people')).toEqual([]);
  await page.route('**/api/people?*',async route=>{if(new URL(route.request().url()).searchParams.get('group')!=='jobs')await new Promise(r=>setTimeout(r,600));await route.continue().catch(()=>{});});
  await page.getByRole('tab',{name:'Past job contacts',exact:true}).click();
  await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
