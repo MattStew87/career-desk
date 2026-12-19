@@ -1,9 +1,10 @@
+import {fixturePort, waitForDashboard} from './fixture.mjs';
 import {chromium,expect} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 
-const directory=path.resolve('.test-output','review-'+Date.now()),port=18791,url='http://127.0.0.1:'+port;
+const directory=path.resolve('.test-output','review-'+Date.now()),port=await fixturePort(),url='http://127.0.0.1:'+port;
 await mkdir(directory,{recursive:true});
 const server=spawn('.venv/bin/python',['-c',`
 import sys,uvicorn
@@ -22,7 +23,7 @@ uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{stdio:['ignore','ignore','inherit']});
 let browser;
 try{
- for(let i=0;i<60;i++){try{if((await fetch(url+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,200))}
+ await waitForDashboard(server,port);
  browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000}});
  const errors=[];
@@ -42,6 +43,10 @@ try{
  await expect(page.locator('.review-flags p')).toContainText('The supporting evidence for this particular skill was inconclusive.');
  await page.setViewportSize({width:390,height:844});
  const flags=page.locator('.review-flags');
+ await flags.locator('summary').click();
+ await expect(flags.locator('p')).toBeHidden();
+ await flags.locator('summary').click();
+ await expect(flags.locator('p')).toBeVisible();
  expect(await flags.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  await page.screenshot({path:path.join(directory,'flags-mobile.png')});
  await page.setViewportSize({width:1440,height:1000});

@@ -1,8 +1,9 @@
+import {fixturePort, waitForDashboard} from './fixture.mjs';
 import {chromium,expect} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
-const root=process.cwd(),directory=path.join(root,'.test-output','portals-ui-'+Date.now()),port=18777;
+const root=process.cwd(),directory=path.join(root,'.test-output','portals-ui-'+Date.now()),port=await fixturePort();
 await mkdir(directory,{recursive:true});
 const server=spawn(path.join(root,'.venv/bin/python'),['-B','-c',`
 import sys,uvicorn
@@ -21,7 +22,7 @@ uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{cwd:root,stdio:['ignore','ignore','pipe']});
 let stderr='',browser;server.stderr.on('data',d=>stderr+=d);
 try{
- for(let i=0;i<80;i++){try{if((await fetch(`http://127.0.0.1:${port}/api/health`)).ok)break}catch{}await new Promise(r=>setTimeout(r,100))}
+ await waitForDashboard(server,port);
  browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(`http://127.0.0.1:${port}`);await page.getByLabel('Dashboard password').fill('portals-test-password');await page.getByLabel('Confirm password').fill('portals-test-password');await page.getByRole('button',{name:'Create workspace'}).click();

@@ -1,9 +1,10 @@
+import {fixturePort, waitForDashboard} from './fixture.mjs';
 import {chromium,expect} from '@playwright/test';
 import {spawn,execFileSync} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 
-const root=process.cwd(),port=18772,url=`http://127.0.0.1:${port}`;
+const root=process.cwd(),port=await fixturePort(),url=`http://127.0.0.1:${port}`;
 const directory=path.join(root,'.test-output',`resume-pair-${Date.now()}`);
 await mkdir(directory,{recursive:true});
 execFileSync(path.join(root,'.venv/bin/python'),['-B','-c',`
@@ -31,9 +32,7 @@ uvicorn.run(create_app(Path(sys.argv[1])/'data',run_worker=False,bootstrap=False
 let output='',browser;
 server.stderr.on('data',b=>{output=(output+b).slice(-5000)});
 try{
-  let ready=false;
-  for(let i=0;i<60;i++){try{if((await fetch(url+'/api/health')).ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,200))}
-  if(!ready)throw Error(output);
+ await waitForDashboard(server,port);
   browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   await context.request.post(url+'/api/auth/register',{data:{password:'resume-browser-password'}});

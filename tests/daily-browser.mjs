@@ -1,9 +1,10 @@
+import {fixturePort, waitForDashboard} from './fixture.mjs';
 // Real dashboard, API, scheduler and queues. All external work stays in this fixture.
 import {chromium,expect} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
-const root=process.cwd(),port=18781,url=`http://127.0.0.1:${port}`,directory=path.join(root,'.test-output',`daily-${Date.now()}`);
+const root=process.cwd(),port=await fixturePort(),url=`http://127.0.0.1:${port}`,directory=path.join(root,'.test-output',`daily-${Date.now()}`);
 await mkdir(directory,{recursive:true});
 const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
 from pathlib import Path
@@ -49,7 +50,7 @@ uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 let output='',browser;
 server.stderr.on('data',b=>output=(output+b).slice(-3000));
 try{
- for(let i=0;i<70;i++){try{if((await fetch(url+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,200))}
+ await waitForDashboard(server,port);
  browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -68,6 +69,7 @@ try{
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
    }
  }
+ await page.screenshot({path:path.join(directory,'evidence','sample.png'),clip:{x:0,y:0,width:12,height:8}});
  await page.goto(url);
  for(const label of ['Dashboard password','Confirm password'])await page.getByLabel(label,{exact:true}).fill('daily-test-password');
  await button('Create workspace').click();
@@ -103,6 +105,11 @@ try{
  await card.locator('summary').press('Enter');
  await card.locator('.daily-pending button').first().click();
  await expect(page.getByRole('link',{name:'Last screenshot'})).toHaveAttribute('href','/api/evidence/sample.png');
+ const screenshot=page.waitForEvent('popup');
+ await page.getByRole('link',{name:'Last screenshot'}).click();
+ const image=await screenshot;
+ await expect(image.locator('img')).toHaveJSProperty('naturalWidth',12);
+ await image.close();
  await expect(button('Activity')).toHaveCount(0);
  await expect(page.getByText('Application progress')).toHaveCount(0);
  const question=page.getByLabel('Application question');
@@ -146,7 +153,7 @@ try{
  await used.fill('Backend');
  await button('Save answer').click();
  await expect(count).toHaveText('5');
- await disclosure.click();
+ await disclosure.press('Enter');
  const search=page.getByLabel('Search recorded answers');
  await search.fill('Backend');
  await expect(recorded.locator('.form-answer')).toHaveCount(1);
@@ -218,14 +225,23 @@ try{
  await expect(page.getByText('3 more characters needed.')).toBeVisible();
  await evidence.fill('Your application has been received.');
  await expect(button('Confirmed failed')).toBeEnabled();
- await button('Confirmed received').click();
+ await page.setViewportSize({width:390,height:690});
+ const reply=button('Confirmed received');
+ const outcomes=[];
+ page.on('request',r=>{if(r.url().endsWith('/reconcile'))outcomes.push(r.postDataJSON().outcome)});
+ await reply.dblclick();
+ await expect(page.locator('dialog .badge')).toHaveText('Applied');
+ expect(outcomes).toEqual(['received']);
  await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
  await card.locator('.daily-pending button').first().click();
  await button('I submitted this myself').click();
  await page.getByText('Record outcome',{exact:true}).click();
  await evidence.fill('The employer explicitly said the application failed.');
+ await page.setViewportSize({width:1440,height:900});
  await button('Confirmed failed').click();
+ await expect(page.locator('dialog .badge')).toHaveText('Review');
+ expect(outcomes).toEqual(['received','not_received']);
  await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
  await expect(card.locator('.daily-counts dd')).toHaveText(['4','2','1','3']);

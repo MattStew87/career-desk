@@ -1,9 +1,10 @@
+import {fixturePort, waitForDashboard} from './fixture.mjs';
 import {chromium,expect} from '@playwright/test';
 import {spawn,execFileSync} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 const audit=process.argv.includes('--audit');
-const root=process.cwd(),port=audit?18777:18776,url=`http://127.0.0.1:${port}`,directory=path.join(root,'.test-output',`overview-${Date.now()}`);
+const root=process.cwd(),port=await fixturePort(),url=`http://127.0.0.1:${port}`,directory=path.join(root,'.test-output',`overview-${Date.now()}`);
 await mkdir(directory,{recursive:true});
 execFileSync(path.join(root,'.venv/bin/python'),['-c',`
 from pathlib import Path
@@ -61,7 +62,7 @@ uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
 let output='',browser;server.stderr.on('data',b=>output=(output+b).slice(-3000));
 try{
- for(let i=0;i<60;i++){try{if((await fetch(url+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,200))}
+ await waitForDashboard(server,port);
  browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(url);await page.getByLabel('Dashboard password',{exact:true}).fill('overview-test-password');await page.getByLabel('Confirm password',{exact:true}).fill('overview-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
@@ -237,6 +238,16 @@ async function auditNavigation(page){
    expect(overflow,route+' at '+width+'px has horizontal overflow').toBeLessThanOrEqual(1);
    await expect(page.getByRole('alert')).toHaveCount(0);
    await expect(page.getByRole('region',{name:'Research account access'})).toHaveCount(route==='settings/networking'||route==='settings/connections'||route==='people'||route==='people/history'?1:0);
+   if(route==='settings/usage'){
+    await page.getByText('Full private backup',{exact:true}).click();
+    const download=page.getByRole('button',{name:'Download full backup'});
+    await expect(download).toBeDisabled();
+    const consent=page.getByRole('checkbox',{name:/Full backups include/});
+    await consent.check();
+    await expect(download).toBeEnabled();
+    await consent.uncheck();
+    await expect(download).toBeDisabled();
+   }
    if(route==='settings/profile'){
     const permissions=page.locator('details').filter({hasText:'Application permissions'});
     await expect(permissions.getByRole('switch')).toHaveCount(3);

@@ -166,6 +166,7 @@ def test_freshness():
 
 @pytest.mark.parametrize('title,text,yes',[
     ('Software Engineer','Build data pipelines.',True),
+    ('Software Engineer','Prepare recurring reports and maintain dashboards.',False),
     ('Support Engineer','Automate ticket resolution.',True),
     ('Support Engineer','Answer tickets and reset passwords.',False),
     ('Software Engineer','Use a coding assistant to build mobile games.',False),
