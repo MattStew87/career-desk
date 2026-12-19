@@ -21,6 +21,7 @@ s.execute('INSERT INTO outreach_draft VALUES(?,?,?,?)',(p,'conversation-v1:'+j,'
 s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('call-message','call-thread','recruiter@example.org','Call with Example Recruiter','A short introductory call.',now(),j,'interview','{}',1))
 s.task('interview','Call with Example Recruiter','Discuss role',j,due=now()+86400,details={'message_id':'call-message'})
 from app.answers import save_clean
+save_clean(s,'Explain the deployment process', 'The team checked every change carefully. '*20+'End of answer.')
 save_clean(s,'Would you relocate outside approved areas where only remote work is acceptable?','No')
 for title in ('First role','Second role'):
  role,_=s.upsert_job({'company':'Sample Company','title':title,'status':'needs_you','location':'Remote'})
@@ -150,6 +151,13 @@ async function checkAnswers(page){
  await expect(page.locator('.answer-preparing')).toHaveCount(0,{timeout:1500});
  await page.getByRole('button',{name:'Close',exact:true}).click();
  await page.goto(url+'/#settings/answers');
+ const preview=page.locator('.saved-preview').filter({hasText:'Explain the deployment process'});
+ await expect(preview).toBeVisible();
+ expect(await preview.locator('.setting-text p').evaluate(p=>p.scrollWidth>p.clientWidth&&getComputedStyle(p).textOverflow==='ellipsis')).toBe(true);
+ await preview.getByRole('button',{name:'Edit'}).click();
+ const dialog=page.getByRole('dialog',{name:'Edit answer'});
+ await expect(dialog.getByLabel('Your answer')).toHaveValue(/End of answer\.$/);
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByLabel('Search saved answers').fill('move to Austin');
  await expect(page.locator('.answer-item strong').filter({hasText:'relocate outside'})).toBeVisible();
 }
@@ -198,7 +206,7 @@ async function auditNavigation(page){
  await page.getByLabel('Search sources',{exact:true}).fill('');
  await expect(counts).toHaveText('2 sources · 2 enabled · 0 disabled');
 
- const routes=['today','applications','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/review','settings/sources','settings/networking','settings/answers','settings/usage'];
+ const routes=['today','applications','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/sources','settings/networking','settings/answers','settings/usage'];
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:width===390?844:1000});
   for(const route of routes){
@@ -210,7 +218,7 @@ async function auditNavigation(page){
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
    expect(overflow,route+' at '+width+'px has horizontal overflow').toBeLessThanOrEqual(1);
    await expect(page.getByRole('alert')).toHaveCount(0);
-   await expect(page.getByRole('region',{name:'Research account access'})).toHaveCount(route==='settings/networking'||route==='people'||route==='people/history'?1:0);
+   await expect(page.getByRole('region',{name:'Research account access'})).toHaveCount(route==='settings/networking'||route==='settings/connections'||route==='people'||route==='people/history'?1:0);
   }
  }
  await page.setViewportSize({width:1440,height:1000});

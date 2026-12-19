@@ -324,14 +324,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if group=='review' and view=='summary' and store.get('daily_sessions'):
             with store.snapshot_connection() as c:
                 reviews=sessions.review_rows(c,[row['id'] for row in rows])
-            profile=Profile(**store.get('profile',{})).model_dump()
-            preferences=Preferences(**store.get('preferences',{}))
         evaluations=workflow.evaluations(store)
         for row in rows:
             if row['id'] in reviews:
                 review=reviews[row['id']]
                 row['review_version']=review['updated_at']
-                row['review_blockers']=matching.review_blockers(json.loads(review['fit']),profile,preferences,review)
             if view=='full':
                 for key in ('fit','requirements','answers'): row[key]=json.loads(row[key])
             else:

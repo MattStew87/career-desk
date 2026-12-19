@@ -24,7 +24,8 @@ def test_selected_flags_share_one_batch(client,monkeypatch):
     last=dashboard(s)['id']
     rows=client.get('/api/jobs?group=review&view=summary').json()
     reviewed={r['id']:r['review_version'] for r in rows if r['id']!=other}
-    assert all(r['review_blockers'] for r in rows)
+    assert all('review_blockers' not in r for r in rows)
+    assert client.get('/api/jobs/'+first).json()['review_blockers']
     monkeypatch.setattr('app.api.readiness',lambda _:[])
     monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
     body={'id':last,'jobs':[first,second],'reviewed':reviewed}

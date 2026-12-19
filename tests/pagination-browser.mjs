@@ -80,12 +80,12 @@ try{
  await expect(page.getByRole('button',{name:/Past Contact/})).toBeVisible();
  await expect(page.getByRole('button',{name:/Example Contact/})).toHaveCount(0);
  await page.goto(`http://127.0.0.1:${port}/#settings/review`);
- const uncapped=page.getByRole('checkbox',{name:'Temporarily remove daily grading and application caps'});
- await uncapped.check();await expect(page.getByLabel('Maximum applications per day',{exact:true})).toBeDisabled();
- await page.getByRole('button',{name:'Save automation settings',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Job preferences',exact:true})).toBeVisible();
+ await expect(page.getByRole('link',{name:'Automation'})).toHaveCount(0);
+ const saved=async()=>page.evaluate(()=>fetch('/api/state?scope=settings/preferences').then(r=>r.json()).then(s=>s.preferences));
+ const beforeSave=await saved();
+ await page.getByRole('button',{name:'Save preferences'}).click();
  await expect(page.getByText('Preferences saved',{exact:true})).toBeVisible();
- await page.reload();await expect(uncapped).toBeChecked();
- await uncapped.uncheck();await page.getByRole('button',{name:'Save automation settings',exact:true}).click();
- await expect(page.getByLabel('Maximum applications per day',{exact:true})).toBeEnabled();
+ expect(await saved()).toEqual(beforeSave);
  expect(errors).toEqual([]);console.log('Pagination, rapid filter cancellation, search reset, detail preservation, scoped requests and desktop/mobile passed:',directory);
 }finally{await browser?.close();server.kill('SIGTERM');if(server.exitCode===null)await new Promise(r=>server.once('exit',r));if(stderr.includes('Traceback'))console.error(stderr);}

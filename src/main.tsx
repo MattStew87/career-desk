@@ -8,6 +8,7 @@ import {createRoot} from 'react-dom/client';
 import {Activity, ArrowUpRight, Bell, BriefcaseBusiness, Check, CheckCircle2, ChevronRight, Circle, Clock3, Download, ExternalLink, FileText, Inbox, LoaderCircle, LogOut, Menu, Image as ImageIcon, Plus, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Upload, X} from 'lucide-react';
 import './style.css';
 import './theme.css';
+import './workspace.css';
 import './review.css';
 import './people.css';
 import {UsageCharts} from './UsageCharts';
@@ -45,7 +46,7 @@ function Modal({title,children,onClose,wide=false}:{title:string,children:ReactN
 function App(){
   const [auth,setAuth]=useState<Row|null>(null),[state,setState]=useState<Row|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [route,setRoute]=useState(location.hash.slice(1)||'today'),[job,setJob]=useState<string|null>(null),[message,setMessage]=useState<string|null>(null),[busy,setBusy]=useState(false),[mobile,setMobile]=useState(false);
-  const scope=route.split('/')[0]==='messages'?'applications':route.startsWith('settings/')?route:route.split('/')[0];
+  const scope=route==='settings/review'?'settings/preferences':route.split('/')[0]==='messages'?'applications':route.startsWith('settings/')?route:route.split('/')[0];
   const stateRequest=useRef<AbortController|null>(null);
   const currentScope=useRef(scope);
   currentScope.current=scope;
@@ -74,7 +75,7 @@ function App(){
   if(!state)return <div className="loading">{error?<><span role="alert">{error}</span><button className="subtle" onClick={()=>{setError('');void load()}}>Retry</button></>:<><LoaderCircle className="spin"/> Opening your desk</>}</div>;
   const section=['today','applications','people','settings'].includes(scope.split('/')[0])?scope.split('/')[0]:'today',missing=state.readiness.filter((x:Row)=>!x.ok);
   return <Feedback.Provider value={{error,notice,clear:()=>setError('')}}><div className="shell">
-    {mobile&&<button className="nav-scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}<aside className={mobile?'sidebar open':'sidebar'}><a href="#today" className="brand"><span className="brand-mark">c<span>·</span></span><div>Career Desk<small>Your search, in motion.</small></div></a>
+    {mobile&&<button className="nav-scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}<aside className={mobile?'sidebar open':'sidebar'}><a href="#today" className="brand"><span className="brand-mark">c<span>·</span></span><div>Career Desk</div></a>
       <nav aria-label="Main navigation"><a href="#today" className={section==='today'?'selected':''}><Inbox size={19}/>Today</a><a href="#applications" className={section==='applications'?'selected':''}><BriefcaseBusiness size={19}/>Applications</a><a href="#people" className={section==='people'?'selected':''}><Search size={19}/>People</a></nav>
       <div className="workspace-tools">
         <a href="#settings/profile" aria-current={section==='settings'?'page':undefined}><SettingsIcon size={18}/>Settings</a>
@@ -84,7 +85,7 @@ function App(){
         }}><LogOut size={17}/></button>
       </div>
     </aside>
-    <main><header className="topbar"><button className="icon mobile-toggle" aria-label="Toggle navigation" onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Your workspace <ChevronRight size={14}/><strong>{section==='settings'?'Settings':section==='applications'?'Applications':section==='people'?'People':'Today'}</strong></div><div className="top-actions">{state.worker.active&&<span className="working"><LoaderCircle className="spin" size={14}/>{pretty(state.worker.active.kind)}</span>}</div></header>
+    <main><header className="topbar"><button className="icon mobile-toggle" aria-label="Toggle navigation" onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Career Desk <ChevronRight size={14}/><strong>{section==='settings'?'Settings':section==='applications'?'Applications':section==='people'?'People':'Today'}</strong></div><div className="top-actions">{state.worker.active&&<span className="working"><LoaderCircle className="spin" size={14}/>{pretty(state.worker.active.kind)}</span>}</div></header>
       {error&&<div role="alert" className="banner error">{error}<button className="icon" aria-label="Dismiss error" onClick={()=>setError('')}><X size={16}/></button></div>}
       {notice&&<div role="status" className="toast"><CheckCircle2 size={18}/>{notice}</div>}
       <div className="content">{section==='people'&&<ResearchAccess state={state} api={api} act={act}/>}
@@ -111,7 +112,6 @@ const groupLabels:Row={networking_saic:'Networking SAIC',networking_hold:'Networ
 const groupStages=[{label:'Pipeline',groups:['unscored','scoring','review','finding_contacts','networking_hold','networking_saic','ready','applying']},{label:'Blocked',groups:['needs_input','agent_issue','unconfirmed']},{label:'Outcomes',groups:['applied','rejected','skipped','withdrawn']}];
 const groupOrder=groupStages.flatMap(stage=>stage.groups);
 const orderedGroups=(rows:Row[])=>{const groups=(rows||[]).filter(g=>!g.archived&&g.count>0);return groups.sort((a,b)=>groupOrder.indexOf(a.name)-groupOrder.indexOf(b.name))};
-const jobHint=(j:Row)=>['networking_hold','networking_saic'].includes(j.workflow_group)?'Waiting for you to release the referral hold':j.workflow_group==='finding_contacts'?'Contact research must finish before applying':j.evaluation?.message||(j.submission_state==='pending'&&j.workflow_group==='unconfirmed'?'Checking for a confirmation email':j.blocker||({saved:'Queue scoring to check this role',discovered:'Waiting for a fit check',review:'Waiting for your decision',matched:'Queued for the agent',queued:'Queued for the agent',applying:'Agent is completing the application',needs_you:'Waiting for your input',uncertain:'Agent investigation; no answer needed',applied:'Application received',interview:'Interview stage',assessment:'Assessment requested',offer:'Offer received',rejected:'Employer declined',withdrawn:'Withdrawn',skipped:'Not pursuing'} as Row)[j.status]);
 function GroupBadge({group,previousScore,status,evaluation}:any){return <span className={'badge '+group}>{group==='scoring'&&evaluation?.state==='queued'?(typeof previousScore==='number'?'Re-score queued':'Scoring queued'):group==='scoring'&&typeof previousScore==='number'?'Re-scoring':group==='applied'&&['interview','assessment','offer'].includes(status)?pretty(status):groupLabels[group]||pretty(group)}</span>}
 
 const activityLabels:Record<string,string>={
@@ -273,9 +273,37 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{clearTimeout(timer);if(!controller.signal.aborted)setLoading(false)});
     return()=>{clearTimeout(timer);controller.abort()};
   },[search,status,sort,refreshKey,page,retry]);
-  return <><h1 className="sr-only">Applications</h1>{statusCounts.length>0&&<div className="status-summary" role="group" aria-label="Application groups">{groupStages.map(stage=>{const items=statusCounts.filter((c:Row)=>stage.groups.includes(c.name));return items.length>0&&<div className="status-stage" key={stage.label}><span className="status-stage-label">{stage.label}</span><div className="status-stage-options">{items.map((c:Row)=><button key={c.name} className={status===c.name?'selected':''} data-status={c.name} aria-pressed={status===c.name} title={`Show ${groupLabels[c.name].toLowerCase()} jobs; click again to show all`} onClick={()=>setStatus(status===c.name?'':c.name)}><span>{groupLabels[c.name]}</span><strong>{c.count.toLocaleString()}</strong></button>)}</div></div>})}</div>}<div className="list-toolbar"><EmployerPortals api={api} Modal={Modal}/><a className="button subtle" href="/api/export?format=csv" download><Download size={16}/>Export</a><label className="search"><Search size={18}/><input aria-label="Search applications" placeholder="Search roles, companies, or notes" value={q} onChange={e=>setQ(e.target.value)}/></label><select aria-label="Sort applications" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="score">Highest score</option></select>{status&&<button className="subtle small" onClick={()=>setStatus('')}>Show all jobs</button>}</div>
+  return <>
+    <div className="page-title">
+      <h1>Applications</h1>
+      <div className="page-actions">
+        <EmployerPortals api={api} Modal={Modal}/>
+        <a className="button subtle" href="/api/export?format=csv" download><Download size={16}/>Export</a>
+      </div>
+    </div>
+    <section className="application-directory panel">
+      {statusCounts.length>0&&<div className="status-summary" role="group" aria-label="Application groups">
+        {groupStages.map(stage=>{
+          const items=statusCounts.filter((c:Row)=>stage.groups.includes(c.name));
+          return items.length>0&&<div className="status-stage" key={stage.label}>
+            <span className="status-stage-label sr-only">{stage.label}</span>
+            <div className="status-stage-options">{items.map((c:Row)=>
+              <button key={c.name} className={status===c.name?'selected':''} data-status={c.name}
+                aria-pressed={status===c.name} onClick={()=>setStatus(status===c.name?'':c.name)}>
+                <span>{groupLabels[c.name]}</span><strong>{c.count.toLocaleString()}</strong>
+              </button>)}</div>
+          </div>
+        })}
+      </div>}
+      <div className="list-toolbar">
+        <label className="search"><Search size={18}/><input aria-label="Search applications" placeholder="Search roles, companies or notes" value={q} onChange={e=>setQ(e.target.value)}/></label>
+        <select aria-label="Sort applications" value={sort} onChange={e=>setSort(e.target.value)}>
+          <option value="newest">Newest first</option><option value="score">Highest score</option>
+        </select>
+        {status&&<button className="text-button" onClick={()=>setStatus('')}>Show all jobs</button>}
+      </div>
     {canSelect&&<section className="review-toolbar" aria-label="Review approvals">
-      <div><strong>{selected.length} selected</strong><p>Approving accepts the flags below. {adding?'Selected roles join your running batch.':'Regular limits and holds still apply.'}</p></div>
+      <div><strong>{selected.length} selected</strong><p>Open a role to check its flags before approving. {adding?'Selected roles join your running batch.':'Regular limits and holds still apply.'}</p></div>
       <button className="text-button" disabled={busy} onClick={()=>setChosen(selected.length?{}:selection(eligible.slice(0,40)))}>
         {selected.length?'Clear selection':eligible.length>40?'Select first 40':'Select all on page'}
       </button>
@@ -285,9 +313,26 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
     </section>}
     {status==='review'&&!adding&&batch&&['applying','searching','review'].includes(batch.state)&&
       <p className="helper">{batch.state==='applying'?'Resume your paused batch':'Finish your current search'} on <a href="#today">Today</a> before approving flagged roles.</p>}
-    {error&&<p role="alert" className="inline-error">{error} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}<section className={canSelect?'panel job-list reviewing':'panel job-list'}>{loading&&!jobs.length?<div className="loading small"><LoaderCircle className="spin"/>Loading applications</div>:error&&!jobs.length?null:!jobs.length?<Empty icon={BriefcaseBusiness} title={q||status?'No matching applications':'Your next opportunity starts here'}>{q||status?'Try another search or status.':<span>Jobs from your enabled discovery sources appear here.</span>}</Empty>:<><div className="job-list-head"><span>Role & company</span><span>Details</span><span>Status</span><span>Date</span></div>
+    {error&&<p role="alert" className="inline-error">{error} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}<section className={canSelect?'job-list reviewing':'job-list'}>{loading&&!jobs.length?<div className="loading small"><LoaderCircle className="spin"/>Loading applications</div>:error&&!jobs.length?null:!jobs.length?<Empty icon={BriefcaseBusiness} title={q||status?'No matching applications':'Your next opportunity starts here'}>{q||status?'Try another search or status.':<span>Jobs from your enabled discovery sources appear here.</span>}</Empty>:<>
     {jobs.map(j=>{
-      const row=<button key={j.id} className="job-row" onClick={()=>openJob(j.id)}><div className="job-company"><span className="company-avatar">{j.company.slice(0,1)||'?'}</span><div><strong>{j.title}</strong><span>{j.company||'Company not supplied'}</span></div></div><div className="job-meta"><span>{j.location||'Location not specified'}</span><small>{pay(j)}</small></div><div><GroupBadge group={j.workflow_group} previousScore={j.fit.score} evaluation={j.evaluation} status={j.status}/><small className="job-next">{jobHint(j)}</small>{j.fit.score!==undefined&&<small className="fit-score">{j.workflow_group==='scoring'?'Previous score: ':''}{j.fit.score}/100{j.workflow_group==='scoring'?'':' fit'}</small>}{['networking_hold','networking_saic','finding_contacts'].includes(j.workflow_group)&&<small className="fit-score">{j.workflow_group==='networking_saic'?j.networking_reason:j.fit.networking?.score!==undefined?`${j.fit.networking.score}/100 networking`:j.workflow_group==='networking_hold'?'No networking score':'Networking score pending'}</small>}{j.workflow_group==='networking_hold'&&j.networking_reason&&<small>{j.networking_reason}</small>}</div><small title={(j.applied_at?'Applied ':'Added ')+time(j.applied_at||j.created_at)}>{date(j.applied_at||j.created_at)}{j.source==='manual'&&<span className="manual-label">Added by you</span>}</small></button>;
+      const group=j.workflow_group;
+      const networking=['networking_hold','finding_contacts'].includes(group);
+      const salary=j.salary_min||j.salary_max?pay(j):'';
+      const row=<button key={j.id} className="job-row" onClick={()=>openJob(j.id)}>
+        <span className="role-icon"><BriefcaseBusiness size={19}/></span>
+        <span className="role-identity">
+          <strong>{j.title}</strong>
+          <span>{[j.company,j.location,salary].filter(Boolean).join(' · ')}</span>
+          {networking&&<small>{j.fit.networking?.score!==undefined?`${j.fit.networking.score}/100 networking`:group==='networking_hold'?'No networking score':'Networking score pending'}</small>}
+          {['networking_hold','networking_saic'].includes(group)&&j.networking_reason&&<small>{j.networking_reason}</small>}
+        </span>
+        <span className="role-date" title={(j.applied_at?'Applied ':'Added ')+time(j.applied_at||j.created_at)}>{date(j.applied_at||j.created_at)}</span>
+        <span className="role-stage">
+          <GroupBadge group={group} previousScore={j.fit.score} evaluation={j.evaluation} status={j.status}/>
+          {j.fit.score!==undefined&&<small>{group==='scoring'?'Previous score '+j.fit.score:j.fit.score+'/100 fit'}</small>}
+        </span>
+        <ChevronRight className="role-chevron" size={18}/>
+      </button>;
       if(!canSelect)return row;
       const checked=selected.includes(j);
       return <div className="review-entry" key={j.id}>
@@ -297,9 +342,8 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy}:any){
             onChange={()=>setChosen(selection(checked?selected.filter(item=>item!==j):[...selected,j]))}/>
         </label>}
         {row}
-        {j.review_blockers&&<p>{j.review_blockers.join(' ')}</p>}
       </div>
-    })}</>}</section><div className="overview-links">{page>0&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n-1)}>Previous applications</button>}{(page+1)*50<total&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n+1)}>Next applications</button>}</div><p className="list-foot">{sort==='score'?'Highest score first':'Newest first'} · {total?`${page*50+1}–${page*50+jobs.length}`:'0'} of {total} jobs</p></>
+    })}</>}</section></section><div className="overview-links">{page>0&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n-1)}>Previous applications</button>}{(page+1)*50<total&&<button className="subtle" disabled={loading} onClick={()=>setPage(n=>n+1)}>Next applications</button>}</div><p className="list-foot">{sort==='score'?'Highest score first':'Newest first'} · {total?`${page*50+1}–${page*50+jobs.length}`:'0'} of {total} jobs</p></>
 }
 
 function JobForm({initial,onClose,onSave}:any){
@@ -397,7 +441,7 @@ function JobDetail({id,onClose,act,openMessage}:any){
     {tab==='details'&&job.browser_view?.available&&!job.browser_view?.busy&&<BrowserView id={id} api={api} onChange={load} pending={job.submission_state==='pending'} resume={issue}/>}
     {tab==='details'&&job.posting_check&&<section className="callout"><h3>Posting availability: {pretty(job.posting_check.state)}</h3><p>{job.posting_check.reason||'Checking the employer posting before applying.'}</p>{['pending','unknown'].includes(job.posting_check.state)&&<p className="helper">Applications wait for verification. Next check: {job.posting_check.next_check?time(job.posting_check.next_check):'Queued'}.</p>}{job.posting_check.evidence.map((url:string)=><a key={url} href={url} target="_blank" rel="noreferrer">Employer evidence</a>)}</section>}
     {tab==='details'&&<JobNetworking job={job} api={api} act={act} reload={load} onClose={onClose}/>}
-    {job.workflow_group==='review'&&<div className="review-flags"><h3>Flagged for your review</h3><ul>{(job.review_blockers?.length?job.review_blockers:[job.fit.summary||'This match needs your decision.']).map((c:string,i:number)=><li key={i}>{c}</li>)}</ul></div>}
+    {tab==='details'&&job.workflow_group==='review'&&<div className="review-flags"><h3>Flagged for your review</h3><ul>{(job.review_blockers?.length?job.review_blockers:[job.fit.summary||'This match needs your decision.']).map((c:string,i:number)=><li key={i}>{c}</li>)}</ul></div>}
 
     {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{job.tasks?.filter((t:Row)=>t.kind==='browser'&&!(issue&&manual)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={async(fn:any,msg:string)=>{return act(async()=>{const r=await fn();await load();return r},msg)}}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section"><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
     {tab==='messages'&&(job.messages.length?<div className="messages">{job.messages.map((m:Row)=><button className="message" key={m.id} onClick={()=>openMessage(m.id)}><div><strong>{m.subject}</strong><span>{m.sender}</span></div><small>{date(m.received_at)}</small></button>)}</div>:<Empty title="No messages linked yet">Gmail replies will appear here when they can be matched to this application.</Empty>)}
@@ -418,31 +462,122 @@ function MessageView({id,onClose}:any){
   </div></Modal>
 }
 
+const settingsTabs=[
+  ['profile','Profile'],['preferences','Job preferences'],['resume','Résumés'],['connections','Connections'],
+  ['sources','Discovery'],['networking','Networking'],['answers','Saved answers'],['usage','Usage & backup']
+];
+
 function Settings({state,tab,act,busy}:any){
-  if(!['profile','preferences','resume','connections','review','sources','networking','answers','usage'].includes(tab))tab='profile';
-  const tabs=[['profile','Your profile'],['preferences','Job preferences'],['resume','Résumé'],['connections','Connections'],['review','Automation'],['sources','Discovery'],['networking','Networking'],['answers','Saved answers'],['usage','Usage & backup']];
-  return <><h1 className="sr-only">Settings</h1><div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">{tabs.map(([id,label])=><a key={id} href={'#settings/'+id} className={tab===id?'active':''}>{label}{state.readiness.some((x:Row)=>x.section===id&&!x.ok)&&<span className="setup-dot"/>}</a>)}</nav><section className="panel settings-panel">
-    {(tab==='profile'||tab==='preferences'||tab==='review')&&<ProfileForm key={tab} state={state} tab={tab} act={act} busy={busy}/>}
-    {tab==='resume'&&<ResumeSettings state={state} act={act} busy={busy}/>}
-    {tab==='connections'&&<Connections state={state} act={act} busy={busy}/>}
-    {tab==='networking'&&<NetworkingSettings state={state} api={api} act={act}/>}
-    {tab==='sources'&&<Sources state={state} act={act}/>}
-    {tab==='answers'&&<Answers state={state} act={act}/>}
-    {tab==='usage'&&<Usage state={state} act={act}/>}
-  </section></div></>
+  if(tab==='review')tab='preferences';
+  const [current,title]=settingsTabs.find(([id])=>id===tab)||settingsTabs[0];
+  return <div className="settings-layout">
+    <nav className="settings-nav" aria-label="Settings sections">
+      {settingsTabs.map(([id,label])=><a key={id} href={'#settings/'+id}
+        aria-current={current===id?'page':undefined} className={current===id?'active':''}>
+        {label}{state.readiness.some((x:Row)=>x.section===id&&!x.ok)&&<span className="setup-dot"/>}
+      </a>)}
+    </nav>
+    <h1>{title}</h1>
+    <div className="settings-panel">
+      {(current==='profile'||current==='preferences')&&<ProfileForm key={current} state={state} tab={current} act={act} busy={busy}/>}
+      {current==='resume'&&<ResumeSettings state={state} act={act} busy={busy}/>}
+      {current==='connections'&&<div className="settings-stack">
+        <ResearchAccess state={state} api={api} act={act} always/>
+        <Connections state={state} act={act} busy={busy}/>
+      </div>}
+      {current==='networking'&&<NetworkingSettings state={state} api={api} act={act}/>}
+      {current==='sources'&&<Sources state={state} act={act}/>}
+      {current==='answers'&&<Answers state={state} act={act}/>}
+      {current==='usage'&&<Usage state={state} act={act}/>}
+    </div>
+  </div>
 }
 
 function ProfileForm({state,tab,act,busy}:any){
-  const [p,setP]=useState<Row>(state.profile),[prefs,setPrefs]=useState<Row>(state.preferences);
+  const [p,setP]=useState<Row>(state.profile);
   const field=(key:string,label:string,type='text',hint?:string)=><Field label={label} hint={hint}><input type={type} value={p[key]??''} onChange={e=>setP({...p,[key]:type==='number'?Number(e.target.value):e.target.value})}/></Field>;
   const text=(key:string,label:string,hint?:string)=><Field label={label} hint={hint}><textarea rows={3} value={p[key]} onChange={e=>setP({...p,[key]:e.target.value})}/></Field>;
   const toggle=(key:string,label:string,hint?:string)=><Toggle checked={p[key]} onChange={v=>setP({...p,[key]:v})} hint={hint}>{label}</Toggle>;
-  return <form onSubmit={async e=>{e.preventDefault();await act(async()=>{await api('/profile','PUT',p);if(tab==='review')await api('/preferences','PUT',pick(prefs,['daily_volume_uncapped','daily_limit','mail_minutes','followup_days','daily_match_limit','daily_model_call_limit','min_score','company_daily_limit']));return {ok:true}},'Preferences saved')}}>
-    {tab==='profile'&&<><h2>Your application details</h2><p className="section-description">These are the facts the agent can use. Review them before enabling submissions.</p><div className="form-grid">{field('name','Full name')}{field('email','Application email','email')}{field('phone','Phone','tel')}{field('city','City')}{field('region','State / region')}{field('country','Country')}{field('linkedin','LinkedIn','url')}{field('github','GitHub','url')}{field('portfolio','Portfolio (optional)','url')}{field('start_date','Earliest start date / notice period','text','A date or a clear answer such as “two weeks after accepting.”')}</div>{toggle('citizen','United States citizen')}{toggle('authorized_us','Authorized to work in the United States')}{toggle('needs_sponsorship','Requires employment sponsorship')}<details className="detail-section"><summary>Candidate background</summary>{text('background','Approved background','The agent can use this alongside your résumé. Correct any statement that is inaccurate.')}</details></>}
-    {tab==='preferences'&&<><h2>The right opportunities</h2><p className="section-description">Focus on responsibilities and actual working hours, including Eastern daylight saving time.</p><h3 className="settings-group-title">Location & employment</h3><p className="helper">Remote first, then hybrid, then on-site in the cities you select below.</p>{['Boston, MA','Washington, DC'].map(city=><label className="check-label" key={city}><input type="checkbox" checked={(p.nonremote_locations||[]).includes(city)} onChange={e=>setP({...p,remote_only:true,nonremote_locations:e.target.checked?[...(p.nonremote_locations||[]),city]:(p.nonremote_locations||[]).filter((x:string)=>x!==city)})}/>Also consider hybrid and on-site roles in {city} and adjacent areas{city==='Washington, DC'?' including Arlington, VA':''}</label>)}{field('employment','Employment type')}<h3 className="settings-group-title">Compensation</h3><div className="form-grid">{field('salary_target_low','Preferred base pay from ($)','number')}{field('salary_target_high','Preferred base pay to ($)','number')}{field('salary_default','Desired salary when one number is required ($)','number')}{field('salary_min','Private screening floor ($)','number','Below this amount requires review. It is never quoted to employers.')}</div><p className="helper">No maximum salary filter. Undisclosed salary remains eligible; higher published minimums take precedence over your default answer.</p><h3 className="settings-group-title">Working hours & commitments</h3><div className="form-grid">{field('earliest_hour','Earliest regular start (Boston, 0–23)','number')}{field('latest_hour','Latest regular finish (Boston, 1–24)','number')}</div>{text('meeting_flexibility','Flexibility for occasional meetings','For example: up to two hours earlier once a week.')}{toggle('hours_confirmed','This working-hour band is correct')}{toggle('apply_with_missing_terms','Apply when employment details are omitted','Keep missing salary, hours, benefits, travel and on-call details visible without holding otherwise suitable roles. Explicit conflicts and unclear remote or location eligibility still stop applications.')}{text('on_call','On-call and overnight incidents')}{text('travel','Company travel')}<h3 className="settings-group-title">Role focus</h3>{text('targets','Applied AI and workflow automation')}{text('secondary','Data engineering and infrastructure')}{text('review_roles','How to interpret these roles')}{text('exclusions','Roles to exclude')}{text('employer_exclusions','Employers to exclude','Separate company names with commas or new lines.')}</>}
-    {tab==='review'&&<><h2>Set the pace</h2><p className="section-description">Daily limits reset at midnight Boston time. Pausing and resuming does not reset them.</p><label className="check-label"><input type="checkbox" checked={!!prefs.daily_volume_uncapped} onChange={e=>setPrefs({...prefs,daily_volume_uncapped:e.target.checked})}/>Temporarily remove daily grading and application caps</label><p className="helper">Includes the per-company cap. Saved limits below return when you turn this off and save. Duplicate checks and qualification rules still apply.</p><div className="form-grid"><Field label="Maximum applications per day" hint="Includes attempts whose submission is still unconfirmed."><input type="number" min={1} max={150} disabled={prefs.daily_volume_uncapped} value={prefs.daily_limit} onChange={e=>setPrefs({...prefs,daily_limit:Number(e.target.value)})}/></Field><Field label="Job evaluations per day" hint="Only jobs that pass the free filters use an AI fit check."><input type="number" min={1} max={1000} disabled={prefs.daily_volume_uncapped} value={prefs.daily_match_limit} onChange={e=>setPrefs({...prefs,daily_match_limit:Number(e.target.value)})}/></Field><Field label="Model calls per day, excluding people research" hint="Use 0 for no daily call cap. People research uses page, contact and time limits instead."><input type="number" min={0} max={100000} value={prefs.daily_model_call_limit} onChange={e=>setPrefs({...prefs,daily_model_call_limit:Number(e.target.value)})}/></Field></div><h3 className="settings-group-title">Per-company limit</h3><p className="helper">No waiting period or monthly cap. Interviews at a company do not block its other roles. Duplicate applications remain blocked.</p><div className="form-grid"><Field label="Applications per company per day" hint="Up to 10 distinct roles. Includes unconfirmed submission attempts; resets at midnight Eastern time."><input type="number" min={1} max={10} disabled={prefs.daily_volume_uncapped} value={prefs.company_daily_limit} onChange={e=>setPrefs({...prefs,company_daily_limit:Number(e.target.value)})}/></Field></div><h3 className="settings-group-title">Schedule</h3><div className="form-grid"><Field label="Check Gmail every (minutes)"><input type="number" min={2} max={60} value={prefs.mail_minutes} onChange={e=>setPrefs({...prefs,mail_minutes:Number(e.target.value)})}/></Field><Field label="Follow-up reminder after (days)"><input type="number" min={1} max={60} value={prefs.followup_days} onChange={e=>setPrefs({...prefs,followup_days:Number(e.target.value)})}/></Field></div><h3 className="settings-group-title">Matching</h3><Field label="Minimum automatic match score" hint="Suitable roles at or above this score can apply automatically. Explicit conflicts still block them."><input type="number" min={0} max={100} value={prefs.min_score} onChange={e=>setPrefs({...prefs,min_score:Number(e.target.value)})}/></Field><h3 className="settings-group-title">What the agent can do</h3>{toggle('auto_submit','Submit matching applications automatically','Unknown required answers and uncertain matches become tasks for you.')}{toggle('auto_create_accounts','Create job-site accounts when required','Unique passwords are stored encrypted on Pine.')}{toggle('cover_letters','Create cover letters when requested','The agent may attach or enter a factual letter using your approved experience.')}<p className="helper">Your approved résumés are submitted unchanged.</p><h3 className="settings-group-title">Ready to apply</h3>{toggle('existing_reviewed','I’ve added existing applications or exclusions','Keep existing application records current so the agent can avoid duplicates.')}{toggle('facts_confirmed','I’ve reviewed my profile, résumé, and application answers')}<div className="readiness">{state.readiness.map((r:Row)=><a href={'#settings/'+r.section} key={r.label}>{r.ok?<CheckCircle2 size={17}/>:<Circle size={17}/>}<span>{r.label}</span></a>)}</div><p className="helper">Start a session on Today when setup is complete. Email monitoring continues between sessions.</p></>}
-    <div className="sticky-save"><button className="primary" disabled={busy}>Save {tab==='profile'?'profile':tab==='review'?'automation settings':'preferences'}</button></div></form>
+  const profile=tab==='profile';
+  return <form className="settings-stack profile-settings" onSubmit={e=>{
+    e.preventDefault();
+    act(()=>api('/profile','PUT',p),'Preferences saved');
+  }}>
+    {profile?<><section className="settings-card">
+      <h2>Contact details</h2>
+      <div className="form-grid">
+        {field('name','Full name')}{field('email','Application email','email')}
+        {field('phone','Phone','tel')}{field('city','City')}
+        {field('region','State / region')}{field('country','Country')}
+        {field('linkedin','LinkedIn','url')}{field('github','GitHub','url')}
+        {field('portfolio','Portfolio (optional)','url')}{field('start_date','Start date or notice period')}
+      </div>
+    </section>
+    <section className="settings-card">
+      <h2>Work eligibility</h2>
+      {toggle('citizen','United States citizen')}
+      {toggle('authorized_us','Authorized to work in the United States')}
+      {toggle('needs_sponsorship','Requires employment sponsorship')}
+    </section>
+    <details className="settings-card"><summary>Candidate background</summary>
+      {text('background','Approved background','Career Desk uses this alongside your résumé.')}
+    </details>
+    <details className="settings-card" open={!p.facts_confirmed||!p.existing_reviewed||!p.auto_submit}>
+      <summary>Application permissions</summary>
+      {toggle('existing_reviewed','I’ve added existing applications or exclusions')}
+      {toggle('facts_confirmed','I’ve reviewed my profile, résumé and answers')}
+      {toggle('auto_submit','Allow submission of approved roles','You still choose which roles to approve.')}
+      {toggle('auto_create_accounts','Create employer accounts when required')}
+      {toggle('cover_letters','Write cover letters when requested')}
+    </details></>:<>
+    <section className="settings-card">
+      <h2>Where you can work</h2>
+      <p>Remote roles come first. Choose where you would also work in person.</p>
+      {['Boston, MA','Washington, DC'].map(city=><label className="check-label" key={city}>
+        <input type="checkbox" checked={(p.nonremote_locations||[]).includes(city)}
+          onChange={e=>setP({...p,remote_only:true,nonremote_locations:e.target.checked?
+            [...(p.nonremote_locations||[]),city]:(p.nonremote_locations||[]).filter((x:string)=>x!==city)})}/>
+        Also consider hybrid and on-site roles in {city} and adjacent areas{city==='Washington, DC'?' including Arlington, VA':''}
+      </label>)}
+      {field('employment','Employment type')}
+    </section>
+    <section className="settings-card">
+      <h2>Compensation</h2>
+      <p>Annual base pay in US dollars. Once pay is acceptable, fit comes first.</p>
+      <div className="form-grid">
+        {field('salary_target_low','Target range from ($)','number')}
+        {field('salary_target_high','Target range to ($)','number')}
+      </div>
+      {field('salary_default','Single-number application answer ($)','number','Adjusted to the employer’s published annual base range.')}
+      <div className="private-pay">
+        <h3><ShieldCheck size={17}/> Private screening</h3>
+        <p>Compare the top of the posted range. Undisclosed pay stays eligible. Neither threshold is shared with employers.</p>
+        <div className="form-grid">
+          {field('salary_min','Exclude below ($)','number')}
+          {field('salary_preferred_min','Acceptable from ($)','number')}
+        </div>
+        <small>In between, review exceptional fit, benefits, flexibility and growth.</small>
+      </div>
+    </section>
+    <details className="settings-card" open={!p.hours_confirmed}><summary>Hours and commitments</summary>
+      <div className="form-grid">
+        {field('earliest_hour','Earliest regular start (Boston, 0–23)','number')}
+        {field('latest_hour','Latest regular finish (Boston, 1–24)','number')}
+      </div>
+      {text('meeting_flexibility','Flexibility for occasional meetings')}
+      {toggle('hours_confirmed','This working-hour band is correct')}
+      {toggle('apply_with_missing_terms','Allow missing employment details','Explicit conflicts and eligibility checks still apply.')}
+      {text('on_call','On-call and overnight incidents')}{text('travel','Company travel')}
+    </details>
+    <details className="settings-card"><summary>Role focus and exclusions</summary>
+      {text('targets','Applied AI and workflow automation')}{text('secondary','Data engineering and infrastructure')}
+      {text('review_roles','How to interpret these roles')}{text('exclusions','Roles to exclude')}
+      {text('employer_exclusions','Employers to exclude','Separate company names with commas or new lines.')}
+    </details></>}
+    <div className="save-row"><button className="primary" disabled={busy}>Save {profile?'profile':'preferences'}</button></div>
+  </form>
 }
+
 
 function ResumeSettings({state,act,busy}:any){
   const [loading,setLoading]=useState(false),[deleting,setDeleting]=useState<Row|null>(null);

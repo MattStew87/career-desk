@@ -13,7 +13,11 @@ sys.path.insert(0,'tests')
 from test_review_selection import flagged_roles
 app=api.create_app(Path(sys.argv[1]),bootstrap=False,run_worker=False)
 api.readiness=lambda _: []
-flagged_roles(app.state.store)
+roles=flagged_roles(app.state.store)
+job=app.state.store.job(roles[0])
+app.state.store.update_job(roles[0],fit={**job['fit'],'eligibility':[{
+    'kind':'essential','status':'unknown','requirement':'Spreadsheet modeling','reason':'The supporting evidence for this particular skill was inconclusive.'
+}]})
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{stdio:['ignore','ignore','inherit']});
 let browser;
@@ -27,6 +31,14 @@ try{
  await page.goto(url+'/#applications/review');
  for(const label of ['Dashboard password','Confirm password'])await page.getByLabel(label,{exact:true}).fill('review-test-password');
  await button('Create workspace').click();
+ const example=page.locator('.review-entry').filter({hasText:'Example 0'});
+ await expect(example.locator('p')).toHaveCount(0);
+ await expect(example).not.toContainText('Spreadsheet modeling');
+ await example.locator('.job-row').hover();
+ expect(await example.evaluate(e=>getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+ await example.locator('.job-row').click();
+ await expect(page.locator('.review-flags li').first()).toHaveText('Verify Spreadsheet modeling');
+ await button('Close').click();
  const all=button('Select all on page');
  await all.click();
  await expect(button('Approve 3 & start')).toBeEnabled();

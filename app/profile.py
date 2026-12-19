@@ -130,7 +130,7 @@ def readiness(store):
     check(p.email and p.phone,'Application email and phone','profile')
     check(p.start_date,'Start date / notice period','profile')
     check(p.hours_confirmed and p.earliest_hour<p.latest_hour,'Working-hour preferences','preferences')
-    check(p.facts_confirmed and p.existing_reviewed,'Confirmed facts and existing applications','review')
+    check(p.facts_confirmed and p.existing_reviewed,'Confirmed facts and existing applications','profile')
     if store.get('base_resume_review_pending',False):
         check(False,'Approve the revised base résumé after final cleanup','resume')
     pdf=approved_resume(store,p.email)
@@ -147,5 +147,5 @@ def readiness(store):
     api=bool(store.secret('openai_key') and settings.model_api and not settings.api_exhausted)
     codex=bool(store.get('codex_connected') and settings.model_codex)
     check((api if settings.provider=='api_only' else codex if settings.provider=='codex_only' else api or codex),'Connected AI provider and selected model','connections')
-    check(p.auto_submit,'Permission to submit matching applications','review')
+    check(p.auto_submit,'Permission to submit matching applications','profile')
     return items

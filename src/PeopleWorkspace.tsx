@@ -62,7 +62,7 @@ export function People({state,api,act,openJob,route='people'}:any){
    }
   }return r}catch(e){if(currentRoute.current===route)setDetailError((e as Error).message)}finally{setBusy(false)}
  }
- return <div className={'people-workspace'+(personId?' viewing-person':'')}>{listError&&<p role="alert" className="inline-error">{listError}</p>}{listLoading&&<p role="status" className="helper">Loading contacts…</p>}<h1 className="sr-only">People</h1>
+ return <div className={'people-workspace'+(personId?' viewing-person':'')}>{listError&&<p role="alert" className="inline-error">{listError}</p>}{listLoading&&<p role="status" className="helper">Loading contacts…</p>}<h1>People</h1>
   <div className="attention-tabs people-tabs" role="tablist" aria-label="People groups">{[['jobs','Job contacts'],['history','Past job contacts']].map(([id,label])=><button role="tab" data-group={id} aria-selected={id===group} key={id} className={id===group?'active':''} onClick={()=>{location.hash=id==='jobs'?'people':'people/'+id;setQ('');setSearch('');setStatus('');setRows([])}}>{label}</button>)}</div>
   {group==='history'&&<p className="helper">Only job contacts you have marked Closed.</p>}
   {jobId&&<div className="people-job-focus"><div><small>Contacts for this application</small><strong>{focusJob?focusJob.company+' · '+focusJob.title:listLoading?'Loading application…':'Linked application'}</strong></div><a href="#people"><ArrowLeft size={14}/> All job contacts</a></div>}

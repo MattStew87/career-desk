@@ -1,3 +1,4 @@
+import {GraduationCap, UsersRound, UserRoundCheck, ExternalLink} from 'lucide-react';
 import React,{useEffect,useState} from 'react';
 type Props={state:any;api:any;act:any;openJob?:any};
 export function ResearchAccess({state,api,act,always=false}:Props&{always?:boolean}){
@@ -8,10 +9,53 @@ export function ResearchAccess({state,api,act,always=false}:Props&{always?:boole
    return c.state==='unavailable'?'not verified':c.state.replaceAll('_',' ');
  };
  const issues=['linkedin','indeed'].filter(site=>status(connections.find((c:any)=>c.site===site))!=='connected');
- async function open(){const tab=window.open('about:blank','career-research');setBusy(true);const r=await act(()=>api('/research/manual','POST'),'');if(r&&tab)tab.location.href=r.url;else tab?.close();setBusy(false)}
- async function check(){setBusy(true);await act(async()=>{const r=await api('/research/check','POST');if(!r.connections?.length)throw new Error(r.mode==='manual'?'Finish signing in first.':'The research browser could not be checked.');const bad=r.connections.filter((c:any)=>c.state!=='connected');return {message:bad.length?'Still needs attention: '+bad.map((c:any)=>c.site).join(', '):'Both sites verified. Eligible research can continue.'}},'Sign-in check completed');setBusy(false)}
- if(!always&&!issues.length&&!data.error&&data.browser_mode!=='manual')return null;
- return <section className={"research-access panel "+(issues.length||data.error?"needs-attention":"connected")} aria-label="Research account access"><div><strong>Research accounts</strong><p>{data.error||(data.browser_mode==='manual'?'Browser open for sign-in. Research waits until you select I’m signed back in.':'One sign-in check covers all waiting research. Referral holds stay in place.')}</p><div className="button-row">{['linkedin','indeed'].map(site=>{const c=connections.find((c:any)=>c.site===site);return <span className={"badge connection-state "+status(c).replaceAll(' ','_')} key={site}>{site==='linkedin'?'LinkedIn':'Indeed'} · {status(c)}{c?.last_checked&&data.browser_mode!=='manual'?' · checked '+new Date(c.last_checked*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):''}</span>})}</div></div><div className="button-row"><button className="subtle" disabled={busy} onClick={open}>Open browser</button><button className="primary" disabled={busy} onClick={check}>{busy?'Please wait…':'I’m signed back in'}</button></div></section>
+ const manual=data.browser_mode==='manual';
+ async function open(){
+   const tab=window.open('about:blank','career-research');
+   if(!tab){
+     await act(async()=>{throw new Error('Allow pop-ups for Career Desk to open the sign-in browser.')},'');
+     return;
+   }
+   setBusy(true);
+   try{
+     const result=await act(()=>api('/research/manual','POST'),'');
+     if(result)tab.location.href=result.url;
+     else tab.close();
+   }finally{setBusy(false)}
+ }
+ async function check(){
+   setBusy(true);
+   try{
+     await act(async()=>{
+       const result=await api('/research/check','POST');
+       if(!result.connections?.length)throw new Error('The research browser could not be checked.');
+       const complete=['linkedin','indeed'].every(site=>result.connections.some((c:any)=>c.site===site&&c.state==='connected'));
+       return {message:complete?'LinkedIn and Indeed verified.':'Check the account statuses for details.'}
+     },'Sign-in check completed');
+   }finally{setBusy(false)}
+ }
+ if(!always&&!issues.length&&!data.error&&!manual)return null;
+ return <section className={always?'settings-card account-access':'access-strip'} aria-label="Research account access">
+   <div>
+     {always&&<h2>LinkedIn and Indeed</h2>}
+     <div className="account-status">
+       {['linkedin','indeed'].map(site=>{
+         const account=connections.find((c:any)=>c.site===site);
+         const label=status(account);
+         return <span className={'badge connection-state '+label.replaceAll(' ','_')} key={site}
+           title={!manual&&account?.last_checked?'Last checked '+new Date(account.last_checked*1000).toLocaleString():undefined}>
+           {site==='linkedin'?'LinkedIn':'Indeed'} · {label}
+         </span>
+       })}
+     </div>
+     {manual?<p>Sign in on Pine, then select “I’m signed back in” to resume research.</p>:
+       data.error?<p>{data.error}</p>:always&&<p>Open the shared browser to sign in to either site. A check verifies both accounts.</p>}
+   </div>
+   <div className="page-actions">
+     <button className="subtle" disabled={busy} onClick={open}>Open browser <ExternalLink size={15}/></button>
+     <button className={manual?'primary':'subtle'} disabled={busy} onClick={check}>{busy?'Please wait…':manual?'I’m signed back in':'Check connections'}</button>
+   </div>
+ </section>
 }
 export {People} from './PeopleWorkspace';
 export function JobNetworking({job,api,act,reload,onClose}:any){
@@ -25,5 +69,36 @@ export function JobNetworking({job,api,act,reload,onClose}:any){
 export function NetworkingSettings({state,api,act}:Props){
  const [form,setForm]=useState<any>(state.networking?.settings||{});
  const fields:any={min_job_score:'Minimum networking score',job_people:'Contacts per job',job_pages:'Research pages per job',job_seconds:'Seconds per job',reminder_days:'Referral reminder after days'};
- return <><h2>Networking</h2><p className="section-description">Public professional email lookup is included when evidence is available. You send messages and decide when held applications continue. Searches use page, person and time limits, with no model-call cap. Priority 1 is strongest; 5 is lowest.</p><ResearchAccess state={state} api={api} act={act} always/><p>The hiring manager for this opening comes first. We prioritize relevant alumni, then other team members and recruiters.</p><form className="form-stack" onSubmit={e=>{e.preventDefault();act(()=>api('/research/settings','PUT',form),'Networking settings saved')}}><label>Prioritize alumni of<input value={form.alumni_school||''} placeholder="School or university" maxLength={120} onChange={e=>setForm({...form,alumni_school:e.target.value})}/></label><div className="form-grid">{Object.entries(fields).map(([k,label]:any)=><label key={k}>{label}<input type="number" min={k==='job_seconds'?30:1} max={({min_job_score:100,job_people:5,job_pages:50,job_seconds:900,reminder_days:60} as any)[k]} value={form[k]} onChange={e=>setForm({...form,[k]:Number(e.target.value)})}/></label>)}</div><label className="check-label"><input type="checkbox" checked={form.sign_in_alerts} onChange={e=>setForm({...form,sign_in_alerts:e.target.checked})}/>Immediate Telegram sign-in alerts, including in daily-summary mode</label><button className="primary">Save networking settings</button></form><section className="detail-section"><h3>Listings needing an employer link</h3><p>These stay as discovery records. A verified native application or working employer link is needed before applying.</p>{state.networking?.listings?.length?state.networking.listings.map((l:any)=><p key={l.url}><a href={l.url} target="_blank" rel="noreferrer">{l.title}</a> · {l.source}</p>):<p>No unresolved listings.</p>}</section><section className="detail-section"><h3>Recent research</h3>{state.networking?.runs?.map((r:any)=><div className="answer-item" key={r.id}><strong>{r.company?r.company+' · '+r.title:r.run_key.startsWith('jobs:')?'Job discovery':'Job contacts'}</strong><p>{r.state} · {r.pages} pages · {r.calls} model calls · {r.people} new people</p>{r.error&&<small>{r.error}</small>}</div>)}</section></>
+ const school=form.alumni_school?.trim();
+ return <div className="settings-stack">
+   <form className="settings-stack" onSubmit={e=>{e.preventDefault();act(()=>api('/research/settings','PUT',form),'Networking settings saved')}}>
+     <section className="settings-card network-order">
+       <h2>Who to look for</h2>
+       <div><UserRoundCheck/><span><strong>Hiring manager</strong>Look for evidence that they hire for this opening.</span></div>
+       <div><GraduationCap/><span><strong>{school?school+' alumni':'Alumni'}</strong>Prioritize people doing related work.</span></div>
+       <div><UsersRound/><span><strong>Team members and recruiters</strong>Look for a direct connection to the role.</span></div>
+       <label>Prioritize alumni of<input value={form.alumni_school||''} placeholder="School or university" maxLength={120} onChange={e=>setForm({...form,alumni_school:e.target.value})}/></label>
+     </section>
+     <section className="settings-card">
+       <h2>Research limits</h2>
+       <div className="form-grid">{Object.entries(fields).map(([k,label]:any)=><label key={k}>{label}
+         <input type="number" min={k==='job_seconds'?30:1} max={({min_job_score:100,job_people:5,job_pages:50,job_seconds:900,reminder_days:60} as any)[k]}
+           value={form[k]} onChange={e=>setForm({...form,[k]:Number(e.target.value)})}/>
+       </label>)}</div>
+       <label className="check-label"><input type="checkbox" checked={form.sign_in_alerts} onChange={e=>setForm({...form,sign_in_alerts:e.target.checked})}/>Immediate Telegram sign-in alerts</label>
+       <button className="primary" type="submit">Save networking settings</button>
+     </section>
+   </form>
+   <ResearchAccess state={state} api={api} act={act} always/>
+   <details className="settings-card"><summary>Listings needing an employer link</summary>
+     {state.networking?.listings?.length?state.networking.listings.map((l:any)=><p key={l.url}><a href={l.url} target="_blank" rel="noreferrer">{l.title}</a> · {l.source}</p>):<p>No unresolved listings.</p>}
+   </details>
+   <details className="settings-card"><summary>Recent research</summary>
+     {state.networking?.runs?.map((r:any)=><div className="answer-item" key={r.id}>
+       <strong>{r.company?r.company+' · '+r.title:r.run_key.startsWith('jobs:')?'Job discovery':'Job contacts'}</strong>
+       <p>{r.state} · {r.pages} pages · {r.calls} model calls · {r.people} new people</p>
+       {r.error&&<small>{r.error}</small>}
+     </div>)}
+   </details>
+ </div>
 }

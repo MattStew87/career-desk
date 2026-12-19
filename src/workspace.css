@@ -1,0 +1,89 @@
+/* Common frame for the session, directory and preferences screens. */
+:root {
+  --ink:#142942; --muted:#586c82; --line:#dde4ee; --blue:#215ad3;
+  --canvas:#f4f6fa; --surface-inset:#f5f8fc; --info-bg:#e9f0ff; --info-ink:#2854ac;
+  --shadow-panel:0 3px 5px #24426405;
+}
+.shell main {background:var(--canvas)}
+.sidebar {background:#10253b;box-shadow:none}
+.sidebar nav a.selected {background:#2b4865;color:white;box-shadow:none}
+.topbar {background:white;box-shadow:none}
+.content {max-width:1260px;padding-top:34px}
+.page-title,.page-actions,.account-status,.access-strip,.account-access {
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+}
+.page-title,.access-strip,.account-access {justify-content:space-between}
+.page-title {margin-bottom:22px}
+.page-title h1,.people-workspace>h1,.settings-layout>h1 {
+  font-size:clamp(26px,3vw,34px);letter-spacing:-.035em;line-height:1.22;margin:0;color:var(--ink);
+}
+.people-workspace>h1,.settings-layout>h1 {margin-bottom:20px}
+.page-actions {gap:10px}
+.page-actions :is(button,.button) {white-space:nowrap}
+.settings-layout {display:block;max-width:1060px;margin:auto}
+.settings-nav {
+  position:static;display:flex;flex-flow:row wrap;gap:5px;padding:0;border:0;margin:0 0 24px;
+  box-shadow:none;background:none;
+}
+.settings-nav a {font-size:14px;padding:9px 12px;border-radius:8px;line-height:1.35}
+.settings-nav a.active {box-shadow:none;background:#deeafd;color:#1847b4}
+.settings-panel {padding:0;border:0;background:none;box-shadow:none}
+.settings-stack {display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+.settings-card,.application-directory {
+  min-width:0;background:white;padding:26px 28px;border-radius:16px;border:1px solid var(--line);
+  box-shadow:var(--shadow-panel);
+}
+.settings-card h2 {font-size:21px;letter-spacing:-.02em;line-height:1.3;margin:0 0 12px}
+.settings-card :is(p,small) {line-height:1.55;color:var(--muted)}
+.settings-card>p {margin:6px 0 16px;font-size:15px}
+.settings-card .form-grid {align-items:start}
+.settings-card :is(input,select,textarea) {max-width:100%;min-width:0}
+.settings-card :is(.field,label) {min-width:0}
+details.settings-card {padding-block:19px}
+details.settings-card>summary {font-weight:650;font-size:16px;cursor:pointer}
+details.settings-card[open]>summary {margin-bottom:18px}
+.profile-settings .field {margin-bottom:16px}
+.profile-settings .settings-card>.field:last-child {margin-bottom:0}
+.profile-settings .toggle-row {padding:15px 0}
+.profile-settings .check-label,.network-order>div {
+  display:flex;align-items:center;gap:12px;padding:15px 0;border-bottom:1px solid var(--line);margin:0;
+}
+.profile-settings .check-label+.field {margin-top:20px}
+.private-pay {padding:18px 20px;background:var(--surface-inset);border-radius:12px}
+.private-pay h3 {display:flex;align-items:center;gap:9px;margin:0;font-size:16px}
+.private-pay p {font-size:14px;margin:8px 0 16px}
+.save-row {display:flex;justify-content:flex-end}
+.network-order>div {font-size:14px;color:var(--muted)}
+.network-order svg {color:var(--blue);width:20px;flex-shrink:0}
+.network-order strong {display:block;color:var(--ink);font-size:16px}
+.network-order label,.network-order+section .form-grid label {display:grid;gap:6px;font-size:14px;font-weight:600}
+.network-order label {margin-top:20px}
+.network-order+section .form-grid {row-gap:16px}
+.network-order+section .check-label {margin:20px 0}
+.account-access>div:first-child,.access-strip>div:first-child {flex:1 1 300px;min-width:0}
+.account-access p,.access-strip p {font-size:14px;color:var(--muted);margin:9px 0 0;overflow-wrap:anywhere}
+.access-strip {background:white;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:18px}
+.account-status {gap:6px}
+.people-workspace .people-tabs {display:flex;gap:6px;align-items:center}
+.people-workspace .people-tabs button {border-radius:9px;border:1px solid var(--line);box-shadow:none;font-weight:550}
+.people-workspace .people-tabs button[aria-selected=true] {background:var(--info-bg);color:var(--info-ink);border-color:var(--info-line)}
+@media(min-width:1101px){
+  .sidebar {width:222px;padding:32px 16px 18px}
+  .shell main {margin-left:222px;width:calc(100% - 222px)}
+  .topbar {height:64px}
+  .content:has(.people-workspace) {height:calc(100dvh - 64px)}
+}
+@media(max-width:680px){
+  .content {padding:22px 16px 44px}
+  .page-title {gap:16px;margin-bottom:16px}
+  .settings-nav {margin:0 0 20px;gap:5px}
+  .settings-nav a {font-size:13px;padding:8px}
+  .settings-card {padding:18px}
+  .settings-card h2 {font-size:19px}
+  .private-pay {padding:14px}
+  .settings-stack {gap:14px}
+  .access-strip {padding:12px}
+  .page-actions :is(.button,button) {font-size:13px;padding-inline:11px}
+  .save-row button {width:100%}
+  .content:has(.viewing-person) .access-strip,.viewing-person>h1 {display:none}
+}
