@@ -257,13 +257,15 @@ try{
  expect(totals).toMatchObject({selected:4,attempted:2,confirmed:1,blocked:3});
  await button('Next 40').click();
  await expect(card).toContainText('No qualifying roles found',{timeout:20000});
- const one={...state.batch,selected:1,blocked:1,items:[{...state.batch.items[0],last_submission:'submission_prevented'}]};
+ const one={...state.batch,selected:1,blocked:1,items:[{...state.batch.items[0],stage:'agent_issue',last_submission:'submission_prevented'}]};
  let batch=one;
  await page.route('**/api/state*',route=>route.fulfill({json:{...state,batch}}));
  await page.reload();
- await expect(card.locator('.daily-pending button')).toHaveCount(1);
- await expect(card.locator('.daily-pending button')).toContainText('Stopped before sending');
- await expect(card.locator('.daily-pending summary')).toHaveCount(0);
+ await expect(rows).toHaveCount(1);
+ await expect(rows).toContainText('Stopped before sending');
+ await expect(rows.locator('.batch-tag')).toHaveText('Review form');
+ await expect(card).toContainText('1 needs your attention');
+ await expect(card.locator('.batch-footer')).toHaveCount(0);
  await check('single-role');
  const stages=['needs_input','agent_issue','unconfirmed','applied','networking_hold','review','applied','ready','skipped'];
  batch={...state.batch,confirmed:2,selected:stages.length,items:stages.map((stage,i)=>({

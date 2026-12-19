@@ -90,8 +90,7 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
         </details>
       </li>)}</ol>
     </>}
-    {finished&&b.items.length>1&&<Recap batch={b} openJob={openJob} page={page} setPage={setPage}/>}
-    {finished&&b.items.length===1&&<div className="daily-pending"><BatchRole role={b.items[0]} openJob={openJob}/></div>}
+    {finished&&b.items.length>0&&<Recap batch={b} openJob={openJob} page={page} setPage={setPage}/>}
     {active&&results.length>0&&<details className="daily-pending">
       <summary>
         <List size={17} aria-hidden/>
@@ -105,12 +104,17 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
   </section>
 }
 
-function BatchRole({role,openJob}:{role:Item;openJob:Props['openJob']}){
+function submissionNote(role:Item){
   const confirmed=['confirmed','confirmed_manual'].includes(role.submission_state);
-  const outcome=confirmed?'Receipt confirmed':
+  return confirmed?'Receipt confirmed':
+    role.stage==='unconfirmed'?'Awaiting receipt':
     role.last_submission==='submission_prevented'?'Stopped before sending':
     role.last_submission==='submission_rejected'?'Form rejected submission':
     role.attempted?'Submission attempted':'';
+}
+
+function BatchRole({role,openJob}:{role:Item;openJob:Props['openJob']}){
+  const outcome=submissionNote(role);
   return <button onClick={()=>openJob(role.id)}>
     <span className="batch-identity">
       <strong>{role.title}</strong>
@@ -134,10 +138,11 @@ const pageSize=4;
 
 function Recap({batch,openJob,page,setPage}:Pick<Props,'batch'|'openJob'>&{page:number|null;setPage:(page:number)=>void}){
   const {items,confirmed}=batch;
+  const single=items.length===1;
   const attention=items.filter(j=>actions[j.stage]);
   const pending=items.filter(j=>j.stage==='unconfirmed').length;
   const start=(page??0)*pageSize;
-  const roles=page===null?attention.slice(0,2):
+  const roles=single?items:page===null?attention.slice(0,2):
     [...attention,...items.filter(j=>!actions[j.stage])].slice(start,start+pageSize);
   const end=start+roles.length;
   return <div className="batch-recap">
@@ -146,14 +151,15 @@ function Recap({batch,openJob,page,setPage}:Pick<Props,'batch'|'openJob'>&{page:
     </div>}
     {roles.map(j=>{
       const Icon=icons[j.stage]??FileText;
+      const note=single?submissionNote(j):'';
       return <button key={j.id} className="batch-row" data-stage={j.stage} onClick={()=>openJob(j.id)}>
         <span className="batch-icon"><Icon size={18} aria-hidden/></span>
-        <span className="batch-identity"><strong>{j.title}</strong><small>{j.company}</small></span>
-        <span className="batch-tag">{page===null?actions[j.stage]:labels[j.stage]??j.stage}</span>
+        <span className="batch-identity"><strong>{j.title}</strong><small>{j.company}{note&&' · '+note}</small></span>
+        <span className="batch-tag">{(page===null&&actions[j.stage])||labels[j.stage]||j.stage}</span>
         <ChevronRight size={16} aria-hidden/>
       </button>
     })}
-    <div className="batch-footer">
+    {!single&&<div className="batch-footer">
       {page===null?<><small>{confirmed} confirmed · {pending} awaiting receipt</small>
         <button className="text-button" onClick={()=>setPage(0)}>All {items.length} roles<ChevronRight size={15} aria-hidden/></button>
       </>:<><small aria-live="polite">{roles.length===1?end:(start+1)+'–'+end} of {items.length}</small>
@@ -162,6 +168,6 @@ function Recap({batch,openJob,page,setPage}:Pick<Props,'batch'|'openJob'>&{page:
           <button className="text-button" disabled={end>=items.length} onClick={()=>setPage(page+1)}>Next<ChevronRight size={15} aria-hidden/></button>
         </>}
       </>}
-    </div>
+    </div>}
   </div>
 }
