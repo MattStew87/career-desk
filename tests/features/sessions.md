@@ -15,3 +15,7 @@ Check one-sided salary ranges in the shortlist. A pay preference change before
 approval can require a new review. The Review list highlights a whole row,
 including its checkbox, and omits explanations. Open a role and expand its
 short requirement flags to read the original evidence.
+
+Check the timestamp and counts for the latest batch on Today. Expand the list
+to see each role’s current status. When a review approval starts a separate
+single-role batch, the card should show the role and its status directly.

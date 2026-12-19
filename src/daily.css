@@ -37,7 +37,10 @@
 .daily-evidence a{display:inline-flex;gap:5px;align-items:center;margin-top:10px}
 .daily-pending summary{cursor:pointer;color:var(--blue);font-size:14px;font-weight:600}
 .daily-pending button{font-size:14px;color:var(--ink);text-align:left;background:none;padding:12px 0;width:100%;border:0;border-bottom:1px solid var(--line)}
-.daily-pending strong{color:var(--blue)}
+.daily-pending button:last-child{border-bottom:0;padding-bottom:0}
+.daily-pending button>span{overflow-wrap:anywhere}
+.daily-pending button:hover span{text-decoration:underline}
+.daily-pending strong{display:inline-flex;align-items:center;gap:6px;color:var(--blue)}
 
 @media(max-width:740px){
   .overview .overview-panel,.overview .daily[data-phase="idle"]{padding:18px}

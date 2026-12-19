@@ -578,10 +578,8 @@ function ProfileForm({state,tab,act,busy}:any){
     <details className="settings-card"><summary>Candidate background</summary>
       {text('background','Approved background','Career Desk uses this alongside your résumé.')}
     </details>
-    <details className="settings-card" open={!p.facts_confirmed||!p.existing_reviewed||!p.auto_submit}>
+    <details className="settings-card" open={!p.auto_submit}>
       <summary>Application permissions</summary>
-      {toggle('existing_reviewed','I’ve added existing applications or exclusions')}
-      {toggle('facts_confirmed','I’ve reviewed my profile, résumé and answers')}
       {toggle('auto_submit','Allow submission of approved roles','You still choose which roles to approve.')}
       {toggle('auto_create_accounts','Create employer accounts when required')}
       {toggle('cover_letters','Write cover letters when requested')}
@@ -725,7 +723,7 @@ function Sources({state,act}:any){
         <button className="subtle" onClick={()=>setAdding(true)}><Plus size={16}/>Add source</button>
       </div>
       {adding&&<Modal title="Add a discovery source" onClose={()=>setAdding(false)}>
-        <form className="form-stack" onSubmit={async e=>{
+        <form className="modal-body form-stack" onSubmit={async e=>{
           e.preventDefault();
           const data=Object.fromEntries(new FormData(e.currentTarget));
           setSaving(true);
@@ -733,8 +731,8 @@ function Sources({state,act}:any){
             if(await act(()=>api('/sources','POST',data),'Source added')){setAdding(false);setSearch('')}
           }finally{setSaving(false)}
         }}>
-          <Field label="Company / source name"><input required name="name"/></Field>
-          <Field label="Type"><select name="kind" defaultValue="auto">
+          <Field label="Company or source"><input required name="name" placeholder="Company name" autoFocus/></Field>
+          <Field label="Source type"><select name="kind" defaultValue="auto">
             <option value="auto">Detect from board URL</option>
             <option value="greenhouse">Greenhouse identifier</option>
             <option value="lever">Lever identifier</option>
@@ -742,8 +740,13 @@ function Sources({state,act}:any){
             <option value="rss">RSS feed URL</option>
             <option value="careers">Company careers URL</option>
           </select></Field>
-          <Field label="Board URL or identifier"><input required name="locator"/></Field>
-          <button className="primary" disabled={saving}>Add source</button>
+          <Field label="Board URL or identifier" hint="Use the careers page with all openings, or the board identifier for the selected provider.">
+            <input required name="locator" placeholder="https://example.com/careers" spellCheck={false}/>
+          </Field>
+          <div className="form-actions">
+            <button className="subtle" type="button" disabled={saving} onClick={()=>setAdding(false)}>Cancel</button>
+            <button className="primary" disabled={saving}>{saving?'Adding…':'Add source'}</button>
+          </div>
         </form>
       </Modal>}
       <label className="panel-search"><Search size={17} aria-hidden/><input aria-label="Search sources" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search sources"/></label>
@@ -786,10 +789,10 @@ function Sources({state,act}:any){
         {expanded.company_watchlist&&state.company_watchlist.map((company:Row)=><div className="answer-item" key={company.name}><a href={company.url} target="_blank" rel="noreferrer">{company.name}</a><small>{company.state}</small></div>)}
       </details>}
       {state.reader_checks?.length>0&&<details className="panel-fold" onToggle={e=>toggleGroup('reader_checks',e.currentTarget.open)}>
-        <summary>Automatic reader tests · {state.reader_checks.length}</summary>
-        <p className="helper">Each check has 65 seconds. Missing boards and unsupported details stop after one check. Temporary failures get up to three attempts, at least a day apart.</p>
+        <summary>Job board reader tests · {state.reader_checks.length}</summary>
+        <p className="helper">These are saved results. Career Desk tests whether it can extract openings and application links before adding a board. Only temporary failures retry, up to three attempts total.</p>
         <input type="search" aria-label="Search reader tests" value={readerSearch} onChange={e=>setReaderSearch(e.target.value)} placeholder="Search companies or results"/>
-        {expanded.reader_checks&&state.reader_checks.filter((r:Row)=>(r.company+' '+r.state).toLowerCase().includes(readerSearch.trim().toLowerCase())).map((r:Row)=><div className="answer-item" key={r.board}><a href={r.board} target="_blank" rel="noreferrer">{r.company}</a><small>{r.state==='exhausted'?'Stopped for review':pretty(r.state)} · {r.attempts||0} unsuccessful attempts</small>{r.reason&&<p>{r.reason}</p>}</div>)}
+        {expanded.reader_checks&&state.reader_checks.filter((r:Row)=>(r.company+' '+r.state+' '+(r.reason||'')+(['exhausted','unavailable'].includes(r.state)?' stopped':'')).toLowerCase().includes(readerSearch.trim().toLowerCase())).map((r:Row)=><div className="answer-item" key={r.board}><a href={r.board} target="_blank" rel="noreferrer">{r.company}</a><small>{['exhausted','unavailable'].includes(r.state)?'Stopped':pretty(r.state)} · {r.attempts||0} {r.attempts===1?'attempt':'attempts'}</small>{r.reason&&<p>{r.reason}</p>}</div>)}
       </details>}
     </section>
   </div>
@@ -828,7 +831,7 @@ function Answers({state,act}:any){
       <button className="subtle small" onClick={()=>setEditing(a)}><PenLine size={15}/>Edit</button>
     </div>)}
     {editing&&<Modal title={editing.id?'Edit answer':'New answer'} onClose={()=>setEditing(null)}>
-      <form className="form-stack" onSubmit={async e=>{
+      <form className="modal-body form-stack" onSubmit={async e=>{
         e.preventDefault();
         const data=Object.fromEntries(new FormData(e.currentTarget));
         setSaving(true);
@@ -838,12 +841,12 @@ function Answers({state,act}:any){
         <Field label="Question" hint={editing.id?'Changing the question creates a separate answer.':undefined}><textarea rows={3} name="question" required maxLength={1000} defaultValue={editing.question}/></Field>
         <Field label="Your answer" hint="Saving cleans up the wording. Earlier applications keep their original answers."><textarea rows={7} name="answer" required maxLength={10000} defaultValue={editing.answer}/></Field>
         {editing.review_note&&<p className="helper">{editing.review_note}</p>}
-        <div className="button-row">
-          <button className="primary" disabled={saving}>{saving?'Saving…':'Save answer'}</button>
-          <button type="button" className="subtle" onClick={()=>setEditing(null)}>Cancel</button>
-          {editing.id&&<button type="button" className="text-button muted" disabled={saving} onClick={async()=>{
+        <div className="form-actions">
+          {editing.id&&<button type="button" className="text-button remove-answer" disabled={saving} onClick={async()=>{
             if(confirm('Remove this saved answer? Past applications keep their original wording.')&&await act(()=>api('/answers/'+editing.id,'DELETE'),'Answer removed'))setEditing(null)
           }}>Remove</button>}
+          <button type="button" className="subtle" disabled={saving} onClick={()=>setEditing(null)}>Cancel</button>
+          <button className="primary" disabled={saving}>{saving?'Saving…':'Save answer'}</button>
         </div>
       </form>
     </Modal>}

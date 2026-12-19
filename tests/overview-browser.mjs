@@ -32,6 +32,7 @@ s.set('application_drain',{'enabled':True,'completed_at':1})
 s.set('worker_heartbeat',now())
 s.set('worker_lanes',[{'kind':'apply','company':'Example Co'},{'kind':'evaluate','company':'Sample Company'},{'kind':'evaluate','company':'Sample Company'}])
 s.execute("INSERT INTO source(id,name,kind,locator,enabled) VALUES('one','Alpha Labs','lever','alpha',1),('two','Beta Labs','lever','beta',0)")
+s.set('reader_attempt:example',{'board':'https://example.org/careers','company':'Example Co','state':'unavailable','attempts':1,'reason':'No supported role-link structure found'})
 s.set('company_board_checks',{'example co':{'state':'found','checked_at':now(),'reason':'Validated public feed'},'unknown co':{'state':'needs_adapter','checked_at':now(),'reason':'No supported public reader'}})
 s.set('employer_referrals',{'example referral':'Recorded contact referral','saic':'Existing referral'})
 s.set('employer_referral_min_scores',{'saic':75})
@@ -219,6 +220,32 @@ async function auditNavigation(page){
    expect(overflow,route+' at '+width+'px has horizontal overflow').toBeLessThanOrEqual(1);
    await expect(page.getByRole('alert')).toHaveCount(0);
    await expect(page.getByRole('region',{name:'Research account access'})).toHaveCount(route==='settings/networking'||route==='settings/connections'||route==='people'||route==='people/history'?1:0);
+   if(route==='settings/profile'){
+    const permissions=page.locator('details').filter({hasText:'Application permissions'});
+    await expect(permissions.getByRole('switch')).toHaveCount(3);
+    await expect(permissions).toContainText('Allow submission of approved roles');
+   }
+   if(route==='settings/sources'||route==='settings/answers'){
+    if(route==='settings/sources'){
+     const tests=page.locator('details').filter({hasText:'Job board reader tests'});
+     await tests.locator('summary').click();
+     await expect(tests.getByText('Stopped · 1 attempt',{exact:true})).toBeVisible();
+     await tests.locator('summary').click();
+     await page.getByRole('button',{name:'Add source'}).click();
+    }else await page.locator('.saved-preview').first().getByRole('button',{name:'Edit'}).click();
+    const modal=page.getByRole('dialog');
+    await expect(modal.locator('.form-actions .primary')).toBeVisible();
+    const sizes=await modal.evaluate(el=>{
+     const box=el.getBoundingClientRect(),field=el.querySelector('.field').getBoundingClientRect();
+     return [field.left-box.left,box.right-field.right,el.querySelector('.form-actions .primary').offsetWidth/box.width,el.scrollWidth-el.clientWidth];
+    });
+    expect(Math.min(sizes[0],sizes[1])).toBeGreaterThan(12);
+    expect(sizes[2]).toBeLessThan(.55);
+    expect(sizes[3]).toBeLessThanOrEqual(1);
+    await page.screenshot({animations:'disabled',path:path.join(directory,'dialog-'+route.split('/')[1]+'-'+width+'.png')});
+    await modal.getByRole('button',{name:'Cancel'}).click();
+    await expect(modal).toHaveCount(0);
+   }
   }
  }
  await page.setViewportSize({width:1440,height:1000});

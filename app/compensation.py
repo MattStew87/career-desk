@@ -5,8 +5,8 @@ import re
 from .profile import Profile
 
 
-EXCLUDED = 'Base pay below minimum'
-SELECTIVE = 'Base pay needs an exception'
+EXCLUDED = 'Maximum base pay is below your minimum'
+SELECTIVE = 'Maximum base pay is below your preferred minimum'
 PAY_QUESTION = re.compile(r'\b(salary|salaries|compensation|remuneration|pay expectations?|desired pay|base pay)\b', re.I)
 
 

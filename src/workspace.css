@@ -86,3 +86,15 @@ details.settings-card[open]>summary {margin-bottom:18px}
   .save-row button {width:100%}
   .content:has(.viewing-person) .access-strip,.viewing-person>h1 {display:none}
 }
+
+.modal .form-actions {display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin:20px 0 0;padding-top:18px}
+.modal .form-actions button {flex:0 0 auto;width:auto;min-height:38px}
+.modal .form-actions .remove-answer {color:var(--red-ink);margin-right:auto}
+.modal .field small {color:var(--muted)}
+.modal .form-stack textarea {resize:vertical}
+.modal .portal-add .form-actions {margin:0}
+@media(max-width:480px){
+  .modal .form-actions {gap:7px}
+  .modal .form-actions button {font-size:13px;padding:10px}
+  .modal .form-actions .remove-answer {padding-inline:0}
+}

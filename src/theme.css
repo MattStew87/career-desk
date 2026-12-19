@@ -220,12 +220,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .reminder-emails span,.reminder-emails time {font-size:.78rem;color:var(--muted);line-height:1.5}
 .reminder-emails svg {position:absolute;right:14px;top:calc(50% - 9px);color:var(--muted)}
 
-.person-note {margin-top:16px;padding:12px 14px;background:var(--surface-inset);border:1px solid var(--line);border-radius:10px;font-size:.82rem}
-.person-note summary {cursor:pointer;color:var(--muted);font-weight:500}
-.person-note textarea {margin:12px 0 8px;resize:vertical;min-height:82px;line-height:1.6}
-.person-note-actions {display:flex;align-items:center;justify-content:space-between;gap:12px}
-.person-note-actions small {color:var(--muted)}
-
 .load-more {display:block;margin:18px auto 0}
 
 /* Compact application filters follow the pipeline, with blockers and outcomes separate. */

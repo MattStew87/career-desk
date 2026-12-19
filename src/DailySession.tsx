@@ -10,7 +10,7 @@ type Item = PublishedPay & {
 };
 type Batch = {
   id:string|null; state:'idle'|'searching'|'review'|'applying'|'finished'; items:Item[];
-  today:boolean; day:string; reason:string; failures:number; sources?:{checked:number;errors:number};
+  today:boolean; started:number; reason:string; failures:number; sources?:{checked:number;errors:number};
   searched:number; graded:number; shortlisted:number; selected:number; attempted:number; confirmed:number; blocked:number;
 };
 type Props = {
@@ -19,7 +19,8 @@ type Props = {
 };
 
 const shortDate=(stamp:number)=>new Date(stamp*1000).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/New_York'});
-const labels:Record<string,string>={needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',networking_saic:'Networking SAIC',networking_hold:'Networking',review:'Review',ready:'Ready',finding_contacts:'Finding contacts'};
+const batchTime=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York',timeZoneName:'short'});
+const labels:Record<string,string>={skipped:'Skipped',applied:'Applied',applying:'Applying',rejected:'Rejected',withdrawn:'Withdrawn',scoring:'Scoring',unscored:'Unscored',needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',networking_saic:'Networking SAIC',networking_hold:'Networking',review:'Review',ready:'Ready',finding_contacts:'Finding contacts'};
 
 export function DailySession({batch:b,paused,busy,openJob,run}:Props){
   const [removed,setRemoved]=useState<string[]>([]);
@@ -29,16 +30,21 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
     idle:'Find up to 40 matches',searching:'Finding your strongest matches',review:'Review your shortlist',
     applying:'Processing your applications',finished:b.reason
   })[b.state];
-  const pending=b.items?.filter(j=>labels[j.stage])??[];
+  const finished=b.state==='finished';
+  const single=finished&&b.items.length===1?b.items[0]:null;
+  const closed=(j:Item)=>['skipped','applied','rejected','withdrawn'].includes(j.stage);
+  const results=b.items.filter(j=>!closed(j));
+  if(finished)results.push(...b.items.filter(closed));
   const numbers=searching||review?
     [['Boards checked',b.sources?.checked],['Candidates',b.searched],['Graded',b.graded],['Shortlisted',b.shortlisted]]:
-    [['Selected',b.selected],['Attempts',b.attempted],['Confirmed',b.confirmed],['Need attention',b.blocked]];
+    [['Roles approved',b.selected],['Reached Submit',b.attempted],['Confirmed',b.confirmed],['Need attention',b.blocked]];
   return <section className="panel overview-panel daily" data-phase={b.state} aria-label="Daily session">
     <div className="daily-head">
       {b.state==='idle'&&<span className="daily-scan"><ScanSearch size={32} aria-hidden/></span>}
       <div className="daily-intro">
-        {b.id&&!b.today&&<small className="overline">{b.day} · Daily session</small>}
+        {b.id&&<small className="overline">{finished?'Last batch':'Current batch'} · {batchTime.format(b.started*1000)}</small>}
         <h2 aria-live="polite">{title}</h2>
+        {finished&&b.items.length>0&&<p>Current status of the roles you approved in this batch.</p>}
         {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
         {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
         {review&&<p>{b.graded} of {b.searched} roles graded across {b.sources?.checked??0} {b.sources?.checked===1?'board':'boards'}. Flagged roles need separate approval.</p>}
@@ -82,7 +88,18 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
         </details>
       </li>)}</ol>
     </>}
-    {!review&&pending.length>0&&<details className="daily-pending"><summary>Unfinished in this batch ({pending.length})</summary>
-      {pending.map(j=><button key={j.id} onClick={()=>openJob(j.id)}><span>{j.company} · {j.title}</span><strong>{labels[j.stage]} <ArrowRight size={13}/></strong></button>)}</details>}
+    {single?<div className="daily-pending">
+      <BatchRole role={single} openJob={openJob}/>
+    </div>:!review&&results.length>0&&<details className="daily-pending">
+      <summary>{finished?'View roles in this batch':'Unfinished in this batch'} ({results.length})</summary>
+      {results.map(j=><BatchRole key={j.id} role={j} openJob={openJob}/>)}
+    </details>}
   </section>
+}
+
+function BatchRole({role,openJob}:{role:Item;openJob:Props['openJob']}){
+  return <button onClick={()=>openJob(role.id)}>
+    <span>{role.company} · {role.title}</span>
+    <strong>{labels[role.stage]??role.stage} <ArrowRight size={13}/></strong>
+  </button>
 }

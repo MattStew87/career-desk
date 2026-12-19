@@ -42,14 +42,12 @@ class Profile(BaseModel):
     exclusions: str = EXCLUSIONS
     review_roles: str = ROLE_GUIDANCE
     employer_exclusions: str = ''
-    existing_reviewed: bool = False
     background: str = ''
     salary_statement: str = 'I’m targeting a base salary around $120,000–$140,000, depending on the role’s scope, benefits, and overall compensation. I’m open to discussing the budgeted range.'
     demographic_policy: str = 'Prefer not to disclose'
     cover_letters: bool = True
     auto_submit: bool = False
     auto_create_accounts: bool = False
-    facts_confirmed: bool = False
 
     @field_validator('nonremote_locations')
     @classmethod
@@ -131,7 +129,6 @@ def readiness(store):
     check(p.email and p.phone,'Application email and phone','profile')
     check(p.start_date,'Start date / notice period','profile')
     check(p.hours_confirmed and p.earliest_hour<p.latest_hour,'Working-hour preferences','preferences')
-    check(p.facts_confirmed and p.existing_reviewed,'Confirmed facts and existing applications','profile')
     if store.get('base_resume_review_pending',False):
         check(False,'Approve the revised base résumé after final cleanup','resume')
     pdf=approved_resume(store,p.email)

@@ -34,13 +34,12 @@ retry after a timeout. Use `node tests/pagination-browser.mjs` for rapid list
 changes and `npm run test:ui` for opening a failed drawer again.
 
 [PeopleWorkspace.tsx](PeopleWorkspace.tsx) and [people.css](people.css) keep
-the selected conversation separate from private notes and show one pane on
-small screens. Check both sizes with `node tests/networking-browser.mjs`.
+the selected contact and draft together. Prior notes stay in storage. Check both sizes with `node tests/networking-browser.mjs`.
 
 ## Settings and review
 
 Today owns session controls. The former Automation bookmark opens Job preferences.
-Application permissions live in Profile. Saving a form preserves the other
+Profile keeps the submission, employer account and cover letter permissions. Saving a form preserves the other
 settings. [People.tsx](People.tsx) shares sign-in controls between Connections
 and Networking, and shows access problems on People. Discovery keeps leads,
 watchlist history and reader tests collapsed below the board list. Long answer

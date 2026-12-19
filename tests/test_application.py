@@ -68,7 +68,7 @@ class Planner:
 
 def prepared_store(tmp_path,url):
     store=Store(tmp_path/'application-data')
-    profile=Profile(name='Example Candidate',email='candidate@example.com',phone='555-0100',start_date='Two weeks',pine_current=False,hours_confirmed=True,facts_confirmed=True,existing_reviewed=True,auto_submit=True)
+    profile=Profile(name='Example Candidate',email='candidate@example.com',phone='555-0100',start_date='Two weeks',pine_current=False,hours_confirmed=True,auto_submit=True)
     store.set('profile',profile.model_dump());store.set('preferences',Preferences(paused=False,provider='codex_only',model_codex='fixture-model').model_dump())
     store.set('codex_connected',True);store.set('gmail_email',profile.email);store.secret('gmail_tokens',{'test':True})
     doc=Document();doc.add_paragraph('Example Candidate');doc.add_paragraph(profile.email);doc.add_paragraph('Backend engineering experience.');path=tmp_path/'resume.docx';doc.save(path)
