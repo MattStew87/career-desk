@@ -13,3 +13,9 @@ response. Both screening thresholds stay out of employer-facing context.
 Benefits, flexibility, growth, bonuses and equity can inform a review but
 never increase a published base salary. Saved pay answers remain available
 as history while a new form uses the current target and employer's range.
+
+Run `.venv/bin/python -m pytest tests/test_routing.py` and
+`node tests/review-browser.mjs` to check Review flags. Distinguish missing
+evidence from a confirmed mismatch. A role with both remote and location
+uncertainty gets one explanation. Expand a flag on desktop and mobile to
+check the full reason. Keep the original requirement and fit score intact.

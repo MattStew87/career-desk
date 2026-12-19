@@ -37,9 +37,14 @@ try{
  await example.locator('.job-row').hover();
  expect(await example.evaluate(e=>getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
  await example.locator('.job-row').click();
- await expect(page.locator('.review-flags li').first()).toHaveText('Verify · Spreadsheet modeling');
+ await expect(page.locator('.review-flags li').first()).toHaveText('Spreadsheet modeling — no clear evidence');
  await page.locator('.review-flags summary').click();
- await expect(page.locator('.review-flags p')).toBeVisible();
+ await expect(page.locator('.review-flags p')).toContainText('The supporting evidence for this particular skill was inconclusive.');
+ await page.setViewportSize({width:390,height:844});
+ const flags=page.locator('.review-flags');
+ expect(await flags.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await page.screenshot({path:path.join(directory,'flags-mobile.png')});
+ await page.setViewportSize({width:1440,height:1000});
  await page.screenshot({path:path.join(directory,'flags.png')});
  await button('Close').click();
  const all=button('Select all on page');

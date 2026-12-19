@@ -90,7 +90,7 @@ def test_review_panels_show_actual_gate_instead_of_informational_omissions(clien
     store.update_job(jid,fit=result)
     store.task('review','Review this match',result['summary'],jid,details={'concerns':result['concerns']})
     detail=client.get('/api/jobs/'+jid).json()
-    assert detail['review_blockers']==['Verify remote eligibility']
+    assert detail['review_blockers']==['Remote option unclear']
     assert detail['fit']['concerns']==result['concerns']
     task=next(t for t in client.get('/api/state').json()['tasks'] if t['job_id']==jid)
     assert task['details']['concerns']==detail['review_blockers']
@@ -171,4 +171,21 @@ def test_review_flags_use_requirements_and_distinguish_conflicts():
     required=dict(kind='essential',status='unknown',requirement='3 or more years of Python',reason='Long explanation')
     conflict=dict(required,requirement='Certification',status='conflict')
     result=dict(eligibility=[required,dict(required,reason='Another explanation'),conflict,dict(required,kind='preferred')])
-    assert matching.review_blockers(result,Profile().model_dump(),Preferences())==['Verify · 3+ years Python','Mismatch · Certification']
+    assert matching.review_blockers(result,Profile().model_dump(),Preferences())==['3+ years of Python — no clear evidence','Certification — requirement not met']
+
+
+def test_review_flags_combine_location_and_explain_limits():
+    profile=Profile(apply_with_missing_terms=False).model_dump()
+    fit=fit_result(remote='unclear',eligible_location='unclear',score=65)
+    assert matching.review_blockers(fit,profile,Preferences(min_score=75))==[
+        'Unclear if you can work remotely from your location',
+        'Full-time status unclear','Work hours unclear','Fit score 65/100 (minimum 75)']
+
+
+def test_review_flags_preserve_experience_requirements_and_original_evidence():
+    requirement='Two or more years of systems engineering or equivalent experience'
+    item=dict(kind='level',status='unknown',requirement=requirement,reason='No verified example')
+    fit=dict(eligibility=[item])
+    assert matching.review_blockers(fit,Profile().model_dump(),Preferences())==[
+        '2+ years of systems engineering or equivalent experience — no clear evidence']
+    assert item['requirement']==requirement

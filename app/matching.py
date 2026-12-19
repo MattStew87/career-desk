@@ -67,27 +67,31 @@ def review_blockers(result, profile, preferences, job=None):
     """Explain actual gates without presenting every informational concern as one."""
     flags=[]
     if job and location_policy.commute_review(job):
-        flags.append('Verify 45-minute commute and office days')
+        flags.append('Check office days and the 45-minute commute limit')
     for item in result.get('eligibility',[]):
         if item['kind'] not in ('essential','level') or item['status'] not in ('unknown','conflict'):
             continue
         text=' '.join((item.get('requirement') or item.get('reason') or 'Required qualification').split()).rstrip('.')
-        text=re.sub(r'^experience (?:with|in) ','',text,flags=re.I)
-        text=re.sub(r'^two years? ', '2 years ',text,flags=re.I)
-        text=re.sub(r'^two or more years ', '2+ years ',text,flags=re.I)
-        text=re.sub(r'^(\d+) or more years? (?:of )?',r'\1+ years ',text,flags=re.I)
-        flags.append(('Verify · ' if item['status']=='unknown' else 'Mismatch · ')+text)
-    labels={'remote':'Verify remote eligibility','eligible_location':'Verify work location',
-            'full_time':'Verify full-time status','hours_compatible':'Verify working hours'}
-    for field in required_fields(job or {},profile):
-        if result.get(field)=='unclear': flags.append(labels[field])
+        text=re.sub(r'^two(?= (?:or more )?years?\b)','2',text,flags=re.I)
+        text=re.sub(r'^(\d+) or more years?\b',r'\1+ years',text,flags=re.I)
+        issue='requirement not met' if item['status']=='conflict' else 'no clear evidence'
+        flags.append(f'{text} — {issue}')
+    unclear={field for field in required_fields(job or {},profile) if result.get(field)=='unclear'}
+    if {'remote','eligible_location'}<=unclear:
+        flags.append('Unclear if you can work remotely from your location')
+    elif 'remote' in unclear:
+        flags.append('Remote option unclear')
+    elif 'eligible_location' in unclear:
+        flags.append('Unclear if the employer hires in your area')
+    if 'full_time' in unclear:flags.append('Full-time status unclear')
+    if 'hours_compatible' in unclear:flags.append('Work hours unclear')
     band=compensation.band(job if job and job.get('salary_max') is not None else result,profile)
     if band=='selective':flags.append(compensation.SELECTIVE)
     if band=='below_minimum':flags.append(compensation.EXCLUDED)
     if isinstance(result.get('score'),(int,float)) and result['score']<preferences.min_score:
-        flags.append(f"Fit {result['score']}/100 · minimum {preferences.min_score}")
+        flags.append(f"Fit score {result['score']}/100 (minimum {preferences.min_score})")
     if not profile['apply_with_missing_terms'] and result.get('missing_facts') and not flags:
-        flags.extend(result['missing_facts'])
+        flags.extend(f'{fact} — unconfirmed' for fact in result['missing_facts'])
     return list({flag.casefold():flag for flag in flags}.values()) or ['No current flags. Approval still required.']
 
 
