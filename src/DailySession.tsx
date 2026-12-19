@@ -70,19 +70,3 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
       {pending.map(j=><button key={j.id} onClick={()=>openJob(j.id)}><span>{j.company} · {j.title}</span><strong>{labels[j.stage]} <ArrowRight size={13}/></strong></button>)}</details>}
   </section>
 }
-
-export function ManualOutcome({save}:{save:(data:{outcome:string;evidence:string})=>Promise<void>}){
-  const [evidence,setEvidence]=useState(''),[busy,setBusy]=useState(false);
-  async function record(outcome:string){
-    setBusy(true);
-    try{await save({outcome,evidence})}finally{setBusy(false)}
-  }
-  return <details className="detail-section manual-outcome"><summary>I submitted this myself</summary>
-    <p>Check the application history before trying again. Record a receipt or leave it unconfirmed while Career Desk watches your inbox.</p>
-    <label>Success message or receipt<textarea rows={2} value={evidence} onChange={e=>setEvidence(e.target.value)}/></label>
-    <div className="daily-buttons">
-      <button className="subtle" disabled={busy} onClick={()=>record('pending')}>Submitted, awaiting receipt</button>
-      <button className="primary" disabled={busy||evidence.trim().length<10} onClick={()=>record('received')}>Record confirmation</button>
-    </div>
-  </details>;
-}

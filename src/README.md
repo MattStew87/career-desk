@@ -7,6 +7,9 @@ Use [the daily browser check](../tests/daily-browser.mjs) for desktop and mobile
 
 [main.tsx](main.tsx) owns routes, the application drawer, task forms and Settings.
 The Task component shows eligible related roles and offers opt-in sharing.
+[ManualApplication.tsx](ManualApplication.tsx) handles form answers and submission
+reporting. The application drawer loads linked email bodies on demand. Keep the
+underlying events for receipt checks, attempt counts and duplicate prevention.
 Answers combines immediate substring matches with debounced local search results.
 The request body carries search text to keep it out of access log URLs.
 

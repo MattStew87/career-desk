@@ -19,6 +19,7 @@ s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('invite','thread2',
 s.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('instructions','thread3','Coordinator <c@example.com>','Call instructions','Bring your questions',now(),None,'interview','{}',1))
 s.task('interview','Attend the call','Meeting',details={'message_id':'booking','message_ids':['booking','invite','instructions','booking']})
 uncertain,_=s.upsert_job({'company':'Unconfirmed Example','title':'Engineer','status':'uncertain','submission_state':'pending'})
+s.execute("UPDATE message SET job_id=? WHERE id='booking'",(uncertain,))
 s.task('submission_uncertain','Submission not confirmed','Awaiting evidence',uncertain,priority=1)
 for site in ('linkedin','indeed'):s.execute("INSERT INTO research_connection(site,state,last_checked) VALUES(?,'connected',?)",(site,now()))
 jid,_=s.upsert_job({'company':'Example Company','title':'AI Engineer','status':'matched'})
@@ -123,14 +124,17 @@ try{
  await expect(page.locator('.people-job-focus')).toHaveCount(0);
  await expect(page.getByRole('region',{name:'People list'}).getByRole('button').filter({hasText:'Ada Example'})).toBeVisible();
  await expect(page.getByRole('tab',{name:'General networking',exact:true})).toHaveCount(0);
- await expect(page.getByRole('button',{name:'Resume applications',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Resume applications',exact:true})).toHaveCount(0);
+ expect(await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()).then(s=>s.preferences.paused))).toBe(true);
  await page.screenshot({path:path.join(directory,'people-desktop.png'),fullPage:true});
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);await page.screenshot({path:path.join(directory,'people-mobile.png'),fullPage:true});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:1000});
- await page.getByRole('link',{name:'Messages',exact:true}).click();
- await page.getByRole('button',{name:'Booking confirmed',exact:true}).click();
+ await page.evaluate(()=>{location.hash='applications/unconfirmed'});
+ await page.getByRole('button').filter({hasText:'Unconfirmed Example'}).first().click();
+ await page.getByRole('button',{name:'Messages',exact:true}).click();
+ await page.getByRole('button',{name:/Booking confirmed/}).click();
  await expect(page.getByText('Call details',{exact:true})).toBeVisible();
- await expect(page.getByText(/Imported from your connected Gmail account/)).toBeVisible();
+ await expect(page.getByText('Calendar details')).toHaveCount(0);
  expect(errors).toEqual([]);console.log(JSON.stringify({result:'passed',directory,checks:['job-only contacts','manual referral does not release hold','copy-only draft','explicit job release','paused application state preserved','mobile layout']}));
 }finally{await browser?.close();server.kill('SIGTERM')}

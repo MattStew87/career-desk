@@ -32,6 +32,14 @@ configured application provider.
   relocation requirements and declined office questions. Review ambiguous
   destinations separately. A remote option can coexist with optional relocation.
 
+## Manual forms
+
+[manual.py](manual.py) checks the current job and standing rules before
+calling the same evidence check used for blocked questions. A draft is a
+suggestion. **Save to application** records the exact wording on that role.
+Editing checks the prior value. Neither action changes the global answer bank
+or queues a run. Only Agent Issues and applications reported manually can use it.
+
 ## Verification
 
 Run the [answer tests](../../tests/README.md) with the encoder installed. Compare

@@ -34,6 +34,7 @@ from .providers import AI, ProviderUnavailable
 from .store import Store, dump, now, uid
 from .worker import Worker
 from .answers import display_answers
+from .answer_search import manual
 
 ROOT=Path(__file__).resolve().parent.parent
 STATUSES={'saved','discovered','review','matched','queued','applying','needs_you','uncertain','applied','interview','assessment','offer','rejected','withdrawn','skipped'}
@@ -362,9 +363,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         job['review_blockers']=matching.review_blockers(job['fit'],Profile(**store.get('profile',{})).model_dump(),Preferences(**store.get('preferences',{})),job) if job['status']=='review' else []
         job['description_html']=description_html(job['description'])
         job['evaluation']=workflow.evaluations(store).get(jid)
-        job['events']=store.rows('SELECT * FROM event WHERE job_id=? ORDER BY created_at DESC',(jid,))
-        for e in job['events']: e['details']=json.loads(e['details'])
-        job['messages']=store.rows("SELECT m.* FROM message m WHERE m.job_id=? OR EXISTS(SELECT 1 FROM event e WHERE e.job_id=? AND e.kind='job_alert_import' AND json_extract(e.details,'$.message_id')=m.id) ORDER BY m.received_at DESC",(jid,jid))
+        job['reported_manually']=manual.reported(store,jid)
+        job['messages']=store.rows("SELECT m.id,m.sender,m.subject,m.received_at FROM message m WHERE m.job_id=? OR EXISTS(SELECT 1 FROM event e WHERE e.job_id=? AND e.kind='job_alert_import' AND json_extract(e.details,'$.message_id')=m.id) ORDER BY m.received_at DESC",(jid,jid))
         job['drafts']=store.rows('SELECT * FROM draft WHERE job_id=? ORDER BY created_at DESC',(jid,))
         job['posting_check']=store.one('SELECT state,reason,checked_at,next_check,evidence FROM posting_check WHERE job_id=?',(jid,))
         if job['posting_check']:job['posting_check']['evidence']=json.loads(job['posting_check']['evidence'])
@@ -375,7 +375,6 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             task['details']=json.loads(task['details'])
             if task['kind']=='browser' and task['details'].get('question'):
                 task['related']=peers(store,task['id'])
-        job['submission_evidence']=next((e for e in job['events'] if e['kind'] in ('submission_observation','submitted')),None)
         job['workflow_group']=store.one(f'SELECT {workflow.GROUP_SQL} name FROM job j WHERE j.id=?',(jid,))['name']
         attempt=store.one("SELECT max(created_at) stamp FROM event WHERE job_id=? AND kind='submitting'",(jid,))
         job['receipt_watch_until']=(attempt['stamp'] or 0)+300 if job['submission_state']=='pending' else 0
@@ -404,6 +403,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
     async def job_action(jid:str,action:str,body:dict={}):
         job=require_job(jid)
         if store.get('daily_sessions'):
+            if action in ('draft-answer','record-answer'):
+                return await manual.handle(store,ai,job,action,body)
             if action=='reported':
                 return sessions.report(store,jid,body)
             if action in ('approve','resume','evaluate') and not store.one(f"SELECT 1 WHERE ? IN ({sessions.MEMBERS})",(jid,)):

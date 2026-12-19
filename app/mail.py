@@ -334,17 +334,15 @@ def classify_known_mail(store, *, message_id=None):
             receipt=re.fullmatch(r'(?:we ve |we have |we )?received your application for (.+) at (.+)',subject)
             if generic:
                 company=generic[1]
-                # Include user-recorded submissions without inventing a bot submit
-                # event. A manual entry may follow its receipt by a few minutes.
-                # Combine both sources before checking uniqueness: never guess
-                # between manual and automated applications at the same employer.
+                # A user can report a submission minutes after the receipt. Count
+                # those reports alongside automated attempts before matching.
                 candidates=store.rows("""SELECT j.* FROM job j
                     WHERE j.submission_state<>'none' AND j.archived=0 AND (
                         EXISTS(SELECT 1 FROM event e WHERE e.job_id=j.id AND e.kind='submitting'
-                            AND e.created_at BETWEEN ? AND ?)
+                            AND e.created_at BETWEEN ? AND CASE WHEN json_extract(e.details,'$.manual')=1 THEN ? ELSE ? END)
                         OR (j.submission_state IN ('manual','confirmed_manual')
                             AND j.applied_at BETWEEN ? AND ?))""",
-                    (msg['received_at']-600,msg['received_at']+5,
+                    (msg['received_at']-600,msg['received_at']+600,msg['received_at']+5,
                      msg['received_at']-600,msg['received_at']+600))
                 matches=[j for j in candidates if normalize(j['company'])==company]
                 if len(matches)!=1:

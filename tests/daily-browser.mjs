@@ -16,6 +16,8 @@ s=app.state.store
 s.set('preferences',{'paused':True,'daily_volume_uncapped':True,'hn_enabled':False,'telegram_enabled':False})
 s.set('profile',{'name':'Example Candidate','auto_submit':True,'apply_with_missing_terms':True})
 s.set('source_expansion_at',now())
+from app.answers import save_clean
+save_clean(s,'Have you ever worked for or been employed by any company other than Sample Co?','No')
 s.execute("INSERT INTO source(id,kind,name,locator) VALUES('x','ashby','Example','x')")
 schema.activate(s)
 api.readiness=worker.readiness=engine.readiness=lambda _: []
@@ -39,6 +41,7 @@ async def apply(jid):
     if len(active)>1:s.event('parallel','Overlapping application workers')
     active.remove(jid)
     s.update_job(jid,status='needs_you',answers={'Experience':{'value':'Sample answer'}})
+    s.set('last_screen:'+jid,{'path':'evidence/sample.png','at':now()})
     s.task('browser','Agent needs attention','Unable to continue',jid,details={'question':''})
 app.state.browser.run=apply
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
@@ -83,10 +86,39 @@ try{
  expect(state.batch.items.length).toBe(4);
  await card.locator('summary').click();
  await card.locator('.daily-pending button').first().click();
- await page.getByText('I submitted this myself',{exact:true}).click();
- await page.getByLabel('Success message or receipt').fill('Your application has been received.');
- await button('Record confirmation').click();
- await expect(page.getByText('I submitted this myself')).toHaveCount(0);
+ await expect(page.getByRole('link',{name:'Last screenshot'})).toHaveAttribute('href','/api/evidence/sample.png');
+ await expect(button('Activity')).toHaveCount(0);
+ await expect(page.getByText('Application progress')).toHaveCount(0);
+ const question=page.getByLabel('Application question');
+ await question.fill('Have you ever worked for us?');
+ await button('Draft answer').click();
+ await expect(page.getByLabel('Answer for this application')).toHaveValue('No');
+ await button('Save to application').click();
+ await page.getByText('Recorded answers (2)').click();
+ await expect(page.getByText('Sample answer',{exact:true})).toBeVisible();
+ await expect(page.getByText('Have you ever worked for us?')).toBeVisible();
+ async function capture(name){
+   for(const width of [1440,390]){
+     await page.setViewportSize({width,height:930});
+     await page.locator('dialog').evaluate(d=>{d.scrollTop=0});
+     expect(await page.locator('dialog').evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1);
+     await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
+   }
+ }
+ await capture('manual');
+ await button('I submitted this myself').click();
+ await expect(page.getByText('Awaiting confirmation',{exact:true})).toBeVisible();
+ await expect(button('I submitted this myself')).toHaveCount(0);
+ await expect(question).toBeHidden();
+ expect(await page.getByText('Form answers',{exact:true}).evaluate(el=>getComputedStyle(el).listStylePosition)).toBe('inside');
+ await capture('pending');
+ await page.getByText('Form answers',{exact:true}).click();
+ await expect(question).toBeVisible();
+ await page.getByText('Form answers',{exact:true}).click();
+ await page.getByText('Record outcome',{exact:true}).click();
+ await page.getByLabel('What confirms the outcome?').fill('Your application has been received.');
+ await button('Confirmed received').click();
+ await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
  await button('Next 40').click();
  await expect(card).toContainText('No qualifying roles found',{timeout:20000});

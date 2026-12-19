@@ -236,3 +236,33 @@ def test_saic_hold_blocks_application_without_lookup(store,monkeypatch):
     assert dashboard(store)['items'][0]['stage']=='networking_saic'
     assert not store.claim(('apply',))
     assert not store.one('SELECT 1 FROM research_run WHERE job_id=?',(jid,))
+
+
+def test_manual_form_answers_are_scoped_and_never_resume(client,monkeypatch):
+    s=client.app.state.store
+    setup(s)
+    jid,_=s.upsert_job(dict(posting(3),status='needs_you'))
+    url=f'/api/jobs/{jid}/'
+    ask={'question':'What did you build?'}
+    model=AsyncMock(return_value={'answerable':True,'answer':'A dashboard','sources':['resume:1']})
+    monkeypatch.setattr(client.app.state.ai,'decide',model)
+    monkeypatch.setattr('app.knowledge.search',lambda *a,**kw:{'evidence':[{'source':'resume:1','text':'Built a dashboard.'}]})
+    assert client.post(url+'draft-answer',json=ask).json()['answer']=='A dashboard'
+    assert not s.job(jid)['answers']
+    assert client.post(url+'record-answer',json=dict(ask,answer='A private dashboard')).is_success
+    assert client.post(url+'draft-answer',json=ask).json()['answer']=='A private dashboard'
+    assert not client.post(url+'record-answer',json=dict(ask,answer='Stale')).is_success
+    assert not client.post(url+'draft-answer',json={'question':'Do you consent?'}).json()['answer']
+    assert model.await_count==1
+    model.return_value['sources']=['unknown']
+    assert not client.post(url+'draft-answer',json={'question':'Other project?'}).json()['answer']
+    assert not client.post(url+'record-answer',json={'question':'Password','answer':'example'}).is_success
+    assert client.post(url+'reported',json={'outcome':'pending'}).is_success
+    assert client.post(url+'record-answer',json=dict(ask,previous='A private dashboard',answer='Dashboard')).is_success
+    detail=client.get(url[:-1]).json()
+    assert detail['reported_manually'] and detail['answers'][ask['question']]['value']=='Dashboard'
+    assert detail['workflow_group']=='unconfirmed'
+    assert not s.rows('SELECT * FROM answer') and not s.rows("SELECT * FROM run WHERE kind='apply'")
+    assert s.get('preferences')['paused']
+    other,_=s.upsert_job(dict(posting(4),status='uncertain',submission_state='pending'))
+    assert not client.post(f'/api/jobs/{other}/record-answer',json=dict(ask,answer='Unrelated')).is_success

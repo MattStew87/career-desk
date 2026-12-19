@@ -58,6 +58,20 @@ def test_manual_application_receipt_links_before_or_after_recording(store,record
     assert not store.rows("SELECT * FROM event WHERE kind='submitting'")
 
 
+@pytest.mark.parametrize('age,other,matched',[(120,False,True),(601,False,False),(60,True,False)])
+def test_agent_issue_report_after_generic_receipt(store,age,other,matched):
+    from app.sessions import report
+    jid,_=store.upsert_job({'company':'Supabase','title':'AI Engineer','status':'needs_you'})
+    receipt(store,processed=1)
+    store.execute('UPDATE message SET received_at=?',(now()-age,))
+    report(store,jid,{'outcome':'pending'})
+    if other:submitted(store,'Other',age=age+2)
+    classify_known_mail(store)
+    assert store.one('SELECT job_id FROM message')['job_id']==(jid if matched else None)
+    assert store.job(jid)['submission_state']==('confirmed' if matched else 'pending')
+    assert bool(store.one("SELECT 1 FROM task WHERE job_id=? AND state='open' AND kind='submission_uncertain'",(jid,)))!=matched
+
+
 @pytest.mark.parametrize('case',['old','two_manual','manual_and_bot','wrong_company','wrong_sender'])
 def test_manual_receipt_matching_keeps_evidence_and_ambiguity_guards(store,case):
     jid,_=store.upsert_job({'company':'Other' if case=='wrong_company' else 'Supabase',

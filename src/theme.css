@@ -52,7 +52,7 @@ body {background:var(--canvas)}
 .panel>.section-title {background:linear-gradient(110deg,#f0f5fc,#fafcfe);border-radius:13px 13px 0 0;border-bottom:1px solid var(--line);margin-bottom:16px}
 .panel.tasks>.section-title {margin-bottom:0}
 .agent-panel>.section-title {background:linear-gradient(110deg,#eaf5f0,#fafcfe)}
-.section-title h2 span,.section-title>svg,.overline,.quiet-summary,.activity-list small,
+.section-title h2 span,.section-title>svg,.overline,.quiet-summary,
 .job-company span:not(.company-avatar),.job-meta small,.fit-score,.manual-label,.list-foot,
 .field small,.connection-title p,.requirements dt,.empty p,.message span,.optional {color:var(--muted)}
 input::placeholder,textarea::placeholder {color:#6a7788}
@@ -99,8 +99,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .settings-nav a.active {background:var(--info-bg);color:var(--info-ink);box-shadow:inset 3px 0 #628aca}
 .settings-panel {border-top:3px solid #628aca}
 .settings-panel>.connection {padding:22px;margin:20px 0;border:1px solid var(--line);border-radius:12px;background:linear-gradient(115deg,#f5f8fc,#fff)}
-.provider-settings,.readiness,.requirements,.application-progress,.email-body,.queue-note {background:var(--surface-inset);border-color:var(--line)}
-.application-progress {border-left:3px solid #628aca}
+.provider-settings,.readiness,.requirements,.email-body,.queue-note {background:var(--surface-inset);border-color:var(--line)}
+
 .upload-zone {background:linear-gradient(110deg,#eef5ff,#f8fbff);border-color:#9eb9dd}
 .file-icon {background:var(--info-bg);color:#4a6e9b}
 .source-list>div:hover {background:#f5f8fc}
@@ -208,11 +208,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .research-activity .button-row {flex-wrap:wrap;font-size:.8rem}
 .research-activity>p {margin:8px 0}
 .email-source {margin-top:10px;display:block;color:var(--muted)}
-.correspondence article {padding:20px 24px;border-bottom:1px solid var(--line)}
-.correspondence article:last-child {border-bottom:0}
-.correspondence .message-subject {display:block;margin:8px 0;font-size:.95rem}
-.correspondence p {font-size:.8rem;margin-bottom:8px;overflow-wrap:anywhere}
-@media(max-width:680px){.modal .networking-form {padding:22px 20px}.list-toolbar>.button {order:2}.correspondence article {padding:18px}}
+
+
+
+
+@media(max-width:680px){.modal .networking-form {padding:22px 20px}.list-toolbar>.button {order:2}}
 
 /* One email collection per reminder, with identifiable source messages. */
 .reminder-emails>.helper {margin:0 0 16px;overflow-wrap:anywhere}
@@ -280,7 +280,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 .overview-usage+.helper{margin-bottom:0}
 .overview-usage dd{margin-inline-start:0;white-space:nowrap}
-.overview-links{display:flex;flex-wrap:wrap;gap:16px;margin-top:18px}
+
 
 .run-heading,.run-heading>span,.run-icon{display:flex;align-items:center}
 .run-heading{justify-content:space-between;gap:12px}
@@ -298,4 +298,35 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .run-icon{grid-row:1/3}
   .run-detail{grid-column:2/-1;font-size:13px}
   .run-count{grid-row:1;grid-column:3}
+}
+
+.workspace-tools {display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:14px;border-top:1px solid #ffffff24}
+.workspace-tools a,.workspace-tools button {display:flex;align-items:center;gap:10px;min-height:42px;border:0;border-radius:9px;padding:0 12px;background:transparent;color:#ccdae5;text-decoration:none;font-size:14px;font-weight:500}
+.workspace-tools a {flex:1}
+.workspace-tools button {color:#abc0ce}
+.workspace-tools :is(a,button):hover,.workspace-tools a[aria-current] {background:#ffffff12;color:white}
+.manual-report,.receipt-status,.form-help {border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px;font-size:14px;overflow-wrap:anywhere}
+.manual-report,.receipt-status>div,.form-answer,.attempt-line {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.manual-report {background:var(--info-bg);border-color:#cedffd}
+.manual-report>div,.receipt-status>div>div,.form-answer>div:first-child {flex:1 1 230px;min-width:0}
+.manual-report p,.receipt-status p,.form-help>p {margin:4px 0 0;line-height:1.45;color:var(--muted);font-size:13px}
+.manual-report summary,.form-help summary {margin-top:10px;font-size:13px;font-weight:600;color:var(--blue);cursor:pointer}
+.receipt-status {background:#fffbf1;border-color:#f0ddb1}
+.receipt-status .detail-section {border:0;padding:0;margin:8px 0 0}
+.receipt-status .detail-section summary {font-size:13px;color:var(--amber-ink)}
+.attempt-line {color:var(--muted);font-size:13px;margin:6px 0 16px;gap:6px 12px}
+.attempt-line a,.answer-tools,.answer-tools button {display:inline-flex;align-items:center;gap:6px}
+.attempt-line a {color:var(--blue);text-decoration:none}
+.attempt-line a:hover {text-decoration:underline}
+.form-help>summary {list-style-position:inside;font-size:15px;margin:0;color:var(--ink)}
+.form-help textarea {display:block;width:100%;margin:8px 0;resize:vertical;font-size:14px}
+.answer-tools {flex-wrap:wrap;gap:12px}
+.answer-tools .text-button {font-size:13px}
+.form-answer {border-top:1px solid var(--line);margin-top:12px;padding-top:12px;align-items:flex-start;font-size:14px;overflow-wrap:anywhere}
+.form-answer p {margin:6px 0 0;white-space:pre-wrap;line-height:1.5}
+.form-help>p {margin:8px 0}
+@media(max-width:520px){
+  .manual-report,.receipt-status,.form-help {padding:13px}
+  .manual-report button.primary {width:100%}
+  .form-help textarea {font-size:16px}
 }

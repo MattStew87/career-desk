@@ -152,19 +152,18 @@ async function checkAnswers(page){
 }
 
 async function checkCorrespondence(page){
- await page.getByRole('link',{name:'Messages',exact:true}).click();await expect(page.getByRole('heading',{name:'Calls & follow-ups'})).toBeVisible();await expect(page.getByText('Call with Example Recruiter',{exact:true}).first()).toBeVisible();
- const message=page.getByRole('dialog',{name:'Message',exact:true});
- async function checkMessage(){
-   await expect(message.getByRole('heading',{name:'Call with Example Recruiter'})).toBeVisible();
-   await message.getByRole('button',{name:'Close',exact:true}).click();
- }
- await page.getByRole('button',{name:'Open message',exact:true}).click();
- await checkMessage();
- await page.getByRole('button',{name:'Application',exact:true}).click();
+ await expect(page.getByRole('link',{name:'Messages',exact:true})).toHaveCount(0);
+ await page.evaluate(()=>{location.hash='messages'});
+ await expect(page.getByRole('heading',{name:'Applications',exact:true})).toBeVisible();
+ await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
  const role=page.getByRole('dialog',{name:'Example Co'});
+ await expect(role.getByRole('button',{name:'Activity'})).toHaveCount(0);
  await role.getByRole('button',{name:'Messages',exact:true}).click();
  await role.getByRole('button',{name:/Call with Example Recruiter/}).click();
- await checkMessage();
+ const message=page.getByRole('dialog',{name:'Message',exact:true});
+ await expect(message.getByText('A short introductory call.')).toBeVisible();
+ await expect(message.getByRole('button',{name:'Draft reply'})).toHaveCount(0);
+ await message.getByRole('button',{name:'Close',exact:true}).click();
  await role.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('link',{name:'People',exact:true}).click();
  await page.getByRole('button').filter({hasText:'Ada Example'}).first().click();
@@ -190,7 +189,7 @@ async function auditNavigation(page){
  await page.getByLabel('Search sources',{exact:true}).fill('');
  await expect(counts).toHaveText('2 sources · 2 enabled · 0 disabled');
 
- const routes=['today','applications','messages','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/review','settings/sources','settings/networking','settings/answers','settings/usage'];
+ const routes=['today','applications','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/review','settings/sources','settings/networking','settings/answers','settings/usage'];
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:width===390?844:1000});
   for(const route of routes){
@@ -210,7 +209,7 @@ async function auditNavigation(page){
  await expect(page.getByRole('dialog',{name:'Employer portals'})).toBeVisible();
  await expect(page.getByText('Unknown application group',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Close',exact:true}).click();
- await page.evaluate(()=>{location.hash='settings/profile'});
+ await page.getByRole('link',{name:'Settings',exact:true}).click();
  await page.getByLabel('Full name',{exact:true}).fill('Updated Example Candidate');
  await page.getByRole('button',{name:'Save profile',exact:true}).click();
  await expect(page.getByRole('status')).toContainText('Preferences saved');
@@ -225,4 +224,10 @@ async function auditNavigation(page){
  await page.getByRole('link',{name:'Applications',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Applications',exact:true})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.getByRole('button',{name:'Toggle navigation'}).click();
+ await page.getByRole('link',{name:'Settings',exact:true}).click();
+ await expect(page.getByLabel('Full name',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Toggle navigation'}).click();
+ await page.getByRole('button',{name:'Sign out'}).click();
+ await expect(page.getByLabel('Dashboard password',{exact:true})).toBeVisible();
 }
