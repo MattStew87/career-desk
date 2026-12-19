@@ -271,6 +271,7 @@ async function checkCorrespondence(page){
  await message.getByRole('button',{name:'Close',exact:true}).click();
  await role.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('link',{name:'People',exact:true}).click();
+ await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
  await page.getByRole('button').filter({hasText:'Ada Example'}).first().click();
  await expect(page.getByRole('link',{name:'ada@example.org',exact:true})).toBeVisible();
  await page.screenshot({path:path.join(directory,'contact.png'),fullPage:true});
@@ -358,7 +359,7 @@ async function auditNavigation(page){
  await expect(page.getByRole('status')).toContainText('Preferences saved');
  await page.reload();await expect(page.getByLabel('Full name',{exact:true})).toHaveValue('Updated Example Candidate');
  await page.route('**/api/people?*',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'Contact service unavailable'})}));
- await page.evaluate(()=>{location.hash='people'});
+ await page.evaluate(()=>{location.hash='people/jobs'});
  await expect(page.getByRole('alert')).toContainText('Contact service unavailable');
  await page.unroute('**/api/people?*');
  await page.evaluate(()=>{location.hash='today'});

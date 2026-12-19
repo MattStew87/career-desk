@@ -36,9 +36,16 @@ async def public_url(url: str, allow_local=False):
         raise ValueError('Local or private network destinations are not allowed')
 
 
-async def fetch(url: str, *, accept='application/json', allow_local=False,max_bytes=8_000_000,headers=None) -> httpx.Response:
+def free_contact_source(url):
+    host = (urlsplit(url).hostname or '').lower().rstrip('.')
+    return host != 'hunter.io' and not host.endswith('.hunter.io')
+
+
+async def fetch(url: str, *, accept='application/json', allow_local=False,max_bytes=8_000_000,headers=None,allow_url=None) -> httpx.Response:
     async with httpx.AsyncClient(timeout=30,headers={'User-Agent':'CareerDesk/1.0 (personal job search)','Accept':accept,**(headers or {})},follow_redirects=False) as client:
         for _ in range(6):
+            if allow_url and not allow_url(url):
+                raise ValueError('This address is excluded from public research.')
             await public_url(url,allow_local)
             async with client.stream('GET',url) as r:
                 if r.is_redirect:

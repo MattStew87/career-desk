@@ -10,7 +10,7 @@ import httpx
 
 from .company_boards import aggregate
 from .company_policy import company_key
-from .net import fetch
+from .net import fetch, free_contact_source
 
 RUNNER=Path(__file__).resolve().parents[1]/'tools/openenrich.mjs'
 HOST=re.compile(r'(?:(?:www|jobs|careers|team|about|blog)\.)?([a-z0-9-]+\.(?:(?:co|com)\.)?[a-z]{2,24})$')
@@ -44,7 +44,7 @@ async def resolve(store,person):
     domain=employer_domain(company,urls)
     if domain:return domain
     query=quote('"'+company+'" official company website')
-    response=await fetch('https://www.bing.com/search?format=rss&q='+query,accept='application/rss+xml',max_bytes=300000)
+    response=await fetch('https://www.bing.com/search?format=rss&q='+query,accept='application/rss+xml',max_bytes=300000,allow_url=free_contact_source)
     channel=ElementTree.fromstring(response.content).find('channel')
     if channel is None:raise RuntimeError('Employer search unavailable')
     items=channel.findall('item')
@@ -58,7 +58,7 @@ def same_site(url,domain):
 
 async def site_read(url):
     try:
-        response=await fetch(url,accept='text/html,text/plain',max_bytes=750000)
+        response=await fetch(url,accept='text/html,text/plain',max_bytes=750000,allow_url=free_contact_source)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (404,410):return None
         raise

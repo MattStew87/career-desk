@@ -32,6 +32,8 @@ def setup(store):
         c.executescript(SCHEMA)
         from .contact_email import SCHEMA as EMAIL_SCHEMA
         c.executescript(EMAIL_SCHEMA)
+        from .proactive import setup as setup_proactive
+        setup_proactive(c)
         if 'seconds' not in {r[1] for r in c.execute('PRAGMA table_info(research_run)')}:
             c.execute('ALTER TABLE research_run ADD COLUMN seconds REAL NOT NULL DEFAULT 0')
         for table,column in [('job_person','priority')]:
@@ -149,9 +151,12 @@ def job_info(store,job_id):
     can_view=bool(contacts) and score.get('score',0)>=settings(store).min_job_score and not score.get('essential_gap') and (fit.get('decision')=='match' or fit.get('manual_approved') is True)
     return {'referral_min_score':referral_min_score(store,job),'referral_label':referral_label(store,job),'research':row,'can_research':qualifies_for_hold(store,job),'can_view_contacts':bool(can_view),'people':contacts,'paused':store.get('preferences',{}).get('paused',True),'browser_mode':store.get('research_browser_mode','manual')}
 
-def people(store,group=None,job_id=None,*,person_id=None,compact=False):
+def people(store,group=None,job_id=None,*,person_id=None,compact=False,conversation=False):
     fields='p.id,p.name,p.role,p.company,p.url,p.reason,p.angle,p.status,p.created_at,p.updated_at' if compact else 'p.*'
     if not compact:fields+=",CASE WHEN ce.person_id IS NULL THEN NULL ELSE json_object('state',ce.state,'address',ce.address,'source_url',ce.source_url,'quote',ce.quote,'checked_at',ce.checked_at) END email_contact"
+    if conversation and person_id:
+        fields+=""",EXISTS(SELECT 1 FROM network_pick k WHERE k.person_id=p.id) proactive,
+                    (SELECT json_group_object(context_key,text) FROM outreach_draft d WHERE d.person_id=p.id) saved"""
     sql='SELECT '+fields+' FROM person p'+(' LEFT JOIN contact_email ce ON ce.person_id=p.id' if not compact else '')
     args=[]
     if job_id:sql+=' JOIN job_person l ON l.person_id=p.id WHERE l.job_id=?';args=[job_id]
@@ -199,8 +204,19 @@ def add_person(store,data,job_id=None):
     if not name:raise ValueError('Enter a name')
     sources=data.get('sources',[])
     if not isinstance(sources,list):raise ValueError('Invalid sources')
+    from .proactive.identity import linked, profile
     with store.connect(True) as c:
-        old=c.execute('SELECT id,sources FROM person WHERE url=?',(url,)).fetchone();pid=old['id'] if old else uid()
+        pid=linked(c,profile(url))
+        address=(data.get('email_contact') or {}).get('address','')
+        if not pid and address:
+            matches=c.execute("""SELECT p.id FROM contact_email ce JOIN person p ON p.id=ce.person_id
+                                 WHERE ce.state='found' AND lower(ce.address)=lower(?) AND lower(p.name)=lower(?)
+                                 LIMIT 2""",(address,name)).fetchall()
+            if len(matches)==1:
+                pid=matches[0][0]
+                c.execute('INSERT OR IGNORE INTO network_profile VALUES(?,?)',(profile(url),pid))
+        old=c.execute('SELECT id,sources FROM person WHERE id=?',(pid,)).fetchone() if pid else None
+        if not old:pid=uid()
         if old:
             previous=json.loads(old['sources'])
             def same_evidence(left,right):

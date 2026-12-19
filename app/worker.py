@@ -26,6 +26,8 @@ class Worker:
         self.answer_waiters={}
         from .research import Research
         self.research=Research(store,ai,telegram)
+        from .proactive.sessions import Engine
+        self.proactive=Engine(store,ai,self.research)
 
     def recover(self):
         if self.store.get('daily_sessions'):
@@ -53,6 +55,7 @@ class Worker:
         except BlockingIOError: raise RuntimeError('Another Career Desk worker is already using this data directory')
         self.recover()
         await self.research.start()
+        self.proactive.start()
         self.runner=asyncio.create_task(self.loop(('apply',)))
         self.background=asyncio.create_task(self.loop(('scan','import','posting_check','company_board','contact_email')))
         self.extra_workers=[asyncio.create_task(self.loop(kinds)) for kinds in [('apply',),('mail',),('answer','questions'),*[('evaluate','network_score')]*3]]
@@ -360,6 +363,7 @@ class Worker:
         self.store.set('worker_lanes',active)
 
     async def stop(self):
+        await self.proactive.stop()
         await self.research.stop()
         for task in (self.runner,self.scheduler,self.mail_watch,self.background,*self.extra_workers):
             if task: task.cancel()

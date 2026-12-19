@@ -97,6 +97,9 @@ def test_company_discovery_and_email_respect_pauses_and_completed_batch(store,pa
  ('Ada Example works at Example. Email Ada Example: ada@example.org',True),
  ('Ada Example works at Example. Email Ada Example: ada@gmail.com',False),
  ('Ada Example works at Example. Contact jobs@example.org',False),
+ ('Ada Example works at Example.\nJane Example jane.example@example.org',False),
+ ('Ada Example works at Example.\nAda Other ada@example.org',False),
+ ('Ada Example works at Example. Email a.example@example.org',True),
  ('Ada Example works at Example.\n\nGrace Other grace@example.org',False),
  ('Ada Example at Example. ada@example.org and ada@other.org',False)])
 def test_email_requires_unambiguous_named_professional_source(text,valid):

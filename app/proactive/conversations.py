@@ -24,7 +24,7 @@ CREATE INDEX IF NOT EXISTS network_week ON network_event(created_at)
  WHERE channel='networking' AND status IN ('contacted','followed_up');
 
 CREATE VIEW IF NOT EXISTS network_status AS
- SELECT p.id AS person_id,
+ SELECT p.id AS person_id,k.replaced_by,
     CASE p.status
       WHEN 'to_contact' THEN CASE WHEN e.status='skipped' THEN 'skipped' ELSE 'ready' END
       WHEN 'conversation' THEN CASE WHEN e.status='completed' THEN 'completed' ELSE 'scheduled' END
@@ -149,8 +149,12 @@ def analytics(store):
     result = store.one("""SELECT
         (SELECT count(*) FROM network_event WHERE channel='networking' AND status IN ('contacted','followed_up')
           AND created_at>=? AND created_at<?) weekly,
-        (SELECT count(*) FROM network_status WHERE status='ready') ready""",
-        (monday.timestamp(),(monday+timedelta(days=7)).timestamp()))
+        count(*) FILTER (WHERE status='ready') ready,
+        count(*) FILTER (WHERE status='skipped' AND replaced_by IS NULL) replenish,
+        count(*) FILTER (WHERE due_at<=?) due,
+        count(*) FILTER (WHERE status NOT IN ('closed','skipped')) active
+        FROM network_status""",
+        (monday.timestamp(),(monday+timedelta(days=7)).timestamp(),now()))
     rows = store.rows("""WITH outcomes AS (
           SELECT person_id,
             max(CASE WHEN channel='networking' AND status='contacted' THEN method END) method,

@@ -92,9 +92,6 @@ def search(url):
 @pytest.fixture
 def pipeline(tmp_path,monkeypatch):
     store = Store(tmp_path)
-    store.execute('CREATE TABLE IF NOT EXISTS network_session(id TEXT PRIMARY KEY)')
-    store.execute('CREATE TABLE IF NOT EXISTS network_candidate(url TEXT PRIMARY KEY,state TEXT)')
-    store.execute('CREATE TABLE IF NOT EXISTS network_profile(url TEXT PRIMARY KEY)')
     store.set('networking_settings',{'alumni_school':'Coastal College'})
     store.set('proactive_preferences',PREFS)
     store.set('research_browser_mode','research')
@@ -233,3 +230,24 @@ async def test_deduplication_before_model_extraction(pipeline):
     pipeline.store.execute("INSERT INTO person(id,name,company,url,created_at,updated_at) VALUES('ada','Ada','Delta',?,1,1)",(PROFILE,))
     assert await pipeline.discover(0)==[]
     pipeline.ai.decide.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_real_session_from_search_card_to_saved_contact(pipeline):
+    from app.proactive import api, sessions
+    store=pipeline.store
+    store.set('preferences',{'paused':True})
+    engine=sessions.Engine(store,pipeline.ai,pipeline.research)
+    sessions.change(store,'start')
+    pipeline.pages=1
+    for _ in range(3):
+        await engine.run(pipeline,sessions.latest(store))
+    results=api.overview(store)
+    assert results['session']['state']=='finished'
+    assert results['session']['prepared']==1 and results['analytics']['weekly']==0
+    detail=api.detail(store,results['items'][0]['id'])
+    assert detail['status']=='ready' and detail['linkedin_method']=='connect'
+    assert detail['initial']==DRAFT['initial'] and detail['followup']==DRAFT['followup']
+    assert any(s['kind']=='affiliation' for s in detail['sources'])
+    assert store.get('preferences')['paused'] and not store.one('SELECT 1 FROM job_person')
+    hunter._get.assert_not_awaited()

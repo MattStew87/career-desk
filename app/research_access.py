@@ -4,7 +4,7 @@ import asyncio,re
 from urllib.parse import urlsplit,quote,unquote
 from pathlib import Path
 import httpx
-from .net import public_url
+from .net import public_url, free_contact_source
 
 SITES={'linkedin':'https://www.linkedin.com/feed/','indeed':'https://www.indeed.com/'}
 BLOCKED=re.compile(r'(?:^|[/_?&=-])(messag(?:e|es|ing)|invitations?|connect|follow|unfollow|react|like|comment|share|publish|submit|upload|logout|signout|delete|settings|preferences|easyapply|apply|applications?|savejob|unsave)(?:$|[/_?&=.-])',re.I)
@@ -18,6 +18,7 @@ def application_destination(url):
 
 def allowed_request(url,method='GET',resource='document'):
     if method not in ('GET','HEAD') or resource in ('websocket','eventsource'):return False
+    if not free_contact_source(url):return False
     u=urlsplit(url);h=(u.hostname or '').lower();path=u.path
     decoded=path+'?'+u.query
     for _ in range(3):decoded=unquote(decoded)

@@ -2,7 +2,7 @@
 import asyncio
 import re
 from urllib.parse import quote, urlsplit
-from .net import fetch, plain
+from .net import fetch, plain, free_contact_source
 from .store import now
 
 EMAIL=re.compile(r'(?<![\w.+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?![\w.-])',re.I)
@@ -17,16 +17,21 @@ def extract(person,page):
     host=(urlsplit(page.get('url','')).hostname or '').lower()
     if not host or host.endswith(('bing.com','google.com','rocketreach.co','zoominfo.com','apollo.io')):return None
     if not name or not company or company not in text.casefold():return None
-    names=[v for v in re.findall(r'[a-z]+',name) if len(v)>1]
+    names=re.findall(r'[a-z]+',name)
+    if len(names)<2:return None
+    first,last=names[0],names[-1]
+    handles={first+last,last+first,first[0]+last,first+last[0],''.join(names)}
     hits=[]
     for m in EMAIL.finditer(text):
         address=m[0].lower();local,domain=address.split('@')
-        if domain in PERSONAL or local in GENERIC or not any(n in re.sub(r'[^a-z]','',local) for n in names):continue
+        handle=re.sub(r'[._-]','',local)
+        if domain in PERSONAL or local in GENERIC or handle not in handles|{first}:continue
         # Keep person and address together, rather than matching anyone on a directory.
         start=max(0,text.rfind('\n\n',0,m.start()),m.start()-180)
         end=text.find('\n\n',m.end());end=min(end if end>=0 else len(text),m.end()+180)
         context=text[start:end]
         if name not in context.casefold():continue
+        if handle==first and name not in text[start:m.start()].split('\n')[-1].casefold():continue
         hits.append({'address':address,'source_url':page['url'],'quote':context.strip()})
     unique={h['address']:h for h in hits}
     return next(iter(unique.values())) if len(unique)==1 else None
@@ -95,9 +100,11 @@ def active_contact(store,pid):
 async def public_read(url):
     from bs4 import BeautifulSoup
     from urllib.parse import urljoin
-    response=await fetch(url,accept='text/html',max_bytes=1000000)
+    response=await fetch(url,accept='text/html',max_bytes=1000000,allow_url=free_contact_source)
     soup=BeautifulSoup(response.text,'html.parser')
-    return {'url':str(response.url),'text':plain(response.text),'links':[{'url':urljoin(str(response.url),a['href'])} for a in soup.select('a[href]')]}
+    return {'url':str(response.url),'text':plain(response.text),
+            'links':[{'url':urljoin(str(response.url),a['href']),'label':a.get_text(' ',strip=True)[:220]}
+                     for a in soup.select('a[href]',limit=160)]}
 
 
 def paused(store):
