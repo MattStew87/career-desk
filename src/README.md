@@ -26,6 +26,10 @@ long-poll request to the answer-status route. The worker wakes all listeners
 after processing. A task already completed returns immediately. The request
 renews after 20 seconds, and the normal detail refresh covers interruptions.
 Short answers such as Yes, No and None bypass wording cleanup entirely.
+A rewrite stays on the task until explicit approval. Closing the drawer keeps
+the proposed wording available. A newer preview invalidates the older token.
+A suggestion in Agent issue is separate from both this approval and the
+answer actually used. Open Recorded answers to search or edit those entries.
 
 The Review list uses [review.css](review.css) and versioned selections. Run
 `node tests/review-browser.mjs` for selecting multiple flags and adding to a
@@ -34,7 +38,10 @@ retry after a timeout. Use `node tests/pagination-browser.mjs` for rapid list
 changes and `npm run test:ui` for opening a failed drawer again.
 
 [PeopleWorkspace.tsx](PeopleWorkspace.tsx) and [people.css](people.css) keep
-the selected contact and draft together. Prior notes stay in storage. Check both sizes with `node tests/networking-browser.mjs`.
+the selected contact and draft together. Prior notes stay in storage.
+[Contact research](../app/contact_work.py) can add public work samples.
+[Drafting](../app/outreach.py) distinguishes personal sources from employer
+context. Suggested text stays private and requires the user to send it. Check both sizes with `node tests/networking-browser.mjs`.
 
 ## Settings and review
 

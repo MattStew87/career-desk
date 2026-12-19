@@ -17,8 +17,9 @@ including its checkbox, and omits explanations. Open a role and expand its
 short requirement flags to read the original evidence.
 
 Check the timestamp and counts for the latest batch on Today. Expand the list
-to see each role’s current status. When a review approval starts a separate
-single-role batch, the card should show the role and its status directly.
+to see each role’s current status. An active batch groups unfinished
+roles. A finished single-role batch shows its result directly. The daily
+fixture simulates that final state. Review tests exercise live approvals.
 
 A submission attempt counts once per approved role from the start of the
 latest batch. An earlier batch, duplicate attempt or a click stopped before

@@ -20,3 +20,13 @@ Check Add source and Edit answer for balanced padding, compact action buttons
 and no horizontal overflow. Check that Application permissions contains three
 switches, with session approval still required. A stopped reader result should
 show its reason and attempt count independently of active processing.
+
+Open Employer portals with `node tests/portals-browser.mjs`. Check a due
+reminder, add and remove a synthetic portal, and check both viewport widths.
+Run `node tests/resume-pair-browser.mjs` to replace one synthetic PDF while
+keeping the other slot and history. Verify the legacy `#settings/review`
+redirect and the saved limits in `node tests/pagination-browser.mjs`.
+
+On Usage & backup check outcomes and model activity. The full backup download
+stays disabled until acknowledged and disables again on uncheck. Test archive
+contents only in `tests/test_core.py` with synthetic credentials.

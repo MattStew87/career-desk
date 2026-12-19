@@ -14,7 +14,7 @@ detail request. The daily browser fixture checks the evidence countdown
 and both manual outcomes. Use `tests/test_performance.py` to guard read-only
 detail access, bounded query counts and stable ordering.
 
-On an Agent Issue, use Open form and copy previously recorded answers. In
+On a daily-session Agent Issue, use Open form and copy previously recorded answers. In
 Get a draft, paste a question and select Draft answer. Check the response
 against the published salary range. Use this draft should prefill Record
 answer. Switch between modes, edit the actual answer and verify that no
@@ -30,6 +30,27 @@ For Needs Answer, run `.venv/bin/python -m pytest tests/test_workflow.py tests/t
 and `npm run test:ui`. Preview a free-text reply, close the drawer, then reopen
 it and edit the suggested wording. Use original restores the initial text.
 Only Approve and continue saves the displayed text to Saved Answers, shares
-it with selected roles, and allows the usual batch checks to proceed. Verify
+it with all opted-in matching roles, and allows the usual batch checks to proceed. Verify
 that an older preview cannot approve a newer rewrite. Exact choices and
 simple answers such as Yes or No skip rewriting and save on one click.
+
+## Bottom actions and recovery
+
+- In `node tests/pagination-browser.mjs`, click Next and Previous at the
+  bottom on desktop and phone. The first returned row should be visible below
+  the header. A cache refresh or closing details keeps your scroll position.
+  Fail a page fetch. Keep the last page and total visible, then retry. Check
+  that a success toast lets clicks through.
+- In `npm run test:ui`, fail the bottom approval on a short phone screen.
+  The error must be visible and the edited text recoverable. Retry, reopen the
+  saved answer and compare the exact wording. Close while a request is pending
+  and open a different job. Check for stale errors or answers.
+- In `node tests/daily-browser.mjs`, open the actual test screenshot in a
+  second tab. Check that attempts and the screenshot follow the manual card,
+  before Form answers. Open Recorded answers with Enter, search at five
+  entries, edit one, collapse and reopen. Confirm no write before Save.
+- Applying hides receipt controls. In Unconfirmed, enter fewer than ten
+  trimmed characters and check the countdown. Double-click Confirmed received
+  with valid evidence on mobile. Expect one write and Applied. On desktop use
+  Confirmed failed on another role and verify Review. Never treat silence as
+  proof of failure.

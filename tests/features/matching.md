@@ -7,7 +7,8 @@ first sighting. Compare reference duties separately from salary, location
 and experience eligibility. Use synthetic examples in Git.
 
 Run `tests/test_compensation.py` to verify published annual USD base ceilings,
-selective Review, score independence, undisclosed pay and per-job form answers.
+selective Review, score independence for graded jobs, undisclosed pay and per-job form answers.
+A confirmed ceiling below the minimum can skip grading entirely.
 [Compensation](../../app/compensation.py) owns the salary bands and public
 response. Both screening thresholds stay out of employer-facing context.
 Benefits, flexibility, growth, bonuses and equity can inform a review but

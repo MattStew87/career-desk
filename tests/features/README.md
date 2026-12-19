@@ -1,12 +1,32 @@
-# Feature map
+# Career Desk feature map
 
-| User path | Start here | Verification |
+| User path | Implementation | Verification |
 | --- | --- | --- |
-| Today → Start session → Approve | [Sessions](../../app/sessions/README.md) | [Batch lifecycle](sessions.md) |
-| Settings → Job preferences and Sources | [Role filters](../../app/roles.py) | [Ranking](matching.md) |
-| Applications → Needs Answer or Agent Issues | [Workflow](../../app/workflow.py) | [Applications](applications.md) |
-| People → referral holds | [Networking](../../app/networking.py) | [Contacts](people.md) |
-| Applications → Messages, usage, settings and history | [Dashboard](../../src/README.md) | [Evidence](history.md) |
+| Today → Start session, pause, approve, batch results and role list | [Sessions](../../app/sessions/README.md) | [Batch lifecycle](sessions.md) |
+| Job preferences → ranking, salary and Review flags | [Role filters](../../app/roles.py) | [Ranking](matching.md) |
+| Applications → filters, pagination, selection and adding to a running batch | [Application list](../../src/main.tsx) | [Navigation](applications.md) and [Review](sessions.md) |
+| Applications → Needs answer, preview, approval and Saved answers | [Workflow](../../app/workflow.py) | [Answers](applications.md) |
+| Applications → Applying, Agent issue, recorded answers, evidence and Unconfirmed | [Manual controls](../../src/ManualApplication.tsx) | [Submission and receipts](applications.md) |
+| People → research, conversation drafts, profile and referral holds | [Networking](../../app/networking.py) | [Contacts](people.md) |
+| Applications → linked email, employer portals and history | [Dashboard](../../src/README.md) | [History](history.md) |
+| Settings → profile, résumés, permissions, connections, discovery, usage and backups | [Settings](../../src/main.tsx) | [Settings and evidence](history.md) |
 
-Run pytest through the project virtual environment. Build the frontend first
-for browser checks. Keep UI captures in the ignored test output directory.
+Run `npm run verify:ui` for all seven desktop and phone browser suites and
+`.venv/bin/python -m pytest -q tests` for the backend. Use temporary data only.
+The runner builds once, checks fixture health and verifies that each suite
+left new captures in `.test-output`. Inspect both widths for affected paths.
+Each suite runs serially with its own local store and browser. The daily
+fixture uses a real worker loop with synthetic employer, mail and model inputs.
+External delivery and live sign-ins are outside these tests.
+
+For a focused rerun, build from the repository root and run the named browser
+file from the relevant page. For example, to repeat the daily workflow run
+
+```sh
+mkdir -p .test-output
+export CAREER_FRONTEND_DIR="$(mktemp -d "$PWD/.test-output/ui-XXXXXXXX")/dist"
+npm run build -- --outDir "$CAREER_FRONTEND_DIR" && node tests/daily-browser.mjs
+```
+
+After a failed fixture, retain the captures, diagnose the failure and rerun
+with a fresh server. The local verify skill points here for its feature map.
