@@ -42,13 +42,31 @@ function Toggle({checked,onChange,children,hint}:{checked:boolean,onChange:(v:bo
 function Modal({title,children,onClose,wide=false}:{title:string,children:ReactNode,onClose:()=>void,wide?:boolean}){
   const ref=useRef<HTMLDialogElement>(null);const feedback=React.useContext(Feedback);
   useEffect(()=>{const el=ref.current!;el.showModal();const cancel=(e:Event)=>{e.preventDefault();onClose()};el.addEventListener('cancel',cancel);return()=>{el.removeEventListener('cancel',cancel);el.close()}},[]);
-  return <dialog ref={ref} className={'modal '+(wide?'wide':'')} onClick={e=>{if(e.target===ref.current)onClose()}} aria-label={title}><div className="modal-head"><h2>{title}</h2><button className="icon" onClick={onClose} aria-label="Close"><X/></button></div>{feedback.error&&<div className="banner error" role="alert">{feedback.error}<button className="icon" aria-label="Dismiss error" onClick={feedback.clear}><X size={16}/></button></div>}{children}</dialog>
+  const backdrop=useRef(false);
+  function outside(e:React.MouseEvent<HTMLDialogElement>){
+    if(e.target!==e.currentTarget)return false;
+    const box=e.currentTarget.getBoundingClientRect();
+    return e.clientX<box.left||e.clientX>=box.right||e.clientY<box.top||e.clientY>=box.bottom;
+  }
+  return <dialog ref={ref} className={'modal '+(wide?'wide':'')} aria-label={title}
+    onPointerDown={e=>{backdrop.current=e.button===0&&outside(e)}}
+    onPointerCancel={()=>{backdrop.current=false}}
+    onClick={e=>{const close=backdrop.current&&outside(e);backdrop.current=false;if(close)onClose()}}>
+    <div className="modal-head">
+      <h2>{title}</h2><button className="icon" onClick={onClose} aria-label="Close"><X/></button>
+      {feedback.error&&<div className="banner error" role="alert">{feedback.error}<button className="icon" aria-label="Dismiss error" onClick={feedback.clear}><X size={16}/></button></div>}
+      {feedback.notice&&<div className="banner success" role="status">{feedback.notice}</div>}
+    </div>
+    {children}
+  </dialog>
 }
 
 function App(){
   const [auth,setAuth]=useState<Row|null>(null),[state,setState]=useState<Row|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [route,setRoute]=useState(location.hash.slice(1)||'today'),[job,setJob]=useState<string|null>(null),[message,setMessage]=useState<string|null>(null),[busy,setBusy]=useState(false),[mobile,setMobile]=useState(false);
   const scope=route==='settings/review'?'settings/preferences':route.split('/')[0]==='messages'?'applications':route.startsWith('settings/')?route:route.split('/')[0];
+  // Reopening a role must wait for its previous save, even if its dialog was closed.
+  const jobWrites=useRef(new Map<string,Promise<unknown>>());
   const stateRequest=useRef<AbortController|null>(null);
   const currentScope=useRef(scope);
   currentScope.current=scope;
@@ -76,7 +94,7 @@ function App(){
   if(!auth.authenticated)return <Login registered={auth.registered} onLogin={a=>{csrf=a.csrf;setAuth(a)}}/>;
   if(!state)return <div className="loading">{error?<><span role="alert">{error}</span><button className="subtle" onClick={()=>{setError('');void load()}}>Retry</button></>:<><LoaderCircle className="spin"/> Opening your desk</>}</div>;
   const section=['today','applications','people','settings'].includes(scope.split('/')[0])?scope.split('/')[0]:'today',missing=state.readiness.filter((x:Row)=>!x.ok);
-  return <Feedback.Provider value={{error,notice,clear:()=>setError('')}}><div className="shell">
+  return <Feedback.Provider value={{error,notice:'',clear:()=>setError('')}}><div className="shell">
     {mobile&&<button className="nav-scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}<aside className={mobile?'sidebar open':'sidebar'}><a href="#today" className="brand"><span className="brand-mark">c<span>·</span></span><div>Career Desk</div></a>
       <nav aria-label="Main navigation"><a href="#today" className={section==='today'?'selected':''}><Inbox size={19}/>Today</a><a href="#applications" className={section==='applications'?'selected':''}><BriefcaseBusiness size={19}/>Applications</a><a href="#people" className={section==='people'?'selected':''}><Search size={19}/>People</a></nav>
       <div className="workspace-tools">
@@ -100,7 +118,7 @@ function App(){
       </div>
     </main>
 
-    {job&&<JobDetail key={job} id={job} onClose={()=>setJob(null)} act={act} openMessage={setMessage}/>}
+    {job&&<JobDetail key={job} id={job} onClose={()=>setJob(null)} refresh={load} writes={jobWrites.current} openMessage={setMessage}/>}
     {message&&<MessageView id={message} onClose={()=>setMessage(null)}/>}
   </div></Feedback.Provider>
 }
@@ -185,7 +203,7 @@ function TaskEmails({task,openMessage}:any){
   return <><button ref={trigger} className="text-button" aria-haspopup="dialog" onClick={()=>setOpened(true)}>Emails · {ids.length}</button>{opened&&<Modal title="Emails for this reminder" onClose={close}><div className="modal-body reminder-emails"><p className="helper">{task.title}</p>{error?<div role="alert"><p>{error}</p><button className="subtle" onClick={()=>setAttempt(n=>n+1)}>Try again</button></div>:rows===null?<p role="status">Loading emails…</p>:rows.length?<ul>{rows.map(m=><li key={m.id}><button onClick={()=>{setOpened(false);openMessage(m.id)}}><strong>{m.subject||'No subject'}</strong><span>{m.sender}</span><time dateTime={new Date(m.received_at*1000).toISOString()}>{time(m.received_at)}</time><ChevronRight size={18} aria-hidden="true"/></button></li>)}</ul>:<p>No saved emails are available for this reminder.</p>}</div></Modal>}</>;
 }
 
-function Task({task:t,openJob,openMessage,act}:any){
+function Task({task:t,openJob,openMessage,act,reload}:any){
   const question=t.kind==='browser'?t.details?.question:'';
   const options:string[]=t.details?.options||[],multiple=!!t.details?.multiple;
   const [answer,setAnswer]=useState(''),[selected,setSelected]=useState<string[]>([]),[saving,setSaving]=useState(false),[asking,setAsking]=useState(false);
@@ -204,8 +222,7 @@ function Task({task:t,openJob,openMessage,act}:any){
       await act(()=>api('/tasks/'+t.id+'/answer','POST',payload),approve||(!submitted&&direct)?'Answer saved':'');
     }finally{setSaving(false)}
   }
-  const refreshAnswer=useRef(act);
-  refreshAnswer.current=act;
+
   useEffect(()=>{
     if(!preparing)return;
     const controller=new AbortController();
@@ -214,7 +231,7 @@ function Task({task:t,openJob,openMessage,act}:any){
         while(!controller.signal.aborted){
           const result=await api('/tasks/'+t.id+'/answer-status','GET',undefined,controller.signal);
           if(result.finished){
-            if(!controller.signal.aborted)await refreshAnswer.current(async()=>({ok:true}),'');
+            if(!controller.signal.aborted)await reload();
             return;
           }
         }
@@ -232,19 +249,19 @@ function Task({task:t,openJob,openMessage,act}:any){
   return <article className={'task'+(blocked?' needs-input':'')+(question?' application-question':'')}><div className={'task-symbol priority-'+t.priority}>{blocked?<Bell size={19}/>:<Circle size={18}/>}</div><div className="task-body">
     {t.company&&<small className="overline">{t.company} · {t.role}</small>}{blocked&&<small className="attention-label">{t.kind==='submission_uncertain'?'Submission not confirmed':t.kind==='browser'&&!question?'Agent needs attention':'Application waiting for you'}</small>}
     <h3>{question||t.title}</h3>{t.body!==question&&<p>{t.body}</p>}{t.details?.message_id&&<small className="email-source">From Gmail · {t.details.subject||'Imported email'}</small>}
-    {t.kind==='review'&&t.details?.concerns?.length>0&&<div className="review-flags"><strong>Flagged for review</strong><ul>{t.details.concerns.map((c:string,i:number)=><li key={i}>{c}</li>)}</ul></div>}{question&&!preparing&&<div className="question-mode" role="group" aria-label="Respond to application question"><button aria-pressed={!asking} className={!asking?'active':''} onClick={()=>setAsking(false)}>Answer</button><button aria-pressed={asking} className={asking?'active':''} onClick={()=>setAsking(true)}>Ask a question</button></div>}
+    {t.kind==='review'&&t.details?.concerns?.length>0&&<div className="review-flags"><strong>Flagged for review</strong><ul>{t.details.concerns.map((c:string,i:number)=><li key={i}>{c}</li>)}</ul></div>}{question&&!preparing&&<div className="question-mode" role="group" aria-label="Respond to application question"><button aria-pressed={!asking} className={!asking?'active':''} disabled={saving} onClick={()=>setAsking(false)}>Answer</button><button aria-pressed={asking} className={asking?'active':''} disabled={saving} onClick={()=>setAsking(true)}>Ask a question</button></div>}
     {preparing&&<div className="answer-preparing" role="status">Preparing a preview. You can come back to approve it.</div>}
     {question&&asking&&!preparing&&<Clarification key={t.id+question} task={t} act={act}/>}
     {question&&!asking&&!preparing&&<form className="answer-form" onSubmit={e=>{e.preventDefault();void send(preview||failed)}}>
       {options.length?(multiple?<fieldset className="answer-choices">
         <legend>Your answer · select all that apply</legend>
         {options.map(option=><label key={option}>
-          <input type="checkbox" checked={selected.includes(option)} onChange={e=>setSelected(values=>e.target.checked?[...values,option]:values.filter(v=>v!==option))}/>
+          <input type="checkbox" disabled={saving} checked={selected.includes(option)} onChange={e=>setSelected(values=>e.target.checked?[...values,option]:values.filter(v=>v!==option))}/>
           <span>{option}</span>
         </label>)}
       </fieldset>:<>
         <label htmlFor={inputId}>Your answer</label>
-        <select id={inputId} value={answer} onChange={e=>setAnswer(e.target.value)} required>
+        <select disabled={saving} id={inputId} value={answer} onChange={e=>setAnswer(e.target.value)} required>
           <option value="">Choose an option</option>
           {options.map(option=><option value={option} key={option}>{option}</option>)}
         </select>
@@ -263,7 +280,7 @@ function Task({task:t,openJob,openMessage,act}:any){
           !failed&&!direct&&answer.trim()&&<small>You’ll review the rewrite before the application continues.</small>}
       </>}
       {!!t.related?.length&&<div>
-        <label className="check-label"><input type="checkbox" checked={share} onChange={e=>setShare(e.target.checked)}/>
+        <label className="check-label"><input type="checkbox" disabled={saving} checked={share} onChange={e=>setShare(e.target.checked)}/>
           Use this answer for {t.related.length} other {t.related[0].company} application{t.related.length===1?'':'s'} with the same question
         </label>
         <details><summary>Review affected roles</summary><ul>{t.related.map((r:Row)=><li key={r.id}>{r.title} · {r.location}</li>)}</ul></details>
@@ -513,7 +530,31 @@ function ReviewFlags({job}:{job:Row}){
   </section>
 }
 
-function JobDetail({id,onClose,act,openMessage}:any){
+function JobDetail({id,onClose,refresh,writes,openMessage}:any){
+  const [failure,setFailure]=useState(''),[notice,setNotice]=useState('');
+  const mounted=useRef(false);
+  useEffect(()=>{
+    if(!notice)return;
+    const timer=setTimeout(()=>setNotice(''),5000);
+    return()=>clearTimeout(timer);
+  },[notice]);
+  async function act(fn:()=>Promise<any>,success:string){
+    if(writes.has(id))return null;
+    setFailure('');setNotice('');
+    const write=Promise.resolve().then(fn);
+    writes.set(id,write);
+    try{
+      const result=await write;
+      void refresh();
+      if(!mounted.current)return result;
+      if(success)setNotice(result?.message?result.message+(result.resume_at?' Resumes '+time(result.resume_at)+'.':''):success);
+      await load();
+      return result;
+    }catch(e){
+      if(mounted.current)setFailure((e as Error).message);
+      return null;
+    }finally{writes.delete(id)}
+  }
   const [job,setJob]=useState<Row|null>(null),[tab,setTab]=useState('details'),[editing,setEditing]=useState(false),[error,setError]=useState('');
   const pending=useRef<AbortController|null>(null);
   async function load(){
@@ -532,14 +573,17 @@ function JobDetail({id,onClose,act,openMessage}:any){
     }
   }
   useEffect(()=>{
-    void load();
-    const refresh=()=>{if(!document.hidden&&!pending.current)void load()};
+    mounted.current=true;
+    const reopen=()=>{if(mounted.current)void load()};
+    const write=writes.get(id);
+    if(write)write.then(reopen,reopen);else reopen();
+    const refresh=()=>{if(!document.hidden&&!pending.current&&!writes.has(id))void load()};
     const t=setInterval(refresh,8000);
     document.addEventListener('visibilitychange',refresh);
-    return()=>{clearInterval(t);document.removeEventListener('visibilitychange',refresh);pending.current?.abort();pending.current=null}
+    return()=>{mounted.current=false;clearInterval(t);document.removeEventListener('visibilitychange',refresh);pending.current?.abort();pending.current=null}
   },[id]);
   const [checking,setChecking]=useState(false);
-  async function action(a:string,body?:Row){await act(()=>api('/jobs/'+id+'/'+a,'POST',body),({approve:'Application queued',evaluate:'Fit check queued',skip:'Job skipped',stop:'Application stopped',resume:'Application queued',reported:'Submission recorded. Watching for a receipt.'} as Row)[a]||'Saved');await load()}
+  async function action(a:string,body?:Row){await act(()=>api('/jobs/'+id+'/'+a,'POST',body),({approve:'Application queued',evaluate:'Fit check queued',skip:'Job skipped',stop:'Application stopped',resume:'Application queued',reported:'Submission recorded. Watching for a receipt.'} as Row)[a]||'Saved')}
   const screen=job?.progress?.receipt_image||job?.progress?.last_screen?.path;
   const issue=job?.workflow_group==='agent_issue';
   const awaiting=job?.workflow_group==='unconfirmed'&&job.submission_state==='pending';
@@ -550,7 +594,7 @@ function JobDetail({id,onClose,act,openMessage}:any){
         {screen&&<a href={'/api/evidence/'+screen.split('/').pop()} target="_blank" rel="noreferrer"><ImageIcon size={15}/>{job.progress.receipt_image?'Confirmation screenshot':'Last screenshot'}</a>}
       </div>;
   const active=job&&['ready','applying','needs_input','agent_issue','unconfirmed'].includes(job.workflow_group);
-  return <><Modal title={job?.company||'Application'} onClose={onClose} wide>
+  return <Feedback.Provider value={{error:failure,notice,clear:()=>setFailure('')}}><Modal title={job?.company||'Application'} onClose={onClose} wide>
     {error&&<div role="alert" className="banner error">{error}<button className="subtle" onClick={()=>{setError('');void load()}}>Retry</button></div>}
     {!job?(!error&&<div role="status" className="loading small"><LoaderCircle size={18} className="spin"/>Opening application…</div>):<>
     <div className={issue||job.workflow_group==='unconfirmed'?'completion-heading':'job-heading'}>
@@ -565,7 +609,7 @@ function JobDetail({id,onClose,act,openMessage}:any){
       <div className="detail-actions">{job.url&&(!finishing||job.apply_url&&job.apply_url!==job.url)&&<a href={job.url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Job posting</a>}
     {issue&&!finishing&&job.apply_url&&job.apply_url!==job.url&&<a href={job.apply_url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Application form</a>}{!job.archived&&job.submission_state==='none'&&<>
     {job.daily&&job.can_continue&&job.previously_approved&&['matched','queued','review'].includes(job.status)&&
-      <button className="primary" onClick={async()=>{await act(()=>api('/batches/'+(job.status==='review'?'approve_review':'continue'),'POST',{id:job.last_batch,job_id:id}),'Application resumed');await load()}}>
+      <button className="primary" onClick={async()=>{await act(()=>api('/batches/'+(job.status==='review'?'approve_review':'continue'),'POST',{id:job.last_batch,job_id:id}),'Application resumed')}}>
         {job.status==='review'?'Approve flagged role and resume':'Resume this application'}</button>}
     {(!job.daily||job.in_batch)&&<>{job.workflow_group==='unscored'&&!job.evaluation&&<button className="primary" onClick={()=>action('evaluate')}>Queue scoring</button>}{!job.daily&&job.workflow_group==='review'&&<button className="primary" onClick={()=>action('approve')}>Apply despite flagged concerns</button>}{['review','unscored'].includes(job.workflow_group)&&job.fit.score!==undefined&&!job.evaluation&&<button className="subtle" onClick={()=>action('evaluate')}>Recheck with current facts</button>}</>}{active?<button className="text-button" onClick={()=>action('stop')}>{issue?'Skip':'Stop application'}</button>:['unscored','scoring','review'].includes(job.workflow_group)&&<button className="text-button" onClick={()=>action('skip')}>Skip</button>}</>}
       </div>
@@ -588,12 +632,12 @@ function JobDetail({id,onClose,act,openMessage}:any){
     {tab==='details'&&manual&&<ApplicationAnswers key={id} submitted={!issue} answers={job.answers} request={(path,body)=>api('/jobs/'+id+'/'+path,'POST',body)} reload={load}/>}
     {tab==='details'&&job.browser_view?.available&&!job.browser_view?.busy&&<BrowserView id={id} api={api} onChange={load} pending={awaiting} resume={issue}/>}
     {tab==='details'&&job.posting_check&&<section className="callout"><h3>Posting availability: {pretty(job.posting_check.state)}</h3><p>{job.posting_check.reason||'Checking the employer posting before applying.'}</p>{['pending','unknown'].includes(job.posting_check.state)&&<p className="helper">Applications wait for verification. Next check: {job.posting_check.next_check?time(job.posting_check.next_check):'Queued'}.</p>}{job.posting_check.evidence.map((url:string)=><a key={url} href={url} target="_blank" rel="noreferrer">Employer evidence</a>)}</section>}
-    {tab==='details'&&<JobNetworking job={job} api={api} act={act} reload={load} onClose={onClose}/>}
+    {tab==='details'&&<JobNetworking job={job} api={api} act={act} onClose={onClose}/>}
     {tab==='details'&&job.workflow_group==='review'&&<ReviewFlags job={job}/>}
 
-    {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{job.tasks?.filter((t:Row)=>t.kind==='browser'&&!(issue&&manual)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={async(fn:any,msg:string)=>{return act(async()=>{const r=await fn();await load();return r},msg)}}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section"><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
+    {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{job.tasks?.filter((t:Row)=>t.kind==='browser'&&!(issue&&manual)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={act} reload={load}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section"><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
     {tab==='messages'&&(job.messages.length?<div className="messages">{job.messages.map((m:Row)=><button className="message" key={m.id} onClick={()=>openMessage(m.id)}><div><strong>{m.subject}</strong><span>{m.sender}</span></div><small>{date(m.received_at)}</small></button>)}</div>:<Empty title="No messages linked yet">Gmail replies will appear here when they can be matched to this application.</Empty>)}
-    </div></>}</Modal>{editing&&<JobForm initial={job} onClose={()=>setEditing(false)} onSave={async (data:Row)=>{const r=await act(()=>api('/jobs/'+id,'PUT',data),'Application updated');if(r){setEditing(false);load()}}}/>}</>
+    </div></>}</Modal>{editing&&<JobForm initial={job} onClose={()=>setEditing(false)} onSave={async (data:Row)=>{const r=await act(()=>api('/jobs/'+id,'PUT',data),'Application updated');if(r)setEditing(false)}}/>}</Feedback.Provider>
 }
 
 function MessageView({id,onClose}:any){

@@ -12,3 +12,7 @@
 .answer-form .answer-buttons {margin-top:6px}
 .application-question .answer-form button {width:auto}
 .answer-form .answer-label .text-button {padding:4px 0;font-size:13px}
+.modal-head {flex-wrap:wrap;row-gap:8px}
+.modal-head h2 {min-width:0;flex:1;overflow-wrap:anywhere}
+.modal-head .banner {width:100%;margin:0;padding:6px 10px;overflow-wrap:anywhere;max-height:25dvh;overflow:auto}
+.modal-head .success {background:var(--green-bg);color:var(--green-ink)}
