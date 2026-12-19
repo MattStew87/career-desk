@@ -1,0 +1,56 @@
+.completion-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;padding:22px 28px}
+.completion-heading .detail-title{min-width:0;flex:1 1 270px;padding:0;overflow-wrap:anywhere}
+.completion-heading .detail-title>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px}
+.completion-heading .detail-title h2{order:-1;margin:0;font-size:1.4rem}
+.completion-heading .detail-title p{margin:0;flex-basis:100%}
+.completion-heading .detail-title p:empty{display:none}
+.completion-heading .detail-actions{padding:0}
+@media(max-width:660px){
+  .completion-heading{padding:15px 20px;column-gap:8px}
+  .completion-heading .detail-title{flex-basis:190px}
+  .completion-heading .detail-title h2{font-size:1.15rem}
+}
+.manual-steps,.modal .receipt-status,.modal .form-help {
+  padding:20px 22px;border:1px solid var(--line);border-radius:14px;
+  margin-bottom:16px;font-size:15px;line-height:1.5;overflow-wrap:anywhere;background:var(--surface)
+}
+.manual-guide{padding:16px 18px;background:var(--info-bg);border-radius:10px;color:var(--info-ink)}
+.manual-guide p,.completion-row p,.receipt-evidence p,.portal-heading p{margin:4px 0 0;font-size:14px;line-height:1.5}
+.manual-guide summary,.receipt-evidence summary,.form-help .recorded summary{
+  display:list-item;list-style-position:inside;font-size:14px;font-weight:600;cursor:pointer;color:var(--blue)
+}
+.manual-guide summary{margin-top:8px}
+.completion-row,.portal-heading {display:flex;align-items:center;justify-content:space-between;gap:14px}
+.completion-row>div,.portal-description,.portal-heading>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.completion-icon{display:inline-flex;align-items:center;justify-content:center;color:var(--blue);background:var(--info-bg);padding:11px;border-radius:10px}
+.completion-row .attempt-line{justify-content:start;margin:4px 0 0}
+.manual-steps .completion-row{padding-top:17px}
+.manual-steps .completion-row+.completion-row,.receipt-evidence{margin-top:17px;border-top:1px solid var(--line);padding-top:17px}
+.completion-row p,.receipt-evidence p,.portal-heading p{color:var(--muted)}
+.modal .receipt-status .completion-icon{background:var(--amber-bg);color:var(--amber-ink)}
+.receipt-evidence summary{color:var(--ink);font-size:16px}
+.receipt-evidence .field,.receipt-evidence .button-row{margin-top:14px}
+.receipt-evidence textarea{width:100%;resize:vertical}
+.form-help .recorded{margin:12px 0 20px}
+.modal .form-help>summary{font-size:17px}
+.modal .form-help>p{font-size:14px}
+.form-help .form-answer{margin-top:10px;padding:12px 0 0}
+.form-help .form-answer p{color:var(--muted)}
+.form-help .answer-tools .text-button{font-size:14px}
+.form-help .recorded+.answer-tools,.form-help textarea+.answer-tools{margin-top:5px}
+.portal-heading h3{margin:0;font-size:20px}
+.employer-portals .portal-list{margin:18px 0 0}
+.employer-portals .portal-list li:last-child{border-bottom:0;padding-bottom:0}
+.employer-portals .portal-list li{gap:12px}
+.portal-actions .icon{color:var(--muted)}
+@media(max-width:660px){
+  .manual-steps,.modal .receipt-status,.modal .form-help{padding:15px}
+  .manual-guide{padding:13px}
+  .completion-row,.portal-heading{flex-wrap:wrap;align-items:flex-start;gap:10px}
+  .completion-row>div,.portal-heading>div{flex-basis:70%}
+  .completion-row :is(button,.button){width:100%}
+  .completion-icon{padding:8px}
+  .employer-portals .portal-list li{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start}
+  .employer-portals .portal-actions{grid-column:1/-1}
+  .receipt-evidence .button-row{display:grid;grid-template-columns:1fr}
+}

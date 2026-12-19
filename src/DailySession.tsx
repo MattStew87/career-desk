@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {ArrowRight, Check, ExternalLink, Pause, Play, Search} from 'lucide-react';
+import {ArrowRight, Check, ChevronRight, ExternalLink, Pause, Play, ScanSearch, Search} from 'lucide-react';
 import './daily.css';
 
 type Item = {
@@ -24,20 +24,22 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
   const review=b.state==='review', searching=b.state==='searching',active=searching||b.state==='applying';
   const selected=b.items?.filter(j=>!removed.includes(j.id)).map(j=>j.id)??[];
   const title=active&&paused?(b.reason||'Session paused'):({
-    idle:'Find your next 40',searching:'Finding your strongest matches',review:'Review your shortlist',
+    idle:'Find up to 40 matches',searching:'Finding your strongest matches',review:'Review your shortlist',
     applying:'Processing your applications',finished:b.reason
   })[b.state];
   const pending=b.items?.filter(j=>labels[j.stage])??[];
   const numbers=searching||review?
     [['Boards checked',b.sources?.checked],['Candidates',b.searched],['Graded',b.graded],['Shortlisted',b.shortlisted]]:
     [['Selected',b.selected],['Attempts',b.attempted],['Confirmed',b.confirmed],['Need attention',b.blocked]];
-  return <section className="panel overview-panel daily" aria-label="Daily session">
+  return <section className="panel overview-panel daily" data-phase={b.state} aria-label="Daily session">
     <div className="daily-head">
-      <div><small className="overline">{b.id&&!b.today?b.day:'Today'} · Daily session</small>
+      {b.state==='idle'&&<span className="daily-scan"><ScanSearch size={32} aria-hidden/></span>}
+      <div className="daily-intro">
+        {b.id&&!b.today&&<small className="overline">{b.day} · Daily session</small>}
         <h2 aria-live="polite">{title}</h2>
-        {b.state==='idle'&&<p>Search for up to 40 strong matches. Review the list before applications begin.</p>}
+        {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
         {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
-        {review&&<p>Uncheck roles to leave them out. Flagged roles still require a decision before applying.</p>}
+        {review&&<p>{b.graded} of {b.searched} roles graded across {b.sources?.checked??0} {b.sources?.checked===1?'board':'boards'}. Flagged roles need separate approval.</p>}
         {b.state==='applying'&&<p>Only approved roles can run. You can answer questions while other roles continue.</p>}
       </div>
       <div className="daily-buttons">
@@ -47,23 +49,32 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
           if(window.confirm('End this batch? Your history and unfinished applications will be saved.'))run('finish')
         }}>End batch</button>}
         {!active&&!review&&<button className="primary" disabled={busy} onClick={()=>run('start')}>
-          <Search size={16}/>{b.today?'Next 40':'Start session'}</button>}
+          {b.today?<Search size={16}/>:<Play size={16}/>}{b.today?'Next 40':'Start session'}</button>}
       </div>
     </div>
-    {b.id&&<dl className="daily-counts">{numbers.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n??0}</dd></div>)}</dl>}
+    {b.id&&!review&&<dl className="daily-counts">{numbers.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n??0}</dd></div>)}</dl>}
     {Boolean(b.sources?.errors||b.failures)&&<p className="helper">Partial coverage · {b.sources?.errors} board errors · {b.failures} unfinished checks. <a href="#settings/sources">View sources</a></p>}
     {review&&<>
-      <div className="daily-actions"><button className="text-button" onClick={()=>setRemoved(selected.length?b.items.map(j=>j.id):[])}>{selected.length?'Clear selection':'Select all'}</button>
+      <div className="daily-actions">
+        <strong aria-live="polite">{selected.length} of {b.items.length} selected</strong>
+        <button className="text-button" onClick={()=>setRemoved(selected.length?b.items.map(j=>j.id):[])}>{selected.length?'Clear selection':'Select all'}</button>
         <button className="primary" disabled={busy||!selected.length} onClick={()=>run('approve',selected)}><Check size={16}/>Approve {selected.length} &amp; start</button></div>
       <ol className="daily-list">{b.items.map(j=><li key={j.id}>
         <input type="checkbox" aria-label={'Include '+j.company+' '+j.title} checked={selected.includes(j.id)}
           onChange={e=>setRemoved(e.target.checked?removed.filter(id=>id!==j.id):[...removed,j.id])}/>
-        <div><strong>{j.title}</strong><div>{j.company} · {j.location||'Location unspecified'}</div>
-          <small>{j.date_source} {shortDate(j.date)}{j.status==='review'?' · Needs review':''}</small>
-          <details><summary>Match details</summary><p>{j.summary}</p>
-            {j.url&&<a href={j.url} target="_blank" rel="noreferrer">View posting <ExternalLink size={13}/></a>}</details>
-        </div>
-        <div className="daily-rank"><strong>{j.score} fit</strong><small>+{j.bonus.toFixed(1)} fresh</small></div>
+        <details className="daily-match">
+          <summary>
+            <span><strong>{j.title}</strong><small>{[j.company,j.location].filter(Boolean).join(' · ')}</small>
+              {j.status==='review'&&<small className="daily-flag">Needs review</small>}</span>
+            <span className="daily-rank">{j.score} <small>fit</small></span>
+            <ChevronRight aria-hidden size={18}/><span className="sr-only">Match details</span>
+          </summary>
+          <div className="daily-evidence">
+            <p>{j.summary}</p>
+            <small>{j.date_source} {shortDate(j.date)} · +{j.bonus.toFixed(1)} freshness</small>
+            {j.url&&<a href={j.url} target="_blank" rel="noreferrer">View posting <ExternalLink size={13}/></a>}
+          </div>
+        </details>
       </li>)}</ol>
     </>}
     {!review&&pending.length>0&&<details className="daily-pending"><summary>Unfinished in this batch ({pending.length})</summary>

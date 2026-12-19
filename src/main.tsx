@@ -132,7 +132,7 @@ function RunningNow({worker,online}:{worker:Row,online:boolean}){
   const icons:Record<string,typeof Activity>={apply:BriefcaseBusiness,evaluate:SlidersHorizontal,scan:Search,import:Download,mail:Inbox,posting_check:CheckCircle2,company_board:Search,answer:FileText};
   return <section className="panel overview-panel running-now">
     <div className="run-heading"><h3>Running now</h3>
-      <span className={online&&lanes.length?'run-live':''}><Activity size={15} aria-hidden/>{!online?'Unavailable':lanes.length?lanes.length+' active':'Idle'}</span>
+      <span className={online?'run-live':''}><Activity size={15} aria-hidden/>{!online?'Unavailable':lanes.length?lanes.length+' active':'Worker online'}</span>
     </div>
     {online&&lanes.length?<ul>{Array.from(groups,([kind,items])=>{
       const Icon=icons[kind]||Activity;
@@ -145,7 +145,7 @@ function RunningNow({worker,online}:{worker:Row,online:boolean}){
         <span className="run-detail">{details||({scan:'Job boards',mail:'Inbox',questions:'Saved answers',import:'Job listings'} as Record<string,string>)[kind]||'Background task'}</span>
         <span className="run-count">{items.length} {items.length===1?'task':'tasks'}</span>
       </li>
-    })}</ul>:<p className="helper">{online?'Nothing running right now.':'Live activity unavailable.'}</p>}
+    })}</ul>:<p className="helper">{online?'No active tasks.':'Live activity unavailable.'}</p>}
   </section>
 }
 
@@ -153,11 +153,11 @@ function Today({state,act,busy,openJob}:any){
   const online=Boolean(state.worker.heartbeat && Date.now()/1000-state.worker.heartbeat<90);
   const c=state.capacity;
   return <div className="overview">
-    <div className="section-title"><div><h2>Your search at a glance</h2><p className="helper">{online?'Worker is online.':'Worker heartbeat is unavailable.'}</p></div></div>
+    <h2 className="today-heading">{state.batch?.items?'Today':'Your search at a glance'}</h2>
     {state.batch?.items&&<DailySession key={state.batch.id??'start'} batch={state.batch} paused={state.preferences.paused} busy={busy} openJob={openJob}
       run={(name,ids)=>act(()=>api('/batches/'+name,'POST',{id:state.batch.id,jobs:ids}), '')}/>}
     <RunningNow worker={state.worker} online={online}/>
-    <section className="panel overview-panel"><div className="section-title"><h3>Today’s usage</h3><a href="#settings/usage">Full usage →</a></div>{c&&<dl className="overview-usage">{[['Grading',c.evaluations,c.evaluation_limit],['Application attempts',c.submissions,c.submission_limit],['Confirmed applications',c.confirmed,0]].map(([label,count,limit]:any)=><div key={label}><dt>{label}</dt><dd>{count||0}{limit===0?<span aria-label="out of unlimited"> / ∞</span>:limit>0?` / ${limit}`:''}</dd></div>)}</dl>}<p className="helper">Attempts may still be awaiting confirmation. Daily totals reset at midnight Eastern.</p></section>
+    <section className="panel overview-panel today-usage"><div className="section-title"><h3>Today’s usage</h3><a className="button subtle" href="#settings/usage">Full usage <ArrowUpRight size={15}/></a></div>{c&&<dl className="overview-usage">{[['Grading',c.evaluations,c.evaluation_limit],['Application attempts',c.submissions,c.submission_limit],['Confirmed applications',c.confirmed,0]].map(([label,count,limit]:any)=><div key={label}><dt>{label}</dt><dd>{count||0}{limit===0?<span aria-label="out of unlimited"> / ∞</span>:limit>0?<span> / {limit}</span>:''}</dd></div>)}</dl>}<p className="helper">Attempts may still be awaiting confirmation. Daily totals reset at midnight Eastern.</p></section>
   </div>
 }
 
@@ -369,8 +369,9 @@ function ConfirmationOverride({onSave}:{onSave:(outcome:string,evidence:string)=
     setSaving(true);
     try{await onSave(outcome,evidence.trim())}finally{setSaving(false)}
   }
-  return <details className="detail-section">
+  return <details className="receipt-evidence">
     <summary>Record outcome</summary>
+    <p>Use the employer’s receipt or explicit failure message. Missing email alone doesn’t confirm failure.</p>
     <Field label="What confirms the outcome?" hint={remaining?
       (remaining===10?'Enter at least 10 characters.':remaining+' more '+(remaining===1?'character':'characters')+' needed.'):'Choose the outcome the employer confirmed.'}>
       <textarea rows={2} value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder="Paste the receipt or explicit failure message."/>
@@ -379,7 +380,6 @@ function ConfirmationOverride({onSave}:{onSave:(outcome:string,evidence:string)=
       <button className="subtle" disabled={!!remaining||saving} onClick={()=>record('received')}>Confirmed received</button>
       <button className="subtle" disabled={!!remaining||saving} onClick={()=>record('not_received')}>Confirmed failed</button>
     </div>
-    <small>A missing email alone doesn’t confirm failure.</small>
   </details>
 }
 
@@ -413,30 +413,47 @@ function JobDetail({id,onClose,act,openMessage}:any){
   const screen=job?.progress?.receipt_image||job?.progress?.last_screen?.path;
   const issue=job?.workflow_group==='agent_issue';
   const manual=job?.daily&&(issue||job.reported_manually&&['unconfirmed','applied'].includes(job.workflow_group));
+  const finishing=manual&&issue&&job.submission_state==='none';
+  const attempts=job&&(job.recovery?.attempts>0||screen||issue||job.workflow_group==='unconfirmed')&&
+    <div className="attempt-line"><span>{job.recovery?.attempts||0} agent {job.recovery?.attempts===1?'attempt':'attempts'}</span>
+        {screen&&<a href={'/api/evidence/'+screen.split('/').pop()} target="_blank" rel="noreferrer"><ImageIcon size={15}/>{job.progress.receipt_image?'Confirmation screenshot':'Last screenshot'}</a>}
+      </div>;
   const active=job&&['ready','applying','needs_input','agent_issue','unconfirmed'].includes(job.workflow_group);
   return <><Modal title={job?.company||'Application'} onClose={onClose} wide>
     {error&&<div role="alert" className="banner error">{error}<button className="subtle" onClick={()=>{setError('');void load()}}>Retry</button></div>}
-    {!job?(!error&&<div role="status" className="loading small"><LoaderCircle size={18} className="spin"/>Opening application…</div>):<><div className="detail-title"><div><GroupBadge group={job.workflow_group} previousScore={job.fit.score} evaluation={job.evaluation} status={job.status}/><h2>{job.title}</h2><p>{job.location||'Location not specified'} · {pay(job)}</p></div>{!active&&<button className="subtle" onClick={()=>setEditing(true)}>Edit job</button>}</div><div className="detail-actions">{job.url&&<a href={job.url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Job posting</a>}
-    {job.workflow_group==='agent_issue'&&job.apply_url&&job.apply_url!==job.url&&<a href={job.apply_url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Application form</a>}{!job.archived&&job.submission_state==='none'&&<>
+    {!job?(!error&&<div role="status" className="loading small"><LoaderCircle size={18} className="spin"/>Opening application…</div>):<>
+    <div className={issue||job.workflow_group==='unconfirmed'?'completion-heading':'job-heading'}>
+      <div className="detail-title">
+        <div>
+          <GroupBadge group={job.workflow_group} previousScore={job.fit.score} evaluation={job.evaluation} status={job.status}/>
+          <h2>{job.title}</h2>
+          <p>{[job.location,(job.salary_min||job.salary_max)?pay(job):''].filter(Boolean).join(' · ')}</p>
+        </div>
+        {!active&&<button className="subtle" onClick={()=>setEditing(true)}>Edit job</button>}
+      </div>
+      <div className="detail-actions">{job.url&&(!finishing||job.apply_url&&job.apply_url!==job.url)&&<a href={job.url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Job posting</a>}
+    {issue&&!finishing&&job.apply_url&&job.apply_url!==job.url&&<a href={job.apply_url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Application form</a>}{!job.archived&&job.submission_state==='none'&&<>
     {job.daily&&job.can_continue&&job.previously_approved&&['matched','queued','review'].includes(job.status)&&
       <button className="primary" onClick={async()=>{await act(()=>api('/batches/'+(job.status==='review'?'approve_review':'continue'),'POST',{id:job.last_batch,job_id:id}),'Application resumed');await load()}}>
         {job.status==='review'?'Approve flagged role and resume':'Resume this application'}</button>}
-    {(!job.daily||job.in_batch)&&<>{job.workflow_group==='unscored'&&!job.evaluation&&<button className="primary" onClick={()=>action('evaluate')}>Queue scoring</button>}{job.workflow_group==='review'&&<button className="primary" onClick={()=>action('approve')}>Apply despite flagged concerns</button>}{['review','unscored'].includes(job.workflow_group)&&job.fit.score!==undefined&&!job.evaluation&&<button className="subtle" onClick={()=>action('evaluate')}>Recheck with current facts</button>}</>}{active?<button className="text-button" onClick={()=>action('stop')}>{issue?'Skip':'Stop application'}</button>:['unscored','scoring','review'].includes(job.workflow_group)&&<button className="text-button" onClick={()=>action('skip')}>Skip</button>}</>}</div><div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
-    {tab==='details'&&job.daily&&job.workflow_group==='agent_issue'&&job.submission_state==='none'&&
+    {(!job.daily||job.in_batch)&&<>{job.workflow_group==='unscored'&&!job.evaluation&&<button className="primary" onClick={()=>action('evaluate')}>Queue scoring</button>}{job.workflow_group==='review'&&<button className="primary" onClick={()=>action('approve')}>Apply despite flagged concerns</button>}{['review','unscored'].includes(job.workflow_group)&&job.fit.score!==undefined&&!job.evaluation&&<button className="subtle" onClick={()=>action('evaluate')}>Recheck with current facts</button>}</>}{active?<button className="text-button" onClick={()=>action('stop')}>{issue?'Skip':'Stop application'}</button>:['unscored','scoring','review'].includes(job.workflow_group)&&<button className="text-button" onClick={()=>action('skip')}>Skip</button>}</>}
+      </div>
+    </div>
+    <div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
+    {tab==='details'&&finishing&&
       <ManualOutcome reason={job.tasks.find((t:Row)=>t.kind==='browser')?.body} clicked={job.progress?.submit_clicks>0}
-        report={()=>action('reported',{outcome:'pending'})}/>}
+        formUrl={job.apply_url||job.url} report={()=>action('reported',{outcome:'pending'})}>{attempts}</ManualOutcome>}
     {tab==='details'&&job.submission_state==='pending'&&<section className="receipt-status">
-      <div><div><strong>Awaiting confirmation</strong><p>Checks the open form and inbox without resubmitting.</p></div>
+      <div className="completion-row">
+        <span className="completion-icon"><Inbox size={19}/></span>
+        <div><strong>Awaiting confirmation</strong><p>Checks the form if it’s still open, then checks for a receipt in your inbox. Never resubmits.</p></div>
         <button className="subtle" disabled={checking} onClick={async()=>{
           setChecking(true);
           try{await action('check-confirmation')}finally{setChecking(false)}
-        }}>{checking?'Checking…':'Check now'}</button></div>
+        }}><Search size={15}/>{checking?'Checking…':'Check now'}</button></div>
       <ConfirmationOverride onSave={(outcome:string,evidence:string)=>action('reconcile',{outcome,evidence})}/>
     </section>}
-    {tab==='details'&&(job.recovery?.attempts>0||screen||issue||job.workflow_group==='unconfirmed')&&
-      <div className="attempt-line"><span>{job.recovery?.attempts||0} agent {job.recovery?.attempts===1?'attempt':'attempts'}</span>
-        {screen&&<a href={'/api/evidence/'+screen.split('/').pop()} target="_blank" rel="noreferrer"><ImageIcon size={15}/>{job.progress.receipt_image?'Confirmation screenshot':'Last screenshot'}</a>}
-      </div>}
+    {tab==='details'&&!finishing&&attempts}
     {tab==='details'&&manual&&<ApplicationAnswers key={id} submitted={!issue} answers={job.answers} request={(path,body)=>api('/jobs/'+id+'/'+path,'POST',body)} reload={load}/>}
     {tab==='details'&&job.browser_view?.available&&!job.browser_view?.busy&&<BrowserView id={id} api={api} onChange={load} pending={job.submission_state==='pending'} resume={issue}/>}
     {tab==='details'&&job.posting_check&&<section className="callout"><h3>Posting availability: {pretty(job.posting_check.state)}</h3><p>{job.posting_check.reason||'Checking the employer posting before applying.'}</p>{['pending','unknown'].includes(job.posting_check.state)&&<p className="helper">Applications wait for verification. Next check: {job.posting_check.next_check?time(job.posting_check.next_check):'Queued'}.</p>}{job.posting_check.evidence.map((url:string)=><a key={url} href={url} target="_blank" rel="noreferrer">Employer evidence</a>)}</section>}

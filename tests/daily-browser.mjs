@@ -77,6 +77,11 @@ try{
  await button('Resume').click();
  await expect(card.locator('input')).toHaveCount(5,{timeout:30000});
  await card.locator('input').first().uncheck();
+ await expect(card.getByText('4 of 5 selected')).toBeVisible();
+ const match=card.locator('.daily-match').first();
+ await match.locator('summary').click();
+ await expect(match.getByRole('link',{name:'View posting'})).toHaveAttribute('href','https://example.org/jobs/0');
+ await match.locator('summary').click();
  await check('shortlist');
  await button('Approve 4 & start').click();
  await expect(card).toContainText('Batch complete',{timeout:35000});
@@ -94,7 +99,8 @@ try{
  await button('Draft answer').click();
  await expect(page.getByLabel('Answer for this application')).toHaveValue('No');
  await button('Save to application').click();
- await page.getByText('Recorded answers (2)').click();
+ await expect(page.getByText('Recorded answers (2)')).toBeVisible();
+ await expect(page.getByRole('link',{name:'Open form'})).toHaveAttribute('href',/example.org\/jobs\/[1-4]/);
  await expect(page.getByText('Sample answer',{exact:true})).toBeVisible();
  await expect(page.getByText('Have you ever worked for us?')).toBeVisible();
  async function capture(name){
@@ -105,6 +111,10 @@ try{
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
    }
  }
+ await question.fill('Have you ever worked for us?');
+ await button('Draft answer').click();
+ await expect(page.getByLabel('Answer for this application')).toHaveValue('No');
+ await button('Clear').click();
  await capture('manual');
  await button('I submitted this myself').click();
  await expect(page.getByText('Awaiting confirmation',{exact:true})).toBeVisible();

@@ -1,28 +1,65 @@
-.daily{min-width:0}
+.overview .today-heading{margin:0;letter-spacing:-.04em;font-size:clamp(1.7rem,3vw,2.1rem)}
+.overview .overview-panel{padding:26px 29px;border-radius:16px;min-width:0}
+.overview .overview-panel h3{font-size:1.18rem;letter-spacing:-.02em}
+.overview .daily[data-phase="idle"]{padding:34px;border-top:4px solid var(--blue)}
 .daily-head,.daily-actions,.daily-buttons,.daily-pending button{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .daily-head,.daily-actions,.daily-pending button{justify-content:space-between}
-.daily-head>div:first-child{flex:1 1 340px}
-.daily-head h2{margin:7px 0;font-size:22px;letter-spacing:-.03em}
-.daily-head p,.daily-list p{font-size:14px;line-height:1.5;margin:0;color:var(--muted)}
-.daily-counts{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;background:var(--surface-inset);border-radius:12px;padding:16px 20px;margin:18px 0 0}
-.daily-counts dt,.daily-list small{font-size:12px;color:var(--muted)}
-.daily-counts dd{font-weight:650;font-size:22px;margin:5px 0 0;font-variant-numeric:tabular-nums}
+.daily-head{column-gap:20px}
+.daily-intro{flex:1 1 310px}
+.daily-head h2{margin:0 0 5px;font-size:23px;letter-spacing:-.03em;line-height:1.3}
+.daily-head p,.daily-list p{font-size:15px;line-height:1.55;margin:0;max-width:58ch;color:var(--muted)}
+.daily-scan{display:inline-flex;padding:17px;color:var(--blue);background:var(--info-bg);border-radius:12px}
+.daily-counts,.overview .overview-usage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:22px 0 0}
+.overview .overview-usage{grid-template-columns:repeat(3,minmax(0,1fr));margin:20px 0}
+.daily-counts>div,.overview .overview-usage>div{display:flex;flex-direction:column;gap:5px;justify-content:space-between;padding:3px 16px;border:0;border-left:2px solid var(--line)}
+.overview .overview-usage>div:first-child{padding-left:16px}
+.daily-counts dt,.overview .overview-usage dt,.daily-list small{font-size:14px;color:var(--muted);font-weight:400}
+.daily-counts dd,.overview .overview-usage dd{font-weight:650;font-size:25px;margin:0;font-variant-numeric:tabular-nums}
+.overview-usage dd span{font-size:17px;font-weight:500;color:var(--muted)}
 .daily-actions,.daily-pending{margin-top:18px}
-.daily-list{padding:0;margin:14px 0 0;max-height:55vh;overflow-y:auto;scrollbar-gutter:stable}
-.daily-list li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:10px;font-size:14px;line-height:1.55;overflow-wrap:anywhere;border-top:1px solid var(--line);padding:14px 6px}
-.daily-list input{width:17px;height:17px;margin:3px 0;accent-color:var(--blue)}
-.daily-rank{text-align:right;color:var(--blue)}
-.daily-rank small{display:block}
-.daily summary{cursor:pointer;color:var(--blue);font-size:14px;font-weight:600}
-.daily-list summary{font-size:13px;margin:4px 0}
-.daily-list li:has(input:not(:checked)){color:var(--muted);background:var(--surface-inset)}
+.daily-actions{padding:15px 20px;background:var(--info-bg);border-radius:12px;font-size:15px}
+.daily-actions strong{margin-right:auto}
+.daily-list{padding:0;margin:14px 0 0;max-height:60vh;overflow-y:auto;scrollbar-gutter:stable}
+.daily-list li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:14px;align-items:start;border-bottom:1px solid var(--line);padding:0 10px}
+.daily-list li:last-child{border:0}
+.daily-list li:hover,.daily-list li:focus-within{background:var(--surface-inset)}
+.daily-list input{width:19px;height:19px;margin:18px 0 0;accent-color:var(--blue);cursor:pointer}
+.daily-list li:has(input:not(:checked)){color:var(--muted)}
+.daily-match summary{display:flex;gap:12px;align-items:center;padding:15px 0;cursor:pointer;font-size:16px;line-height:1.45}
+.daily-match summary::-webkit-details-marker{display:none}
+.daily-match summary>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.daily-match summary>svg{color:var(--muted)}
+.daily-match[open] summary>svg{transform:rotate(90deg)}
+.daily-match small{display:block;margin-top:3px}
+.daily-match .daily-flag{color:var(--amber-ink);font-weight:600}
+.daily-rank{display:flex;align-items:baseline;gap:5px;color:var(--green-ink);font-size:19px;font-weight:bold}
+.daily-evidence{padding-bottom:16px;font-size:14px;overflow-wrap:anywhere}
+.daily-evidence a{display:inline-flex;gap:5px;align-items:center;margin-top:10px}
+.daily-pending summary{cursor:pointer;color:var(--blue);font-size:14px;font-weight:600}
 .daily-pending button{font-size:14px;color:var(--ink);text-align:left;background:none;padding:12px 0;width:100%;border:0;border-bottom:1px solid var(--line)}
 .daily-pending strong{color:var(--blue)}
 
-@media(max-width:640px){
+@media(max-width:740px){
+  .overview .overview-panel,.overview .daily[data-phase="idle"]{padding:18px}
+  .overview .run-heading{flex-wrap:wrap;gap:8px}
+  .overview .overview-panel h3{font-size:1rem}
   .daily-counts{grid-template-columns:1fr 1fr}
-  .daily-actions,.daily-buttons{gap:8px}
-  .daily-list li{font-size:13px;gap:6px;padding-inline:0}
+  .daily-head,.daily-actions,.daily-buttons{gap:10px}
+  .daily-scan{padding:10px}
+  .daily-scan svg{width:24px;height:24px}
+  .daily-actions{padding:12px}
+  .daily-list li{gap:10px;padding:0}
+  .daily-match summary{font-size:15px;gap:6px}
+  .daily-match small{font-size:13px}
+  .daily-rank{font-size:16px}
   .daily-head h2{font-size:20px}
-  .daily .primary{font-size:13px}
+  .daily .primary{font-size:14px}
+  .overview .overview-usage{gap:6px}
+  .overview .overview-usage>div,.overview .overview-usage>div:first-child{padding:2px 6px}
+  .overview .overview-usage dt{font-size:12px;overflow-wrap:anywhere}
+  .overview .overview-usage dd{font-size:19px;white-space:normal}
+  .overview-usage dd span{font-size:15px}
+}
+@media(max-width:440px){
+  .daily-actions .primary,.daily-buttons,.daily-buttons .primary{width:100%}
 }
