@@ -17,19 +17,24 @@ persistent lanes and respects pause, provider and application batch controls.
    Only source-backed education influences alumni priority. [outreach.py](outreach.py)
    prepares copy-only invitations based on verified work and keeps earlier drafts
    separate. It has no delivery function.
-   [Contact email](contact_email.py) looks for a named work address first.
-   [Hunter](hunter.py) is an optional fallback. Connect a key in Settings →
-   Connections → Hunter.io. The API validates it against the account endpoint
-   before placing it in the encrypted vault. The dashboard never returns it.
-   Disconnecting removes the key and retains prior results.
+   [Contact email](contact_email.py) checks public sources first. The
+   [local OpenEnrich reader](openenrich.py) then searches the employer's
+   site for an address matching the contact. It keeps the source link and
+   discards ambiguous matches and guesses. Both steps work without Hunter.
+   People → Find work email uses the same order for one contact while paused.
 
-   New contacts without a public address can use Hunter during the approved
-   session. People also offers one explicit lookup for an existing job
-   contact while paused. A lookup shares the contact's name and employer and
-   may use a credit. Only valid work mailboxes matching the name and employer
-   are retained. Inferred addresses carry a separate label. A valid mailbox
-   does not prove who reads it. A miss waits 30 days, an opt-out stops lookup,
-   and provider failures pause Hunter independently of other work.
+   Optional [Hunter](hunter.py) runs only after both steps miss. Settings →
+   Connections validates the Free plan and stores the key in the encrypted
+   vault. Each Finder call shares a name and employer. Only matching valid
+   business mailboxes are kept. Inferred addresses are labeled separately.
+   A miss waits 30 days and an opt-out stops further lookups.
+
+   Before Finder runs, the account check must confirm a current Free quota.
+   A SQLite transaction reserves one credit against the smaller of Hunter's
+   reported balance and the local balance, capped at 50 per billing period.
+   Changing keys cannot reset the counter. Timeouts retain the reservation.
+   A confirmed miss can return it if no later reservation has occurred.
+   Disconnecting removes the key and preserves the counter and prior results.
 
    [browser.py](browser.py) checks eligibility before actions and reserves a final
    submission separately from recording a receipt.

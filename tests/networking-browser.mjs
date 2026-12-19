@@ -9,10 +9,17 @@ const server=spawn(path.join(root,'.venv/bin/python'),['-B','-c',`
 import sys,uvicorn
 from pathlib import Path
 from app.api import create_app
-from app import networking as n, hunter
+from app import networking as n, hunter, contact_email, openenrich
+async def public(url):
+ return {'url':url,'links':[],'text':''}
+async def local(store,person):
+ if person['name']=='Other Contact':
+  return {'address':'other.contact@delta.test','source_url':'https://delta.test/team','quote':'OpenEnrich · Public'}
+contact_email.public_read=public
+openenrich.find=local
 async def account(key):
  assert key=='fixture-value'
-async def finder(key,person):
+async def finder(store,key,person):
  assert key=='fixture-value' and person['name']=='Ada Example'
  return {'address':'ada@example.org','quote':'Hunter · Inferred','source_url':hunter.FINDER}
 hunter.validate=account
@@ -69,7 +76,7 @@ try{
  await expect(key).toHaveAttribute('type','password');
  await key.fill('fixture-value');
  await account.getByRole('button',{name:'Connect Hunter'}).click();
- await expect(account.getByText(/Connected · Work email lookup/)).toBeVisible();
+ await expect(account.getByText(/Connected · Free plan only/)).toBeVisible();
  await expect(account.getByLabel('Replacement Hunter API key')).toHaveValue('');
  await account.scrollIntoViewIfNeeded();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -101,7 +108,7 @@ try{
  await expect(page.getByRole('heading',{name:'Ada Example'})).toBeVisible();
  // The contact must scroll immediately while the long people list stays put.
  const contactPanel=page.getByRole('region',{name:'Contact: Ada Example'});
- await contactPanel.getByRole('button',{name:'Find email with Hunter'}).click();
+ await contactPanel.getByRole('button',{name:'Find work email'}).click();
  await expect(contactPanel.getByText('Hunter · Inferred · Valid mailbox')).toBeVisible();
  await expect(contactPanel.getByRole('link',{name:'ada@example.org'})).toHaveAttribute('href','mailto:ada@example.org');
  await expect(contactPanel.getByRole('link',{name:'View source',exact:true})).toHaveCount(0);
@@ -174,6 +181,9 @@ try{
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:/Other Contact/}).click();
+ await page.getByRole('button',{name:'Find work email'}).click();
+ await expect(page.getByText('OpenEnrich · Published on employer site')).toBeVisible();
+ await expect(page.getByRole('link',{name:'View source',exact:true})).toHaveAttribute('href','https://delta.test/team');
  await expect(page.getByText('Needs context',{exact:true})).toBeVisible();
  await expect(page.getByLabel('Message draft')).toHaveValue('');
  await expect(page.getByLabel('Message draft')).not.toHaveValue(/AI into the product/);

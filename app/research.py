@@ -256,7 +256,9 @@ class Research:
                          WHERE p.url=? AND (e.state='opt_out' OR e.next_check>?)""",
                          (n.profile_url(contact['url']),now())):continue
                 try:contact['email_contact']=await asyncio.wait_for(lookup(contact,read),20)
-                except Exception:contact['email_contact']=None
+                except Exception:
+                    contact['email_contact']=None
+                    contact['public_search_failed']=True
             return valid[:s.job_people]
         started=now()
         try:

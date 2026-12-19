@@ -71,7 +71,8 @@ def save(store,pid,result,state='not_found'):
 
 HUNTER_ERRORS={
     'auth':'Check your Hunter API key in Connections.',
-    'quota':'Hunter credits are exhausted. Check your account or try tomorrow.',
+    'quota':'Hunter’s free allowance is exhausted. Free site searches still work.',
+    'plan':'Hunter requires a Free plan without extra credits.',
     'rate':'Hunter is rate limited. Try again in 15 minutes.',
     'temporary':'Hunter is unavailable. Try again in 15 minutes.',
     'opt_out':'This contact has opted out of email lookup.',
@@ -91,72 +92,96 @@ def active_contact(store,pid):
     return next(iter(networking.people(store,group='jobs',person_id=pid)),None)
 
 
-async def find_with_hunter(store,pid,*,manual=False):
-    from . import hunter
+async def public_read(url):
+    from bs4 import BeautifulSoup
+    from urllib.parse import urljoin
+    response=await fetch(url,accept='text/html',max_bytes=1000000)
+    soup=BeautifulSoup(response.text,'html.parser')
+    return {'url':str(response.url),'text':plain(response.text),'links':[{'url':urljoin(str(response.url),a['href'])} for a in soup.select('a[href]')]}
+
+
+def paused(store):
+    return store.get('preferences',{}).get('paused',True) or store.get('application_drain',{}).get('enabled')
+
+
+async def check(store,pid,read=None,*,public_checked=False,manual=False):
+    """Every entry point uses public sources, OpenEnrich, then the guarded free plan."""
+    from . import hunter, openenrich
+    if not manual and paused(store):return
     person=active_contact(store,pid)
     if not person:
         if manual:raise ValueError('Choose an active job contact.')
         return
-    prior=person['email_contact'] or {}
-    if prior.get('state') in ('found','opt_out') or (prior.get('state')=='hunter_miss' and prior['checked_at']>now()-30*86400):
-        return
-    if not manual and (store.get('preferences',{}).get('paused',True) or store.get('application_drain',{}).get('enabled')):
-        return
-    key=store.secret('hunter_key')
-    error=hunter_status(store)['error'] if key else 'Connect Hunter in Settings first.'
+    prior=store.one('SELECT state,next_check FROM contact_email WHERE person_id=?',(pid,)) or {}
+    known=prior.get('state')=='found'
+    if prior.get('state')=='opt_out' or (known and (manual or public_checked)):return
+    if prior.get('next_check',0)>now() and (not manual or prior.get('state')=='hunter_miss'):return
     token=(store.path,pid)
-    if token in _looking_up:error='A lookup is already in progress.'
-    if error:
-        if manual:raise ValueError(error)
+    if token in _looking_up:
+        if manual:raise ValueError('A lookup is already in progress.')
         return
+
+    def eligible():
+        if not manual and paused(store):return False
+        current=active_contact(store,pid)
+        if not current or any(current[k]!=person[k] for k in ('name','company','url')):return False
+        return (current['email_contact'] or {}).get('state') not in ('found','opt_out')
+
     _looking_up.add(token)
     try:
-        result=await hunter.find(key,person)
-    except hunter.HunterError as exc:
-        if exc.code=='opt_out':
-            save(store,pid,None,'opt_out')
-        elif key==store.secret('hunter_key'):
-            delay=86400 if exc.code=='quota' else 900
-            store.set('hunter_block',{'code':exc.code,'until':now()+delay})
-        if manual:raise ValueError(HUNTER_ERRORS[exc.code]) from None
-        return
+        if not public_checked:
+            try:
+                result=await asyncio.wait_for(lookup(person,read or public_read),20)
+                public_checked=True
+            except Exception:result=None
+            if known:
+                if result:save(store,pid,result)
+                else:store.execute('UPDATE contact_email SET next_check=? WHERE person_id=?',(now()+30*86400,pid))
+                return
+            if not eligible():return
+            if result:
+                save(store,pid,result)
+                return
+        try:
+            result=await openenrich.find(store,person)
+        except (OSError,TimeoutError,RuntimeError,ValueError):
+            if eligible():save(store,pid,None,'retry')
+            if manual:raise ValueError('OpenEnrich was unavailable. Hunter was skipped.') from None
+            return
+        if not eligible():return
+        if result:
+            save(store,pid,result)
+            return
+        if not public_checked:
+            save(store,pid,None,'retry')
+            if manual:raise ValueError('Public search was unavailable. Hunter was skipped.')
+            return
+        key=store.secret('hunter_key')
+        error=hunter_status(store)['error'] if key else ''
+        if not key or error:
+            save(store,pid,None,'not_found')
+            if error and manual:raise ValueError(error)
+            return
+        try:
+            result=await hunter.find(store,key,person)
+        except hunter.HunterError as exc:
+            if exc.code=='opt_out':
+                save(store,pid,None,'opt_out')
+            elif key==store.secret('hunter_key'):
+                delay=86400 if exc.code=='quota' else 900
+                store.set('hunter_block',{'code':exc.code,'until':now()+delay})
+                if eligible():save(store,pid,None,'retry')
+            if manual:raise ValueError(HUNTER_ERRORS[exc.code]) from None
+            return
+        if eligible() and key==store.secret('hunter_key'):
+            save(store,pid,result,'hunter_miss')
     finally:
         _looking_up.discard(token)
-    current=active_contact(store,pid)
-    if not current or any(current[k]!=person[k] for k in ('name','company','url')):return
-    if (current['email_contact'] or {}).get('state') in ('found','opt_out'):return
-    if key==store.secret('hunter_key'):save(store,pid,result,'hunter_miss')
-
-
-async def check(store,pid,read=None,*,public_checked=False):
-    from bs4 import BeautifulSoup
-    from urllib.parse import urljoin
-    if public_checked:
-        return await find_with_hunter(store,pid)
-    person=active_contact(store,pid)
-    if not person:return
-    previous=person['email_contact'] or {}
-    if previous.get('state')=='opt_out':return
-    if previous and store.one('SELECT next_check FROM contact_email WHERE person_id=?',(pid,))['next_check']>now():return
-    async def public_read(url):
-        response=await fetch(url,accept='text/html',max_bytes=1000000)
-        soup=BeautifulSoup(response.text,'html.parser')
-        return {'url':str(response.url),'text':plain(response.text),'links':[{'url':urljoin(str(response.url),a['href'])} for a in soup.select('a[href]')]}
-    state='not_found'
-    try:result=await asyncio.wait_for(lookup(person,read or public_read),60)
-    except Exception:result=None;state='retry'
-    current=active_contact(store,pid)
-    if not current or current['email_contact']!=person['email_contact']:return
-    if not result and previous.get('state')=='found':
-        store.execute('UPDATE contact_email SET next_check=? WHERE person_id=?',(now()+30*86400,pid))
-        return
-    save(store,pid,result,state)
-    if not result:await find_with_hunter(store,pid)
 
 
 def schedule(store):
     from . import networking
-    if store.get('preferences',{}).get('paused',True) or store.get('application_drain',{}).get('enabled'):return
+    if paused(store):return
     for p in networking.people(store,group='jobs',compact=True):
         row=store.one('SELECT state,next_check FROM contact_email WHERE person_id=?',(p['id'],))
         if row and row['state']=='opt_out':continue

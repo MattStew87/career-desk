@@ -339,7 +339,8 @@ def test_new_evidence_does_not_regrade_frozen_reviews(store):
 
 @pytest.mark.asyncio
 async def test_hunter_finishes_for_approved_contact_without_releasing_hold(client,monkeypatch):
-    from app import hunter, networking
+    from app import hunter, networking, openenrich
+    monkeypatch.setattr(openenrich,"find",AsyncMock(return_value=None))
     s=client.app.state.store
     setup(s)
     s.set('networking_installed',True)

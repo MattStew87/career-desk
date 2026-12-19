@@ -809,7 +809,7 @@ function HunterConnection({connection,act,busy}:any){
   return <details className="account-row" onToggle={e=>{if(!e.currentTarget.open)setKey('')}}>
     <summary>
       <Search className="setting-glyph" aria-hidden/>
-      <span className="setting-text"><strong>Hunter.io</strong><small>{error?'Needs attention':connected?'Connected · Work email lookup':'Find work emails for job contacts'}</small></span>
+      <span className="setting-text"><strong>Hunter.io</strong><small>{error?'Needs attention':connected?'Connected · Free plan only':'Optional email search fallback'}</small></span>
       <span className="account-action">{connected?'Manage':'Connect'}<ChevronRight size={16}/></span>
     </summary>
     <form className="connection" onSubmit={async e=>{
@@ -820,7 +820,7 @@ function HunterConnection({connection,act,busy}:any){
       await act(()=>api('/connections/hunter','POST',{key:value}),'Hunter connected');
     }}>
       {error&&<p className="inline-error">{error}</p>}
-      <p className="helper">If public search misses a work email, Career Desk shares the contact’s name and employer with Hunter. Matches can use Hunter credits. No emails are sent.</p>
+      <p className="helper">Career Desk tries public search and OpenEnrich first. Only if both miss does it share a contact’s name and employer with Hunter. It checks the free balance before each search and stops at 50 credits per billing period or sooner if you’ve used credits elsewhere.</p>
       <Field label={connected?'Replacement Hunter API key':'Hunter API key'}>
         <input type="password" autoComplete="off" spellCheck={false} value={key} maxLength={256} onChange={e=>setKey(e.target.value)}/>
       </Field>

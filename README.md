@@ -4,7 +4,7 @@ A private, self-hosted job-search dashboard with a React frontend, Python/FastAP
 
 ## Local setup
 
-Use Python 3.11+ and Node.js. Create a virtual environment, install `requirements.txt`, run `npm ci` and `npm run build`, then start `server.py --port 8765 --data-dir ./data`. The server binds to loopback. Configure your profile, approved résumés, integrations, sources and permissions in the dashboard before enabling applications.
+Use Python 3.11+ and Node.js. Create a virtual environment, install `requirements.txt`, run `npm ci`, [install the local OpenEnrich reader](tools/README.md#openenrich) with `node tools/install_openenrich.mjs` and run `npm run build`, then start `server.py --port 8765 --data-dir ./data`. The server binds to loopback. Configure your profile, approved résumés, integrations, sources and permissions in the dashboard before enabling applications.
 
 The optional research browser is started with `tools/research_browser.py serve` and uses a dedicated private profile. Host-specific service definitions and integration executables are not distributed here.
 
@@ -17,7 +17,7 @@ The optional research browser is started with `tools/research_browser.py serve` 
 - Open an application’s **Messages** tab for its linked email. People contains job-specific referral conversations and copy-only outreach drafts. Settings and Sign out are at the bottom of the sidebar.
 - Posting checks retain exact source URLs, skip confirmed closed roles and retry uncertain results with backoff. An unavailable generic page alone is not proof of closure.
 - Company-board discovery validates linked ATS feeds, deduplicates sources and preserves disabled entries. Board discovery and contact email research respect pauses and application-only batches.
-- Professional email lookup accepts public, named business-contact evidence. It does not guess addresses, verify deliverability or send outreach.
+- Professional email lookup checks public sources and the employer website via OpenEnrich. Optional Hunter Free runs last. The [lookup rules](app/README.md) distinguish published addresses from verified inferences. Career Desk never sends outreach.
 - CAPTCHA interactions are bounded. Unreadable widgets never count as completion; explicit verification restrictions remain marked stuck with retained evidence, without requesting manual CAPTCHA completion or repeatedly restarting.
 - Private employer referral policies can put roles directly on hold without contact searches. Only an explicit release allows the normal application checks to continue. SAIC has a separate Networking SAIC category; the configured fit threshold must be met before a role enters that hold.
 - Equivalent saved answers are consolidated without deleting their historical wording. Saved answers remain searchable for future application questions.

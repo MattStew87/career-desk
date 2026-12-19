@@ -8,7 +8,7 @@
 | Applications → Needs answer, preview, approval and Saved answers | [Workflow](../../app/workflow.py) | [Answers](applications.md) |
 | Applications → Applying, Agent issue, recorded answers, evidence and Unconfirmed | [Manual controls](../../src/ManualApplication.tsx) | [Submission and receipts](applications.md) |
 | People → research, conversation drafts, profile and referral holds | [Networking](../../app/networking.py) | [Contacts](people.md) |
-| Connections → Hunter.io and People → work email | [Email lookup](../../app/contact_email.py) and [Hunter](../../app/hunter.py) | [Work email](people.md#work-email) |
+| Connections → Hunter.io and People → work email | [Email lookup](../../app/contact_email.py), [OpenEnrich](../../app/openenrich.py) and [Hunter](../../app/hunter.py) | [Work email](people.md#work-email) |
 | Applications → linked email, employer portals and history | [Dashboard](../../src/README.md) | [History](history.md) |
 | Settings → profile, résumés, permissions, connections, discovery, usage and backups | [Settings](../../src/main.tsx) | [Settings and evidence](history.md) |
 

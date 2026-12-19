@@ -90,11 +90,12 @@ export function People({state,api,act,openJob,route='people'}:any){
    <div className="person-heading"><div><h2>{selected.name}</h2><p>{[selected.role,selected.company].filter(Boolean).join(' · ')}</p></div><a className="icon" href={'#'+base} aria-label="Close contact"><X size={18}/></a></div>
    <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><label className={"conversation-stage "+selected.status}><span className="sr-only">Conversation status</span><span className="stage-dot" aria-hidden="true"/><select aria-label="Conversation status" value={selected.status} disabled={busy} onChange={e=>change(()=>api('/people/'+selected.id,'PATCH',{status:e.target.value}))}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><ChevronDown className="stage-chevron" size={14} aria-hidden="true"/></label></div>
    {selected.email_contact?.state==='found'?<WorkEmail email={selected.email_contact}/>:
-    group==='jobs'&&selected.status!=='closed'&&state.connections.hunter.connected&&selected.email_contact?.state!=='opt_out'&&
+    group==='jobs'&&selected.status!=='closed'&&selected.email_contact?.state!=='opt_out'&&
     <section className="person-email" aria-label="Work email lookup">
      {selected.email_contact?.state==='hunter_miss'?<small>No verified work email found.</small>:
-      state.connections.hunter.error?<a href="#settings/connections">Check Hunter connection</a>:
-      <><button className="subtle" disabled={busy} onClick={()=>change(()=>api('/people/'+selected.id+'/hunter','POST'),'')}>Find email with Hunter</button><small>May use a credit</small></>}
+      <><button className="subtle" disabled={busy} onClick={()=>change(()=>api('/people/'+selected.id+'/email','POST'),'')}>Find work email</button>
+      <small>{state.connections.hunter.connected&&!state.connections.hunter.error?'Hunter Free only if public search and OpenEnrich miss':'Public search and OpenEnrich'}</small></>}
+     {selected.email_contact?.state==='not_found'&&<small>No public work email found.</small>}
     </section>}
    {group==='jobs'&&selected.jobs.length>1&&<label>Writing about<select aria-label="Draft for job" value={draftJob||''} onChange={e=>{setLink(e.target.value)}}>{selected.jobs.map((j:any)=><option key={j.id} value={j.id}>{j.company} · {j.title}</option>)}</select></label>}
    {draftJob&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
@@ -108,7 +109,6 @@ export function People({state,api,act,openJob,route='people'}:any){
    </details>}
    <details className="person-sources"><summary>Research sources</summary>
     {selected.email_contact?.state==='opt_out'&&<p className="helper">This contact opted out of email lookup.</p>}
-    {selected.email_contact?.state==='not_found'&&<p className="helper">No public professional email found.</p>}
     {selected.email_contact?.state==='retry'&&<p className="helper">Email lookup will retry.</p>}
     {selected.sources.map((s:any,i:number)=><blockquote key={i}><a href={s.url} target="_blank" rel="noreferrer">Source · {s.checked_at?new Date(s.checked_at*1000).toLocaleDateString():'Added by you'}</a>{s.quote&&<p>{s.quote}</p>}{s.school_evidence&&<p>{s.school_evidence}</p>}</blockquote>)}</details>
   </section>}
@@ -121,6 +121,6 @@ function WorkEmail({email}:{email:{address:string;source_url:string;quote:string
  return <section className="person-email" aria-label="Professional email">
   <a href={'mailto:'+email.address}>{email.address}</a>
   {email.source_url!=='https://hunter.io/email-finder'&&<a href={email.source_url} target="_blank" rel="noreferrer">View source <ArrowUpRight size={14}/></a>}
-  <small>{hunter?email.quote+' · Valid mailbox':'Published address · Delivery unverified'}</small>
+  <small>{hunter?email.quote+' · Valid mailbox':email.quote==='OpenEnrich · Public'?'OpenEnrich · Published on employer site':'Published address · Delivery unverified'}</small>
  </section>
 }

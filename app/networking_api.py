@@ -30,10 +30,11 @@ def install(app,store,worker,ai,session):
     async def detail(pid:str):
         contact=person(pid)
         return {**contact,'drafts':outreach.drafts(store,contact)}
-    @app.post('/api/people/{pid}/hunter')
+    @app.post('/api/people/{pid}/email')
+    @app.post('/api/people/{pid}/hunter',include_in_schema=False)
     async def find_email(pid:str):
-        from .contact_email import find_with_hunter
-        await find_with_hunter(store,pid,manual=True)
+        from .contact_email import check
+        await check(store,pid,manual=True)
         return {'ok':True}
 
     @app.patch('/api/people/{pid}')

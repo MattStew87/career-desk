@@ -9,6 +9,21 @@ files and never reads candidate data. Restart the app to load new assets.
 See the [viewer guide](research-browser/README.md). Answer retrieval does not
 require a browser session or an authenticated model download.
 
+## OpenEnrich
+
+After creating `.venv` and running `npm ci`, run `node tools/install_openenrich.mjs`
+from the project root. Repeat after replacing the virtual environment.
+The installer uses Git and TypeScript to compile four modules from the
+[pinned OpenEnrich source](https://github.com/openenrich/openenrich/tree/570042c8b5db008aeb9026e4c2cfbd7f90712b82)
+into `.venv/openenrich` with the upstream license. No upstream install
+scripts run. Review changes to these modules before updating the pin.
+
+At runtime [the reader](openenrich.mjs) receives a name, domain and public
+page contents over a local pipe. Python handles network requests, including
+robots.txt, the homepage and up to three linked pages. Paid providers,
+SMTP probes and pattern-only guesses are excluded. Run the
+[work email tests](../tests/features/people.md#work-email) before deployment.
+
 ## Offline daily session migration
 
 Pause the old worker and check both job and research queues for in-flight work.

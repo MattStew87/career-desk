@@ -16,8 +16,17 @@ Existing notes stay in storage.
 
 ## Work email
 
-Run `.venv/bin/python -m pytest tests/test_hunter.py tests/test_posting_boards_email.py tests/test_networking_api.py tests/test_networking.py tests/test_daily_sessions.py`.
-Use synthetic responses only. Verify that public hits skip Hunter, personal
+Install the [local reader](../../tools/README.md#openenrich) first.
+Run `.venv/bin/python -m pytest tests/test_openenrich.py tests/test_hunter.py tests/test_posting_boards_email.py tests/test_networking_api.py tests/test_networking.py tests/test_daily_sessions.py`.
+Use synthetic responses only. Run the actual OpenEnrich reader on local
+fixtures. Confirm a public hit skips both fallbacks and an employer match
+shows the actual source page. A public search outage or failed employer
+request must skip Hunter. Both misses allow the Free account check.
+Reject paid, expired, malformed or depleted allowances. Test the 51st
+credit, concurrent reservations for the last credit, stale balances,
+key changes, disconnects and a new billing period.
+
+Verify that personal
 and mismatched addresses are excluded, opt-outs survive rediscovery and a
 concurrent public miss preserves a successful Hunter result. A provider
 failure should stop further calls during cooldown. Check that a session
@@ -26,7 +35,8 @@ finishes after the contact lookup and the referral hold stays in place.
 In `node tests/networking-browser.mjs`, connect the fixture key at phone
 width and verify the password field clears. In People, run a single lookup.
 Check the inferred label, email link, absence of a fabricated source, and
-unchanged paused state. Disconnect and verify the setup control returns.
+unchanged paused state. Check the second contact shows a published
+OpenEnrich address and source link. Disconnect and verify the setup control returns.
 Never enter a real API key in a test.
 
 ## Directory and connections

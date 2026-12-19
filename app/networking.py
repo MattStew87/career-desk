@@ -267,8 +267,9 @@ def complete(store,run,contacts):
         if contact.get('email_contact'):
             from .contact_email import save
             save(store,pid,contact['email_contact'])
-        elif 'email_contact' in contact and store.secret('hunter_key') and not store.get('preferences',{}).get('paused',True):
-            store.enqueue('contact_email',job['id'],{'person_id':pid,'public_checked':True},priority=25)
+        elif 'email_contact' in contact and not store.get('preferences',{}).get('paused',True):
+            payload={'person_id':pid,'public_checked':not contact.get('public_search_failed')}
+            store.enqueue('contact_email',job['id'],payload,priority=25)
         priority=contact.get('priority')
         if type(priority) is int and 1<=priority<=5:
             if job:store.execute('UPDATE job_person SET priority=?,reason=? WHERE job_id=? AND person_id=?',(priority,contact.get('reason','')[:1500],job['id'],pid))

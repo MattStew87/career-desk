@@ -271,7 +271,10 @@ def test_hunter_connection_uses_vault_and_never_starts_work(client,monkeypatch):
 
 
 @pytest.fixture
-def contact(client):
+def contact(client,monkeypatch):
+ from app import contact_email, openenrich
+ monkeypatch.setattr(contact_email,'public_read',AsyncMock(return_value={'url':'https://example.org','text':'','links':[]}))
+ monkeypatch.setattr(openenrich,'find',AsyncMock(return_value=None))
  s=client.app.state.store
  s.set('preferences',{'paused':False})
  s.secret('hunter_key','fixture-value')
@@ -294,9 +297,9 @@ async def test_new_contact_fallback_keeps_hold_and_deduplicates(client,contact,m
  assert run and run['job_id']
  await client.app.state.worker.perform(run)
  s.finish(run['id'])
- await contact_email.find_with_hunter(s,pid,manual=True)
+ await contact_email.check(s,pid,manual=True)
  find.assert_awaited_once()
- assert find.await_args.args[1]['id']==pid
+ assert find.await_args.args[2]['id']==pid
  assert s.one('SELECT state FROM networking_job')['state']=='held'
  assert not s.one("SELECT * FROM run WHERE kind='apply'")
  assert s.one('SELECT address,quote,source_url FROM contact_email')==result
@@ -310,12 +313,12 @@ async def test_public_address_first_and_no_hunter_while_paused(contact,monkeypat
  monkeypatch.setattr(hunter,'find',find)
  s.set('preferences',{'paused':True})
  assert not s.claim(('contact_email',))
- await contact_email.find_with_hunter(s,pid)
+ await contact_email.check(s,pid)
  find.assert_not_awaited()
  s.set('preferences',{'paused':False})
  read=AsyncMock(return_value={'url':'https://example.org/ada','text':'Ada Example at Example ada@example.org'})
  await contact_email.check(s,pid,read)
- await contact_email.find_with_hunter(s,pid)
+ await contact_email.check(s,pid)
  assert s.one('SELECT address FROM contact_email')['address']=='ada@example.org'
  find.assert_not_awaited()
 
@@ -341,11 +344,11 @@ def test_hunter_stops_without_repeated_requests(client,contact,monkeypatch,failu
 async def test_hunter_discards_result_after_disconnect(contact,monkeypatch):
  from app import hunter, contact_email
  s,pid=contact
- async def disconnect(key,person):
+ async def disconnect(store,key,person):
   s.secret('hunter_key',delete=True)
   return {'address':'ada@example.org','source_url':hunter.FINDER,'quote':'Hunter · Inferred'}
  monkeypatch.setattr(hunter,'find',disconnect)
- await contact_email.find_with_hunter(s,pid)
+ await contact_email.check(s,pid)
  assert not s.one('SELECT * FROM contact_email')
 
 
@@ -353,9 +356,9 @@ async def test_hunter_discards_result_after_disconnect(contact,monkeypatch):
 async def test_public_miss_does_not_discard_concurrent_hunter_match(contact,monkeypatch):
  from app import hunter, contact_email
  s,pid=contact
- async def finish_public_search(key,person):
+ async def finish_public_search(store,key,person):
   contact_email.save(s,pid,None,'not_found')
   return {'address':'ada@example.org','source_url':hunter.FINDER,'quote':'Hunter · Inferred'}
  monkeypatch.setattr(hunter,'find',finish_public_search)
- await contact_email.find_with_hunter(s,pid)
+ await contact_email.check(s,pid)
  assert s.one('SELECT address FROM contact_email')['address']=='ada@example.org'
