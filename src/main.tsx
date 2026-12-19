@@ -13,6 +13,7 @@ import './workspace.css';
 import './answer-preview.css';
 import './review.css';
 import './people.css';
+import './networking.css';
 import './settings-panels.css';
 import {Building2, Mail, MessagesSquare, PenLine} from 'lucide-react';
 import {UsageCharts} from './UsageCharts';

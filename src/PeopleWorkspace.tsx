@@ -1,6 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,ArrowUpRight,UserRound,Copy,RefreshCw,LoaderCircle,X,ChevronDown} from 'lucide-react';
 
+import {Networking,History} from './Networking';
+
 const labels:Record<string,string>={to_contact:'To contact',contacted:'Contacted',replied:'Replied',conversation:'Conversation',referral:'Referral',closed:'Closed'};
 
 function OutreachDraft({person,jobId,api,act}:any){
@@ -33,9 +35,24 @@ function OutreachDraft({person,jobId,api,act}:any){
  </section>
 }
 
-export function People({state,api,act,openJob,route='people'}:any){
+function PeopleTabs({group}:{group:string}){
+ return <div className="people-head"><h1>People</h1>
+  <div className="attention-tabs people-tabs" role="tablist" aria-label="People groups">{[['networking','Networking'],['jobs','Job contacts'],['history','Past job contacts']].map(([id,label])=><button role="tab" data-group={id} aria-selected={id===group} key={id} className={id===group?'active':''} onClick={()=>{location.hash=id==='networking'?'people':'people/'+id}}>{label}</button>)}</div></div>
+
+}
+
+export function People(props:any){
+ const [,view,pid]=props.route.split('/');
+ if(view&&view!=='networking')return <JobContacts {...props}/>;
+ return <div className={'people-workspace network'+(pid?' viewing-person':'')}>
+   <PeopleTabs group="networking"/>
+   <Networking api={props.api} pid={pid} openJob={props.openJob} Modal={props.ModalComponent}/>
+ </div>
+}
+
+function JobContacts({state,api,act,openJob,route}:any){
  const [,view,routeId,routePerson]=route.split('/');
- const group=view==='history'?'history':'jobs',jobId=view==='job'?routeId:'',personId=view==='job'?routePerson:['history','person'].includes(view)?routeId:'';
+ const group=view==='history'?'history':'jobs',jobId=view==='job'?routeId:'',personId=view==='job'?routePerson:['history','person','jobs'].includes(view)?routeId:view;
  const [listLoading,setListLoading]=useState(true),[listError,setListError]=useState('');
  const [rows,setRows]=useState<any[]>([]),[q,setQ]=useState(''),[status,setStatus]=useState(''),[selected,setSelected]=useState<any>(null),[link,setLink]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[detailError,setDetailError]=useState('');
  const detail=useRef<HTMLElement>(null);
@@ -46,7 +63,7 @@ export function People({state,api,act,openJob,route='people'}:any){
  const reason=selected?.jobs.find((j:any)=>j.id===link)?.reason||selected?.reason;
  const school=selected?.sources.find((s:any)=>s.school_evidence)?.school;
  const draftJob=selected?.jobs.find((j:any)=>j.id===link)?.id||selected?.jobs[0]?.id||null;
- const base=jobId?'people/job/'+jobId:group==='history'?'people/history':'people';
+ const base=jobId?'people/job/'+jobId:group==='history'?'people/history':'people/jobs';
  const destination=(pid:string)=>jobId?base+'/'+pid:group!=='jobs'?base+'/'+pid:'people/person/'+pid;
  const [reload,setReload]=useState(0),[retry,setRetry]=useState(0);
  const currentRoute=useRef(route);
@@ -75,10 +92,9 @@ export function People({state,api,act,openJob,route='people'}:any){
    }
   }return r}catch(e){if(currentRoute.current===route)setDetailError((e as Error).message)}finally{setBusy(false)}
  }
- return <div className={'people-workspace'+(personId?' viewing-person':'')}>{listError&&<p role="alert" className="inline-error">{listError}</p>}{listLoading&&<p role="status" className="helper">Loading contacts…</p>}<div className="people-head"><h1>People</h1>
-  <div className="attention-tabs people-tabs" role="tablist" aria-label="People groups">{[['jobs','Job contacts'],['history','Past job contacts']].map(([id,label])=><button role="tab" data-group={id} aria-selected={id===group} key={id} className={id===group?'active':''} onClick={()=>{location.hash=id==='jobs'?'people':'people/'+id;setQ('');setStatus('')}}>{label}</button>)}</div></div>
+ return <div className={'people-workspace'+(personId?' viewing-person':'')}>{listError&&<p role="alert" className="inline-error">{listError}</p>}{listLoading&&<p role="status" className="helper">Loading contacts…</p>}<PeopleTabs group={group}/>
   {group==='history'&&<p className="helper">Only job contacts you have marked Closed.</p>}
-  {jobId&&<div className="people-job-focus"><div><small>Contacts for this application</small><strong>{focusJob?focusJob.company+' · '+focusJob.title:listLoading?'Loading application…':'Linked application'}</strong></div><a href="#people"><ArrowLeft size={14}/> All job contacts</a></div>}
+  {jobId&&<div className="people-job-focus"><div><small>Contacts for this application</small><strong>{focusJob?focusJob.company+' · '+focusJob.title:listLoading?'Loading application…':'Linked application'}</strong></div><a href="#people/jobs"><ArrowLeft size={14}/> All job contacts</a></div>}
   <div className="form-grid people-filters"><label>Search people<input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Name, company, or role"/></label><label>Conversation status<select aria-label="Filter by conversation status" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
   <div className="people-layout"><section aria-label="People list">{visible.map(p=>{
    const relation=p.jobs.find((j:any)=>j.id===jobId),priority=relation?.priority||p.priority||(group==='jobs'?Math.min(...p.jobs.map((j:any)=>j.priority||6)):6);
@@ -88,7 +104,7 @@ export function People({state,api,act,openJob,route='people'}:any){
   {detailError&&<div className="panel person-detail" role="alert">{detailError} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button> <a href={'#'+base}>Back to contacts</a></div>}
   {selected&&<section ref={detail} tabIndex={-1} className="panel person-detail" aria-label={'Contact: '+selected.name}>
    <div className="person-heading"><div><h2>{selected.name}</h2><p>{[selected.role,selected.company].filter(Boolean).join(' · ')}</p></div><a className="icon" href={'#'+base} aria-label="Close contact"><X size={18}/></a></div>
-   <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><label className={"conversation-stage "+selected.status}><span className="sr-only">Conversation status</span><span className="stage-dot" aria-hidden="true"/><select aria-label="Conversation status" value={selected.status} disabled={busy} onChange={e=>change(()=>api('/people/'+selected.id,'PATCH',{status:e.target.value}))}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><ChevronDown className="stage-chevron" size={14} aria-hidden="true"/></label></div>
+   <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><label className={"conversation-stage "+selected.status}><span className="sr-only">Conversation status</span><span className="stage-dot" aria-hidden="true"/><select aria-label="Conversation status" value={selected.status} disabled={busy} onChange={e=>change(()=>api('/people/'+selected.id,'PATCH',{status:e.target.value}))}>{Object.entries(labels).map(([k,v])=><option key={k} value={k} disabled={selected.proactive&&selected.status!=='to_contact'&&k==='to_contact'}>{v}</option>)}</select><ChevronDown className="stage-chevron" size={14} aria-hidden="true"/></label></div>
    {selected.email_contact?.state==='found'?<WorkEmail email={selected.email_contact}/>:
     group==='jobs'&&selected.status!=='closed'&&selected.email_contact?.state!=='opt_out'&&
     <section className="person-email" aria-label="Work email lookup">
@@ -98,7 +114,9 @@ export function People({state,api,act,openJob,route='people'}:any){
      {selected.email_contact?.state==='not_found'&&<small>No public work email found.</small>}
     </section>}
    {group==='jobs'&&selected.jobs.length>1&&<label>Writing about<select aria-label="Draft for job" value={draftJob||''} onChange={e=>{setLink(e.target.value)}}>{selected.jobs.map((j:any)=><option key={j.id} value={j.id}>{j.company} · {j.title}</option>)}</select></label>}
-   {draftJob&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
+   {selected.proactive&&<p className="helper">Shared with <a href={'#people/networking/'+selected.id}>Networking</a>. Check previous outreach before messaging.</p>}
+   {selected.history?.length>0&&<History entries={selected.history}/>}
+   {draftJob&&!(selected.proactive&&selected.status!=='to_contact')&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
    {selected.jobs.length>0&&<section className="person-linked-jobs" aria-label="Linked jobs"><h3>Linked applications</h3>{selected.jobs.map((j:any)=><div key={j.id}><button className="text-button" onClick={()=>openJob?.(j.id)}>{j.company} · {j.title}<ArrowUpRight size={14}/></button>{j.referral&&<p className="referral-note">Referral recorded: {j.referral}</p>}</div>)}</section>}
 
    {(reason||selected.angle||school)&&<details className="person-angle">

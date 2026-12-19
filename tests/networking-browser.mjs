@@ -101,6 +101,7 @@ try{
  await page.reload();
  await expect(page.getByLabel('Also consider hybrid and on-site roles in Washington, DC')).toBeChecked();
  await page.getByRole('link',{name:'People',exact:true}).click();
+ await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
  await expect(page.getByRole('heading',{name:'People',exact:true})).toHaveCount(1);
  await expect(page.getByRole('button',{name:'Add job',exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Add person',exact:true})).toHaveCount(0);
@@ -171,6 +172,7 @@ try{
  expect(today.preferences.paused).toBe(true);
  await page.getByRole('button',{name:'Close',exact:true}).last().click();
  await page.getByRole('link',{name:'People',exact:true}).click();
+ await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
  await expect(page.locator('.people-job-focus')).toHaveCount(0);
  await expect(page.getByRole('region',{name:'People list'}).getByRole('button').filter({hasText:'Ada Example'})).toBeVisible();
  await expect(page.getByRole('tab',{name:'General networking',exact:true})).toHaveCount(0);

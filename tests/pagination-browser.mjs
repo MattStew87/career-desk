@@ -106,6 +106,7 @@ try{
  expect(requests.filter(u=>new URL(u).pathname==='/api/jobs').every(u=>new URL(u).searchParams.get('view')==='summary')).toBe(true);
  await page.getByRole('button',{name:'Toggle navigation'}).click();
  const before=requests.length;await page.getByRole('link',{name:'People',exact:true}).click();
+ await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
  await expect(page.getByRole('button',{name:/Example Contact/})).toBeVisible();
  expect(requests.slice(before).filter(u=>new URL(u).pathname==='/api/jobs')).toEqual([]);
  await expect(page.getByRole('button',{name:/Past Contact/})).toHaveCount(0);

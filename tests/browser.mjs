@@ -12,7 +12,7 @@ const run=(command,args)=>execFileSync(command,args,{
 run('npm',['run','build','--','--outDir',dist]);
 for(const [suite,prefix=suite] of [
   ['overview'],['daily'],['review'],['pagination','pagination-ui'],
-  ['networking','networking-ui'],['portals','portals-ui'],['resume-pair']
+  ['networking','networking-ui'],['proactive'],['portals','portals-ui'],['resume-pair']
 ]){
   const previous=new Set(readdirSync(root));
   run(process.execPath,['tests/'+suite+'-browser.mjs',...(suite==='overview'?['--audit']:[])]);
@@ -21,4 +21,4 @@ for(const [suite,prefix=suite] of [
       file.endsWith('.png')&&statSync(path.join(root,output,file)).size>0))
     throw new Error(suite+' produced no browser captures');
 }
-console.log('All seven browser suites passed on '+dist);
+console.log('All eight browser suites passed on '+dist);

@@ -57,3 +57,19 @@ checks from [matching.py](../app/matching.py). Unverified requirements and
 explicit mismatches have distinct labels. Expand the explanation for evidence.
 [pay.ts](pay.ts) formats the employer’s range, including one-sided ranges.
 Private screening thresholds belong in Job preferences.
+
+## Proactive networking
+
+[Networking.tsx](Networking.tsx) opens at `#people`. The ranked list uses
+50-row pages, debounced searches, and separate requests for the open profile.
+While a search runs it refreshes the visible list every four seconds. A tab
+with contacted people checks for replies once a minute while visible.
+Open profiles use `#people/networking/<id>`. Draft edits and notes save
+on a short delay and flush on navigation. Each profile's writes run in order.
+Copy and Open email leave the record unchanged. Mark contacted and Mark
+follow-up sent record the edited text for the selected channel.
+
+Job contacts and Past job contacts keep their own routes and email controls.
+A shared contact links back to Networking and shows the conversation history.
+Test with `node tests/proactive-browser.mjs` and `node tests/networking-browser.mjs`
+against an isolated frontend build. Both suites use disposable fixture records.
