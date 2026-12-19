@@ -11,7 +11,8 @@ persistent lanes and respects pause, provider and application batch controls.
 2. [matching.py](matching.py) evaluates eligibility and fit. [location_policy.py](location_policy.py)
    treats the selected office cities as local areas. Neighbor names require a state
    qualifier. Check the explicit list there before expanding regional coverage.
-3. [networking.py](networking.py) handles contact research and referral holds.
+3. [Proactive networking](proactive/README.md) runs independent, manual searches with free contact sources only.
+   [networking.py](networking.py) handles contact research and referral holds.
    [research.py](research.py) looks for the opening's hiring manager, then the
    configured alumni network and relevant team members within one page budget.
    Only source-backed education influences alumni priority. [outreach.py](outreach.py)
@@ -21,7 +22,7 @@ persistent lanes and respects pause, provider and application batch controls.
    [local OpenEnrich reader](openenrich.py) then searches the employer's
    site for an address matching the contact. It keeps the source link and
    discards ambiguous matches and guesses. Both steps work without Hunter.
-   People → Find work email uses the same order for one contact while paused.
+   Job contacts → Find work email uses the same order for one contact while paused.
 
    Optional [Hunter](hunter.py) runs only after both steps miss. Settings →
    Connections validates the Free plan and stores the key in the encrypted

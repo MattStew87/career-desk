@@ -7,12 +7,13 @@
 | Applications → filters, pagination, selection and adding to a running batch | [Application list](../../src/main.tsx) | [Navigation](applications.md) and [Review](sessions.md) |
 | Applications → Needs answer, preview, approval and Saved answers | [Workflow](../../app/workflow.py) | [Answers](applications.md) |
 | Applications → Applying, Agent issue, recorded answers, evidence and Unconfirmed | [Manual controls](../../src/ManualApplication.tsx) | [Submission and receipts](applications.md) |
-| People → research, conversation drafts, profile and referral holds | [Networking](../../app/networking.py) | [Contacts](people.md) |
-| Connections → Hunter.io and People → work email | [Email lookup](../../app/contact_email.py), [OpenEnrich](../../app/openenrich.py) and [Hunter](../../app/hunter.py) | [Work email](people.md#work-email) |
+| People → Networking, sessions, free lookup, drafts, replies and weekly progress | [Networking sessions](../../app/proactive/README.md) | [Proactive networking](people.md#proactive-networking) |
+| People → Job contacts, research, conversation drafts, profile and referral holds | [Networking](../../app/networking.py) | [Contacts](people.md) |
+| Connections → Hunter.io and Job contacts → work email | [Email lookup](../../app/contact_email.py), [OpenEnrich](../../app/openenrich.py) and [Hunter](../../app/hunter.py) | [Work email](people.md#work-email) |
 | Applications → linked email, employer portals and history | [Dashboard](../../src/README.md) | [History](history.md) |
 | Settings → profile, résumés, permissions, connections, discovery, usage and backups | [Settings](../../src/main.tsx) | [Settings and evidence](history.md) |
 
-Run `npm run verify:ui` for all seven desktop and phone browser suites and
+Run `npm run verify:ui` for all eight desktop and phone browser suites and
 `.venv/bin/python -m pytest -q tests` for the backend. Use temporary data only.
 The runner builds once, checks fixture health and verifies that each suite
 left new captures in `.test-output`. Inspect both widths for affected paths.

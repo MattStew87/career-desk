@@ -10,11 +10,12 @@ The optional research browser is started with `tools/research_browser.py serve` 
 
 ## Workflow
 
+- In **People → Networking**, [find up to 50 professionals](app/proactive/README.md) per manual session. Review sources and drafts, send your own messages and mark them contacted. The optional Hunter connection applies only to Job contacts.
 - Choose **Start session** on Today. Review up to 40 matches and uncheck any you want to leave out. **Approve & start** releases only the selected jobs, subject to eligibility and referral checks. Two application workers can run in parallel across employers.
 - **Next 40** starts a separate search. Your earlier work stays in Applications. Pause stops new work and blocks new submission reservations. An application already sent may still receive a receipt.
 - In Agent Issues, open **Form answers** to copy a recorded answer or paste a question for a draft. Save what you actually used to the application.
 - After submitting on the employer site, choose **I submitted this myself**. Check **Unconfirmed** for the receipt or use **Record outcome** with an explicit employer response.
-- Open an application’s **Messages** tab for its linked email. People contains job-specific referral conversations and copy-only outreach drafts. Settings and Sign out are at the bottom of the sidebar.
+- Open an application’s **Messages** tab for its linked email. People → Job contacts contains referral conversations and copy-only drafts. Settings and Sign out are at the bottom of the sidebar.
 - Posting checks retain exact source URLs, skip confirmed closed roles and retry uncertain results with backoff. An unavailable generic page alone is not proof of closure.
 - Company-board discovery validates linked ATS feeds, deduplicates sources and preserves disabled entries. Board discovery and contact email research respect pauses and application-only batches.
 - Professional email lookup checks public sources and the employer website via OpenEnrich. Optional Hunter Free runs last. The [lookup rules](app/README.md) distinguish published addresses from verified inferences. Career Desk never sends outreach.

@@ -74,3 +74,28 @@ hold should be available while Resume this application stays hidden. Release
 the hold and verify Resume appears without starting a batch. The daily-session
 tests also try two stale resume requests against both standard and referral
 holds. Neither may create a batch. Only a separate Resume starts work.
+
+## Proactive networking
+
+Run `.venv/bin/python -m pytest -q tests/test_proactive*.py tests/test_performance.py`.
+Use a disposable store with a connected synthetic key and instrument the
+Hunter transport to fail on any call. Check both the public search and
+read-only profile path. Check a redirect to a paid domain, a shared surname,
+conflicting affiliations, unverifiable projects and a missing method.
+
+1. Start a people session while applications are paused. With 160 candidates
+   check priority order, diversity, parallel reads, partial visibility,
+   fresh sessions, replenishment, exhaustion, provider backoff and restart.
+   Pausing must reject stale writes. Ending must preserve completed people.
+2. Verify an edited note on a later job with the same profile. A matching
+   email reply cancels the reminder. Ignore an automatic reply, an unrelated
+   subject and an ambiguous sender. A manual conversation cannot release a
+   job hold. Count actual sends across the Eastern week boundary and over 100.
+3. Build and run `node tests/proactive-browser.mjs` as described in the
+   [feature map](README.md). Inspect desktop and mobile screenshots. Check
+   tabs, progress, results, list filters, keyboard navigation, rapid profile
+   switching, edit recovery, source links and next-person behavior. A copy
+   or an opened composer must not mark a message sent.
+4. Run the job contact browser suite alongside it. Hunter stays available
+   only for an eligible job contact after both free searches miss. Run the
+   full UI suite for navigation changes. Never start a live search for a test.
