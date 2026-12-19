@@ -3,23 +3,23 @@ import re
 from dataclasses import dataclass
 
 from ..company_policy import company_key, excluded
-from ..roles import ML_TITLE, MODEL_DUTY
+from ..roles import ML_TITLE, MODEL_DUTY, WORKFLOW
 
 APPLIED = re.compile(
     r'\b(?:applied AI|AI (?:engineer|product|integrat|automation|app|agent|tool|workflow|implementation)\w*|'
-    r'agentic|LLMs?|RAG|MCP servers?|retrieval.augmented|workflow automation|automating workflows|'
+    r'AI (?:solutions?|operations?|productivity|enablement|implementation) engineer|agentic|LLMs?|RAG|MCP servers?|retrieval.augmented|workflow automation|automating workflows|'
     r'(?:integrations?|internal tools|business systems|forward deployed) engineer\w*|AI-powered)\b', re.I)
 DATA = re.compile(
     r'\b(?:data (?:engineer\w*|infrastructure|platforms?|pipelines?|integration|ingestion|warehouse\w*|lake\w*)|'
     r'ETL|ELT|stream processing|event streaming|batch processing|data orchestration)\b', re.I)
-LEAD = re.compile(r'\b(?:engineering manager|manager[, ]+.+engineer|tech(?:nical)? lead|lead .*engineer)\b', re.I)
+LEAD = re.compile(r'\b(?:engineering manager|(?:manager|director|head)[, ]+.+engineer\w*|tech(?:nical)? lead|lead .*engineer)\b', re.I)
 FOUNDER = re.compile(r'\b(?:co[- ]?founder|founder|CTO|chief technology officer|VP of engineering|head of engineering)\b', re.I)
 PROFESSION = re.compile(r'\b(?:engineer\w*|developer|architect|technical lead|integrations? specialist|automation specialist)\b', re.I)
 IRRELEVANT = re.compile(r'\b(?:recruit\w*|talent acquisition|sales|presales|QA|industrial|research scientist|student|intern|marketing)\b', re.I)
-WORK = re.compile(r'\b(?:built|created|developed|designed|automated|implemented|scaled|led|launched|migrated|shipped|deployed|maintain\w*|authored|architected|integrated|building|developing|delivered|leading|founded)\b', re.I)
+WORK = re.compile(r'\b(?:built|created|developed|designed|automated|implemented|scaled|led|launched|migrated|shipped|deployed|maintain\w*|authored|architected|integrated|building|developing|delivered|leading|founded|wrote|presented|published|moved from|transitioned|released|automates?|develops?|ships?|builds?|owns?|leads)\b', re.I)
 YEARS = re.compile(r'\b(\d{1,2})\+? years? (?:of )?(?:professional |industry |engineering |software )*(?:experience|in (?:software|engineering|technology))\b', re.I)
-SCHOOL = r'(?:alumn\w*|attended|graduated (?:at|from)|graduate of|studied (?:\w+ ){0,4}at|education|bachelor\w*|master\w*|class of \d{4})'
-MEMBER = r'(?:member|brother|president|officer|alumn\w*|treasurer|secretary|joined|chapter chair)'
+SCHOOL = r'(?:attended|graduated (?:at|from)|graduate of|alum(?:nus|na|ni)? of|studied (?:\w+ ){0,4}at|education|bachelor\w* (?:in [\w ]+ )?from)'
+MEMBER = r'(?:member|brother|president|officer|alum(?:nus|na|ni)?|treasurer|secretary|chapter chair)'
 METHOD_POINTS = {'email':10,'direct':8,'connect':6,'premium':1,'':0}
 
 
@@ -31,13 +31,24 @@ def mentions(text, value):
     return bool(value and re.search(r'(?<!\w)'+re.escape(value)+r'(?!\w)', text, re.I))
 
 
-def associated(text, marker, target):
-    """Require an explicit relationship in the same short statement."""
-    if not target:
-        return False
-    def pair(a,b):
-        return rf'\b(?:{a})\b[^.!?\n]{{0,56}}\b(?:{b})\b'
-    return bool(re.search(pair(marker,target)+'|'+pair(target,marker),text,re.I))
+def affiliation_evidence(text,school,fraternity):
+    # Limit the claims to explicit personal credentials and membership.
+    # A school and an organization appearing on one profile do not tie the two.
+    text = re.sub(r'(?i)\bEducation\s*\n\s*','Education ',text)
+    text = re.sub(r'\n(?=(?:Bachelor|Master|Activities and societies|Class of)\b)',' ',text,flags=re.I)
+    clean = '\n'.join(line for line in re.split(r'[.!?\n]',text)
+                      if not re.search(r"\b(?:not|never|no|non|didn['’]t|without)\b",line,re.I))
+    alum = school and re.search(
+        rf'\b{SCHOOL}[\s:,-]{{1,4}}(?:the )?(?:{school})\b|\b(?:{school})\b[ ,:-]{{1,4}}'
+        rf'(?:alum(?:nus|na|ni)?|graduate|class of \d{{4}}|bachelor\w*|master\w*)\b',clean,re.I)
+    member = fraternity and re.search(
+        rf'\b(?:{MEMBER} (?:of|at|in)|joined|activities and societies:?) (?:the )?(?:{fraternity})\b|'
+        rf'\b(?:{fraternity})\b[ ,:-]{{1,4}}{MEMBER}\b',clean,re.I)
+    same = alum and member and re.search(
+        rf'\b(?:{fraternity})\b (?:chapter )?(?:at|of|@) (?:{school})\b|'
+        rf'\b(?:{school})(?:[’\x27]s)? (?:chapter of )?(?:{fraternity})\b|'
+        rf'\b(?:{school})\b[^.!?\n]{{0,100}}activities and societies:? (?:{fraternity})\b',clean,re.I)
+    return bool(alum),bool(member),bool(same)
 
 
 @dataclass(frozen=True)
@@ -50,14 +61,7 @@ class Targets:
     def links(self, text):
         school = phrases([self.school,*self.prefs.get('school_aliases',[])])
         fraternity = phrases([self.prefs.get('fraternity','')])
-        # LinkedIn separates headings, institution names and degrees onto adjacent lines.
-        text = re.sub(r'(?i)\bEducation\s*\n\s*','Education ',text)
-        text = re.sub(r'\n(?=(?:Bachelor|Master|Activities and societies|Class of)\b)',' ',text,flags=re.I)
-        alum = associated(text,SCHOOL,school)
-        member = associated(text,MEMBER,fraternity)
-        same = alum and member and bool(re.search(
-            rf'\b(?:{fraternity})\b (?:chapter )?(?:at|of|@) (?:{school})\b|'
-            rf'\b(?:{school})(?:.s)? (?:chapter of )?(?:{fraternity})\b',text,re.I))
+        alum,member,same = affiliation_evidence(text,school,fraternity)
         badges = []
         if alum:
             badges.append(self.school)
@@ -81,7 +85,7 @@ class Targets:
         if not (PROFESSION.search(role) or LEAD.search(role) or founder):
             return None
         context = role+' '+text
-        ai, data = APPLIED.search(context), DATA.search(context)
+        ai, data = APPLIED.search(context) or WORKFLOW.search(context), DATA.search(context)
         if not ai and not data and not priority:
             return None
         if founder and (ai or data):

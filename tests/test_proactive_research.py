@@ -30,6 +30,8 @@ TARGETS = Targets('Coastal College',PREFS,{},('delta',))
 @pytest.mark.parametrize('text,badges',[
     ('Coastal College',[]),
     ('School fan of Coastal College and River Club',[]),
+    ('Never attended Coastal College. Not a member of River Club.',[]),
+    ('Coastal College alumnus, supporter of River Club',['Coastal College']),
     ('Education\nCoastal College\nBachelor of Science',['Coastal College']),
     ('Joined River Club at Other University.',['River Club']),
     ('Graduated from Coastal College. Joined River Club at Other University.',['Coastal College','River Club']),
@@ -127,7 +129,7 @@ async def test_discovery_to_ready_and_regeneration(pipeline):
     assert await pipeline.discover(1)==[]
     assert pipeline.ai.decide.await_count==1
     ready = await pipeline.prepare(candidate)
-    assert ready['method']=='connect' and ready['score']>candidate['score']
+    assert ready['method']==ready['linkedin_method']=='connect' and ready['score']>candidate['score']
     assert ready['affiliations']==['Coastal College','River Club · same chapter']
     assert ready['sources'][0]['quote']==WORK
     assert ready['why']==DRAFT['why'] and ready['subject']==DRAFT['subject']
@@ -143,6 +145,7 @@ async def test_public_email_first_and_no_credits(pipeline):
     ready = await pipeline.prepare(PERSON)
     assert ready['method']=='email' and ready['email_contact']['address']=='ada.example@delta.test'
     assert ready['email_contact']['source_url']==PROFILE
+    assert ready['linkedin_method']=='connect'
     openenrich.find.assert_not_awaited()
     hunter._get.assert_not_awaited()
 
@@ -152,6 +155,7 @@ async def test_employer_site_hit_uses_published_address(pipeline):
     openenrich.find.return_value={'address':'ada.example@delta.test','source_url':'https://delta.test/team','quote':'OpenEnrich · Public'}
     ready = await pipeline.prepare(PERSON)
     assert ready['method']=='email' and ready['email_contact']['source_url']=='https://delta.test/team'
+    assert ready['linkedin_method']=='connect'
     hunter._get.assert_not_awaited()
 
 
@@ -175,6 +179,7 @@ async def test_browser_backoff_and_public_discovery(pipeline):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('bad',[
     {'work_quote':'An unsupported anecdote about support tickets.'},
+    {'work_quote':'Applied AI Engineer at Delta'},
     {'linkedin':'support tickets '*14},
     {'initial':'Give me a referral for support tickets in 15 minutes?'},
     {'followup':'Hope you have time sometime.'},
