@@ -14,8 +14,14 @@ detail request. The daily browser fixture checks the evidence countdown
 and both manual outcomes. Use `tests/test_performance.py` to guard read-only
 detail access, bounded query counts and stable ordering.
 
-On an Agent Issue, use Open form and copy the recorded answers. Paste missing
-questions into Form answers. Check that Draft answer can return a number within
-the posting’s range and Save to application records only what the user used.
-Check for an existing receipt before submitting externally. I submitted this
-myself reports an external submission and must never send another one.
+On an Agent Issue, use Open form and copy previously recorded answers. In
+Get a draft, paste a question and select Draft answer. Check the response
+against the published salary range. Use this draft should prefill Record
+answer. Switch between modes, edit the actual answer and verify that no
+record request fires before Save answer. Test entering a separate answer
+directly, then editing its saved value. Check both widths for visible attempt
+counts, a screenshot link, and a yellow confirmation panel.
+
+Check for a receipt before submitting externally if an attempt reached Submit.
+I submitted this myself reports an external submission and must never send
+another one.

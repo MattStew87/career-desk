@@ -45,25 +45,33 @@ type Props={
 };
 
 export function ApplicationAnswers({answers,request,reload,submitted}:Props){
+  const [mode,setMode]=useState<'draft'|'record'>('draft');
   const [question,setQuestion]=useState(''),[answer,setAnswer]=useState(''),[note,setNote]=useState('');
+  const [draft,setDraft]=useState<{answer:string;source:string;recorded?:boolean}|null>(null);
   const [editing,setEditing]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const rows=Object.entries(answers);
   const editor=useRef<HTMLTextAreaElement>(null);
+  const recording=mode==='record';
   function reset(q='',value=''){
-    setQuestion(q);setAnswer(value);setEditing(q?value:null);setError('');setNote('');
+    setQuestion(q);setAnswer(value);setEditing(q?value:null);setError('');setNote('');setDraft(null);
   }
-  async function run(save:boolean){
+  function record(){
+    setMode('record');
+    setError('');setNote('');
+    if(!recording&&draft?.answer&&!answer)setAnswer(draft.answer);
+    requestAnimationFrame(()=>editor.current?.focus());
+  }
+  async function run(){
     if(!request||busy)return;
     setBusy(true);setError('');setNote('');
     try{
-      if(save){
-        await request('record-answer',{question,answer,...(editing!==null?{previous:editing}:{})});
+      if(recording){
+        const previous=editing??(draft?.recorded?draft.answer:undefined);
+        await request('record-answer',{question,answer,...(previous!==undefined?{previous}:{})});
         await reload?.();
         reset();setNote('Saved to this application.');
       }else{
-        const draft=await request('draft-answer',{question});
-        setAnswer(draft.answer);setNote(draft.source);
-        if(draft.recorded)setEditing(draft.answer);
+        setDraft(await request('draft-answer',{question}));
       }
     }catch(e){setError((e as Error).message)}
     finally{setBusy(false)}
@@ -71,8 +79,8 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
   const list=rows.map(([q,a])=><div className="form-answer" key={q}>
     <div><strong>{q}</strong><p>{a.value}</p></div>
     <div className="answer-tools"><CopyAnswer value={String(a.value)}/>
-      {request&&<button type="button" className="text-button" disabled={busy||!!question}
-        onClick={()=>{reset(q,String(a.value));requestAnimationFrame(()=>editor.current?.focus())}}><Pencil size={14}/>Edit</button>}
+      {request&&<button type="button" className="text-button" disabled={busy||!!question||!!answer}
+        onClick={()=>{reset(q,String(a.value));setMode('record');requestAnimationFrame(()=>editor.current?.focus())}}><Pencil size={14}/>Edit</button>}
     </div>
   </div>);
   if(!request)return <details className="detail-section"><summary>Answers used</summary>
@@ -80,21 +88,45 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
   </details>;
   return <details className="form-help" open={!submitted}>
     <summary>Form answers</summary>
-    <p>{rows.length?'Copy a recorded answer or paste a new question.':'Paste an employer question to draft an answer from your saved information.'}</p>
-    {rows.length>0&&<details className="recorded" open={rows.length<=3}><summary>Recorded answers ({rows.length})</summary>{list}</details>}
-    <textarea aria-label="Application question" rows={2} placeholder="Paste a question from the form" maxLength={1000}
-      disabled={busy||editing!==null} value={question} onChange={e=>{setQuestion(e.target.value);setAnswer('');setNote('');setError('')}}/>
-    {question.trim()&&<textarea ref={editor} aria-label="Answer for this application" rows={3} maxLength={10000}
-      placeholder="Draft an answer or enter what you used" value={answer} disabled={busy} onChange={e=>setAnswer(e.target.value)}/>}
-    {note&&<p role="status">{note}</p>}
-    {error&&<p className="inline-error" role="alert">{error}</p>}
-    <div className="answer-tools">
-      {answer.trim()?<>
-        <button className="subtle" disabled={busy} onClick={()=>run(true)}>Save to application</button>
-        <CopyAnswer value={answer}/>
-      </>:editing===null&&<button className="primary" disabled={busy||!question.trim()} onClick={()=>run(false)}>
-        <Sparkles size={15}/>{busy?'Drafting…':'Draft answer'}</button>}
-      {question&&<button className="text-button" disabled={busy} onClick={()=>reset()}>Clear</button>}
+    <div className="answer-workspace">
+      <div className="answer-editor">
+        <div className="question-mode" role="group" aria-label="Answer mode">
+          <button className={!recording?'active':''} aria-pressed={!recording} disabled={busy||editing!==null} onClick={()=>{setMode('draft');setError('');setNote('')}}>
+            <Sparkles size={15}/>Get a draft
+          </button>
+          <button className={recording?'active':''} aria-pressed={recording} disabled={busy} onClick={record}><Pencil size={15}/>Record answer</button>
+        </div>
+        <p>{recording?'Save exactly what you used on the employer’s form.':'Preview a suggestion. Nothing is saved until you record it.'}</p>
+        <textarea aria-label="Application question" rows={2} placeholder="Paste a question from the form" maxLength={1000}
+          disabled={busy||editing!==null} value={question} onChange={e=>{setQuestion(e.target.value);if(!recording)setAnswer('');setDraft(null);setNote('');setError('')}}/>
+        {recording?<textarea ref={editor} aria-label="Answer for this application" rows={3} maxLength={10000}
+          placeholder="Enter the answer you used" value={answer} disabled={busy} onChange={e=>{setAnswer(e.target.value);setNote('')}}/>:
+          draft&&<div className="answer-draft" role="status">
+            <small>{draft.source}</small>
+            {draft.answer&&<p>{draft.answer}</p>}
+          </div>}
+        {note&&<p role="status">{note}</p>}
+        {error&&<p className="inline-error" role="alert">{error}</p>}
+        <div className="answer-tools">
+          {recording?
+            <button className="primary" disabled={busy||!question.trim()||!answer.trim()} onClick={run}>
+              {busy?'Saving…':editing!==null||draft?.recorded?'Update answer':'Save answer'}
+            </button>:
+            draft?<>
+              {draft.answer&&<CopyAnswer value={draft.answer}/>}
+              <button className="subtle" onClick={record}>
+                {answer?'Continue editing':draft.recorded?'Edit saved answer':draft.answer?'Use this draft':'Enter answer'}
+              </button>
+            </>:<button className="primary" disabled={busy||!question.trim()} onClick={run}>
+              <Sparkles size={15}/>{busy?'Drafting…':'Draft answer'}
+            </button>}
+          {(question||answer)&&<button className="text-button" disabled={busy} onClick={()=>reset()}>{editing!==null?'Cancel':'Clear'}</button>}
+        </div>
+      </div>
+      <section className="recorded" aria-label="Recorded answers">
+        <strong>Recorded answers ({rows.length})</strong>
+        {rows.length?<div className="answer-list">{list}</div>:<p>Answers saved for this role will appear here.</p>}
+      </section>
     </div>
   </details>;
 }

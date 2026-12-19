@@ -96,18 +96,44 @@ try{
  await expect(button('Activity')).toHaveCount(0);
  await expect(page.getByText('Application progress')).toHaveCount(0);
  const question=page.getByLabel('Application question');
+ const used=page.getByLabel('Answer for this application');
+ const recorded=page.getByRole('region',{name:'Recorded answers'});
+ const writes=[];
+ page.on('request',r=>{if(r.url().endsWith('/record-answer'))writes.push(r.postDataJSON())});
+ await expect(page.getByRole('link',{name:'Open form'})).toHaveAttribute('href',/example.org\/jobs\/[1-4]/);
+ await expect(recorded).toContainText('Sample answer');
+ await expect(page.locator('.attempt-line')).toContainText('1 agent attempt');
+ await expect(button('Get a draft')).toHaveAttribute('aria-pressed','true');
  await question.fill('Desired annual base salary? Numbers only');
  await button('Draft answer').click();
- await expect(page.getByLabel('Answer for this application')).toHaveValue('110000');
+ await expect(page.getByRole('status').filter({hasText:'110000'})).toBeVisible();
  await button('Clear').click();
  await question.fill('Have you ever worked for us?');
  await button('Draft answer').click();
- await expect(page.getByLabel('Answer for this application')).toHaveValue('No');
- await button('Save to application').click();
- await expect(page.getByText('Recorded answers (2)')).toBeVisible();
- await expect(page.getByRole('link',{name:'Open form'})).toHaveAttribute('href',/example.org\/jobs\/[1-4]/);
- await expect(page.getByText('Sample answer',{exact:true})).toBeVisible();
- await expect(page.getByText('Have you ever worked for us?')).toBeVisible();
+ await expect(page.locator('.answer-draft p')).toHaveText('No');
+ await button('Use this draft').click();
+ await expect(used).toHaveValue('No');
+ await used.fill('No, never.');
+ await button('Get a draft').click();
+ await expect(page.locator('.answer-draft p')).toHaveText('No');
+ await button('Record answer').click();
+ await expect(used).toHaveValue('No, never.');
+ expect(writes).toHaveLength(0);
+ await expect(recorded).toContainText('Recorded answers (1)');
+ await button('Save answer').click();
+ await expect(recorded).toContainText('Recorded answers (2)');
+ await expect(recorded).toContainText('No, never.');
+ expect(writes).toEqual([{question:'Have you ever worked for us?',answer:'No, never.'}]);
+ await question.fill('Which team?');
+ await used.fill('Backend');
+ await button('Save answer').click();
+ await expect(recorded).toContainText('Recorded answers (3)');
+ await recorded.locator('.form-answer').filter({hasText:'Which team?'}).getByRole('button',{name:'Edit'}).click();
+ await expect(used).toHaveValue('Backend');
+ await used.fill('Platform');
+ await button('Update answer').click();
+ await expect(recorded).toContainText('Platform');
+ expect(writes.at(-1)).toEqual({question:'Which team?',answer:'Platform',previous:'Backend'});
  async function capture(name){
    for(const width of [1440,390]){
      await page.setViewportSize({width,height:930});
@@ -116,13 +142,10 @@ try{
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});
    }
  }
- await question.fill('Desired annual base salary? Numbers only');
- await button('Draft answer').click();
- await expect(page.getByLabel('Answer for this application')).toHaveValue('110000');
- await button('Clear').click();
+ await button('Get a draft').click();
  await question.fill('Have you ever worked for us?');
  await button('Draft answer').click();
- await expect(page.getByLabel('Answer for this application')).toHaveValue('No');
+ await expect(page.locator('.answer-draft p')).toHaveText('No, never.');
  await button('Clear').click();
  await capture('manual');
  await button('I submitted this myself').click();
@@ -130,6 +153,14 @@ try{
  await expect(button('I submitted this myself')).toHaveCount(0);
  await expect(question).toBeHidden();
  expect(await page.getByText('Form answers',{exact:true}).evaluate(el=>getComputedStyle(el).listStylePosition)).toBe('inside');
+ expect(await page.locator('.receipt-status').evaluate(el=>{
+   const probe=document.createElement('span');
+   probe.style.backgroundColor='var(--amber-bg)';
+   el.append(probe);
+   const expected=getComputedStyle(probe).backgroundColor;
+   probe.remove();
+   return getComputedStyle(el).backgroundColor===expected;
+ })).toBe(true);
  await capture('pending');
  await page.getByText('Form answers',{exact:true}).click();
  await expect(question).toBeVisible();
