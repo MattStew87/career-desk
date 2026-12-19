@@ -262,6 +262,41 @@ def test_saic_hold_blocks_application_without_lookup(store,monkeypatch):
     assert not store.one('SELECT 1 FROM research_run WHERE job_id=?',(jid,))
 
 
+@pytest.mark.parametrize("referral",[False,True])
+def test_finished_batch_requires_explicit_hold_release_before_resume(client,monkeypatch,referral):
+    from app import networking
+    s=client.app.state.store
+    setup(s)
+    start(s)
+    jid=candidate(s,1)
+    tick(s)
+    approve(s,[jid])
+    body={'id':dashboard(s)['id'],'job_id':jid}
+    sessions.action(s,'finish',body)
+    if referral:
+        s.update_job(jid,company='SAIC')
+        s.set('employer_referrals',{'saic':'Sample referral'})
+        s.set('employer_referral_min_scores',{'saic':75})
+        networking.ensure(s,jid)
+    else:
+        s.set('networking_installed',True)
+        networking.hold_for_contact(s,jid)
+    monkeypatch.setattr('app.api.readiness',lambda _:[])
+    url=f'/api/jobs/{jid}'
+    detail=client.get(url).json()
+    assert detail['networking']['research']['state']=='held'
+    assert detail['previously_approved'] and not detail['can_continue']
+    for _ in range(2):
+        response=client.post('/api/batches/continue',json=body)
+        assert not response.is_success and 'hold' in response.text
+    assert client.post(url+'/networking/release').is_success
+    assert client.get(url).json()['can_continue']
+    assert s.rows('SELECT id,state FROM daily_batch')==[{'id':body['id'],'state':'finished'}]
+    assert s.get('preferences')['paused'] and not s.claim(('apply',))
+    assert client.post('/api/batches/continue',json=body).is_success
+    assert dashboard(s)['state']=='applying' and not s.get('preferences')['paused']
+
+
 def test_manual_form_answers_are_scoped_and_never_resume(client,monkeypatch):
     s=client.app.state.store
     setup(s)

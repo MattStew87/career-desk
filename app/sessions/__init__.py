@@ -197,6 +197,8 @@ def action(store, name, body):
                     WHERE i.approved=1 AND j.id=? AND j.archived=0 AND j.submission_state='none'""",(jid,)).fetchone()
                 if not previous or previous['status'] not in ('matched','queued'):
                     raise ValueError('Only previously approved, ready jobs can resume')
+                if c.execute("SELECT 1 FROM networking_job WHERE job_id=? AND state='held'",(jid,)).fetchone():
+                    raise ValueError('Release the networking or referral hold before resuming this application')
                 if c.execute("SELECT 1 FROM batch_item WHERE batch_id=? AND job_id=?",(bid,jid)).fetchone():
                     raise ValueError('This application is already in the current batch')
                 c.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)",(bid,jid))

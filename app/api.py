@@ -400,7 +400,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 batch['state']=='applying' and not store.get('preferences',{}).get('paused',True)
                 and (job['status']=='review' or not job['in_batch']))
             job['previously_approved']=bool(store.one("SELECT 1 FROM batch_item WHERE job_id=? AND approved=1",(jid,)))
-            if job['can_continue'] and job['status']=='review':
+            if (job['networking']['research'] or {}).get('state')=='held':
+                job['can_continue']=False
+            elif job['can_continue'] and job['status']=='review':
                 with store.snapshot_connection() as db:
                     job['can_continue']=jid in sessions.review_rows(db,[jid])
         job['recovery']=recovery.summary(store,jid)

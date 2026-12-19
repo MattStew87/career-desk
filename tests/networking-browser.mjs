@@ -33,6 +33,11 @@ s.update_job(other,fit={'decision':'match','score':90,'networking':{'score':85}}
 n.add_person(s,{'name':'Other Contact','role':'Engineer','company':'Other Company','url':'https://example.org/other','sources':[{'url':'https://example.org/other','context':'Other Contact at Other Company.'}]},job_id=other)
 for i in range(35):n.add_person(s,{'name':'List Contact '+str(i),'role':'Engineer','company':'Other Company','url':'https://example.org/person/'+str(i)},job_id=other)
 n.hold_for_contact(s,other)
+from app.sessions.schema import activate
+from app.roles import VERSION
+activate(s)
+s.execute("INSERT INTO daily_batch(id,day,state,started,ended,profile_version) VALUES('previous','2025-01-01','finished',?,?,?)",(now()-30,now(),VERSION))
+s.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES('previous',?,1)",(jid,))
 async def decide(purpose,*args,**kwargs):
  assert purpose=='networking_draft'
  return {'message':'Where do you draw the line between offering a suggestion and letting the AI take action? Could we talk about that for 15 minutes next week?', 'evidence_quote':'Leads AI integration work'}
@@ -122,8 +127,16 @@ try{
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'Example Company · AI Engineer',exact:true}).click();
- await page.getByRole('button',{name:'Continue application',exact:true}).click();
+ const resume=page.getByRole('button',{name:'Resume this application',exact:true});
+ const release=page.getByRole('button',{name:'Release networking hold',exact:true});
+ await expect(release).toBeVisible();
+ await expect(resume).toHaveCount(0);
+ await release.click();
  await expect(page.getByRole('heading',{name:'Networking hold released'})).toBeVisible();
+ await expect(resume).toBeVisible();
+ const today=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()));
+ expect(today.batch).toMatchObject({id:'previous',state:'finished'});
+ expect(today.preferences.paused).toBe(true);
  await page.getByRole('button',{name:'Close',exact:true}).last().click();
  await page.getByRole('link',{name:'People',exact:true}).click();
  await expect(page.locator('.people-job-focus')).toHaveCount(0);
