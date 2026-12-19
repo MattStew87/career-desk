@@ -29,7 +29,7 @@ The optional research browser is started with `tools/research_browser.py serve` 
 
 ## Checks
 
-Run `.venv/bin/python -m pytest`, `npm run build`, `npm run test:browser` and `npm run test:ui`. The daily browser test runs isolated workers with synthetic jobs and simulated external services. Other UI checks use temporary stores and a separate local server. Never point tests at production data.
+Run `.venv/bin/python -m pytest`, `npm run build`, `npm run test:ui` and `node tests/daily-browser.mjs`. The daily browser test runs isolated workers with synthetic jobs and simulated external services. Other UI checks use temporary stores and a separate local server. Never point tests at production data.
 
 ### Generated public-board readers
 

@@ -65,7 +65,7 @@ function App(){
       <div className="content">{section==='people'&&<ResearchAccess state={state} api={api} act={act}/>}
       {section==='today'&&<><h1 className="sr-only">Today</h1>
         {missing.length>0&&<p className="helper">{missing.length} setup checks remain. <a href={'#settings/'+missing[0].section}>Review settings</a></p>}
-        <Today state={state} openJob={setJob} openMessage={setMessage} act={act} busy={busy}/></>}
+        <Today state={state} openJob={setJob} act={act} busy={busy}/></>}
       {section==='applications'&&<Jobs route={route} openJob={setJob} refreshKey={(state.activity[0]?.id||'')+JSON.stringify(state.groups)+JSON.stringify(state.worker.active)+state.capacity.evaluations} counts={state.groups}/>}
       {section==='people'&&<People key={route.startsWith('people/job/')?route.split('/').slice(0,3).join('/'):route.startsWith('people/history')?'history':'jobs'} route={route} state={state} api={api} act={act} openJob={setJob} ModalComponent={Modal}/>}
       {section==='messages'&&<Messages state={state} act={act} openMessage={setMessage} openJob={setJob}/>}
@@ -128,12 +128,10 @@ function RunningNow({worker,online}:{worker:Row,online:boolean}){
 function Today({state,act,busy,openJob}:any){
   const online=Boolean(state.worker.heartbeat && Date.now()/1000-state.worker.heartbeat<90);
   const c=state.capacity;
-  const counts=orderedGroups(state.groups);
   return <div className="overview">
     <div className="section-title"><div><h2>Your search at a glance</h2><p className="helper">{online?'Worker is online.':'Worker heartbeat is unavailable.'}</p></div></div>
     {state.batch?.items&&<DailySession key={state.batch.id??'start'} batch={state.batch} paused={state.preferences.paused} busy={busy} openJob={openJob}
       run={(name,ids)=>act(()=>api('/batches/'+name,'POST',{id:state.batch.id,jobs:ids}), '')}/>}
-    <section className="panel overview-panel"><div className="section-title"><h3>Pipeline</h3><a href="#applications">View applications →</a></div><div className="overview-counts">{counts.map((g:Row)=><a href={'#applications/'+g.name} key={g.name} data-status={g.name}><strong>{g.count.toLocaleString()}</strong><span>{groupLabels[g.name]||pretty(g.name)}</span></a>)}{!counts.length&&<p>No applications yet.</p>}</div></section>
     <RunningNow worker={state.worker} online={online}/>
     <section className="panel overview-panel"><div className="section-title"><h3>Today’s usage</h3><a href="#settings/usage">Full usage →</a></div>{c&&<dl className="overview-usage">{[['Grading',c.evaluations,c.evaluation_limit],['Application attempts',c.submissions,c.submission_limit],['Confirmed applications',c.confirmed,0]].map(([label,count,limit]:any)=><div key={label}><dt>{label}</dt><dd>{count||0}{limit===0?<span aria-label="out of unlimited"> / ∞</span>:limit>0?` / ${limit}`:''}</dd></div>)}</dl>}<p className="helper">Attempts may still be awaiting confirmation. Daily totals reset at midnight Eastern.</p></section>
   </div>

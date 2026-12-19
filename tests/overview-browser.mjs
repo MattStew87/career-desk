@@ -2,14 +2,15 @@ import {chromium,expect} from '@playwright/test';
 import {spawn,execFileSync} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
-const root=process.cwd(),port=18776,url=`http://127.0.0.1:${port}`,directory=path.join(root,'.test-output',`overview-${Date.now()}`);
+const audit=process.argv.includes('--audit');
+const root=process.cwd(),port=audit?18777:18776,url=`http://127.0.0.1:${port}`,directory=path.join(root,'.test-output',`overview-${Date.now()}`);
 await mkdir(directory,{recursive:true});
 execFileSync(path.join(root,'.venv/bin/python'),['-c',`
 from pathlib import Path
-import sys
+import json,sys
 from app.store import Store,now
 from app import networking as n,contact_email
-s=Store(Path(sys.argv[1]));s.set('profile',{'name':'Example Candidate'});s.set('preferences',{'paused':True,'daily_volume_uncapped':True})
+s=Store(Path(sys.argv[1]));s.set('profile',{'name':'Example Candidate'});s.set('preferences',{'paused':True,'provider':'codex_only','daily_volume_uncapped':True})
 j,_=s.upsert_job({'company':'Example Co','title':'Software Engineer','status':'matched','description':'Build useful systems.'})
 s.update_job(j,fit={'decision':'match','score':85,'networking':{'score':90},'summary':'Useful match','concerns':['Some unknown hours']})
 s.set('networking_installed',True);n.ensure(s,j)
@@ -29,14 +30,21 @@ s.task('browser','Answer needed','',third,details={'question':'Describe a projec
 s.set('application_drain',{'enabled':True,'completed_at':1})
 s.set('worker_heartbeat',now())
 s.set('worker_lanes',[{'kind':'apply','company':'Example Co'},{'kind':'evaluate','company':'Sample Company'},{'kind':'evaluate','company':'Sample Company'}])
-s.set('fixture_job',j);s.set('fixture_person',p)
+s.execute("INSERT INTO source(id,name,kind,locator,enabled) VALUES('one','Alpha Labs','lever','alpha',1),('two','Beta Labs','lever','beta',0)")
+s.set('company_board_checks',{'example co':{'state':'found','checked_at':now(),'reason':'Validated public feed'},'unknown co':{'state':'needs_adapter','checked_at':now(),'reason':'No supported public reader'}})
+s.set('employer_referrals',{'example referral':'Recorded contact referral','saic':'Existing referral'})
+s.set('employer_referral_min_scores',{'saic':75})
+s.upsert_job({'company':'SAIC','title':'Qualified SAIC role','status':'matched','fit':json.dumps({'decision':'match','score':75})})
+s.upsert_job({'company':'SAIC','title':'Below threshold SAIC role','status':'review','fit':json.dumps({'decision':'review','score':74})})
+s.upsert_job({'company':'Example Referral','title':'Referral Engineer'})
+for status in ('saved','review','rejected','applied'):
+ s.upsert_job({'company':'Fixture '+status,'title':'Additional role '+status,'status':status})
 `,directory]);
 const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
 from pathlib import Path
 import sys,uvicorn
 from app.api import create_app
 app=create_app(Path(sys.argv[1]),run_worker=False,bootstrap=False)
-import asyncio
 from unittest.mock import AsyncMock
 app.state.ai.decide=AsyncMock(return_value={'answer':'I built a website.'})
 @app.post('/api/test/complete-answer')
@@ -55,21 +63,66 @@ try{
  browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(url);await page.getByLabel('Dashboard password',{exact:true}).fill('overview-test-password');await page.getByLabel('Confirm password',{exact:true}).fill('overview-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
+ await checkToday(page);
+ await checkReferrals(page);
+ await checkAnswers(page);
+ await checkCorrespondence(page);
+ if(audit)await auditNavigation(page);
+ expect(errors).toEqual([]);
+ console.log('Dashboard checks passed. Artifacts: '+directory);
+}catch(e){console.error(output);throw e}finally{await browser?.close();server.kill('SIGTERM')}
+
+async function checkToday(page){
  await expect(page.getByRole('heading',{name:'Your search at a glance'})).toBeVisible();
- await expect(page.getByRole('heading',{name:'Pipeline',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'Today’s usage'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Pipeline',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Today’s usage'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Running now'})).toBeVisible();
  await expect(page.locator('.run-live')).toHaveText('3 active');
  await expect(page.locator('.running-now li strong')).toHaveText(['Applying','Grading']);
  await expect(page.locator('.run-detail')).toHaveText(['Example Co','Sample Company × 2']);
- const aligned=async()=>expect(await page.locator('.run-icon').evaluateAll(items=>new Set(items.map(el=>el.getBoundingClientRect().left)).size)).toBe(1);
- await aligned();
  await expect(page.locator('.overview-usage dd')).toHaveText(['0 / ∞','0 / ∞','0 / ∞']);
  await expect(page.getByText('What is waiting',{exact:true})).toHaveCount(0);
  await expect(page.locator('.overview-usage dt')).toHaveText(['Grading','Application attempts','Confirmed applications']);
  for(const name of ['Add job','Add person','Snooze','Archive'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
  await expect(page.getByText('Call with Example Recruiter',{exact:true})).toHaveCount(0);
- await page.screenshot({path:path.join(directory,'today.png'),fullPage:true});
- await page.getByRole('link',{name:'View applications →'}).click();await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
+ for(const width of [390,1440]){
+  await page.setViewportSize({width,height:width===390?844:1000});
+  if(width===390)await expect.poll(()=>page.locator('aside').first().evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+  await expect(page.locator('.overview-usage dt')).toHaveCount(3);
+  const left=await page.locator('.run-icon').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().left));
+  expect(new Set(left).size).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:path.join(directory,width===390?'today-mobile.png':'today.png'),fullPage:true});
+ }
+}
+
+async function checkReferrals(page){
+ const applications=page.getByRole('navigation').getByRole('link',{name:'Applications',exact:true});
+ await applications.click();
+ await expect(page.locator('.status-stage-label')).toHaveText(['Pipeline','Blocked','Outcomes']);
+ const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,background:getComputedStyle(n).backgroundColor})));
+ expect(applicationGroups.map(g=>g.status)).toEqual(['unscored','review','networking_hold','networking_saic','needs_input','applied','rejected']);
+ expect(new Set(applicationGroups.map(g=>g.background)).size).toBeGreaterThanOrEqual(3);
+ await page.locator('.status-summary button[data-status=networking_saic]').click();
+ await expect(page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first()).toContainText('75/100 fit');
+ await expect(page.getByRole('button').filter({hasText:'Below threshold SAIC role'})).toHaveCount(0);
+ await page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first().click();
+ await page.getByRole('button',{name:'Release referral hold',exact:true}).click();
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await expect(page.locator('.status-summary button[data-status=networking_saic]')).toHaveCount(0);
+ await page.getByRole('link',{name:'Today',exact:true}).click();
+ await applications.click();
+ await expect(page.getByRole('button').filter({hasText:'Referral Engineer'}).first()).toContainText('Recorded contact referral');
+ await page.getByRole('button').filter({hasText:'Referral Engineer'}).first().click();
+ await expect(page.getByRole('heading',{name:'Recorded contact referral',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Find another contact',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Release referral hold',exact:true}).click();
+ await expect(page.getByText('You released this referral hold. Normal application checks still apply.')).toBeVisible();
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+}
+
+async function checkAnswers(page){
+ await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
  await expect(page.getByText('Why this role',{exact:true})).toHaveCount(0);await expect(page.getByText('Details to know',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Archive',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('button').filter({hasText:'First role'}).first().click();
@@ -96,15 +149,80 @@ try{
  await page.goto(url+'/#settings/answers');
  await page.getByLabel('Search saved answers').fill('move to Austin');
  await expect(page.locator('.answer-item strong').filter({hasText:'relocate outside'})).toBeVisible();
+}
+
+async function checkCorrespondence(page){
  await page.getByRole('link',{name:'Messages',exact:true}).click();await expect(page.getByRole('heading',{name:'Calls & follow-ups'})).toBeVisible();await expect(page.getByText('Call with Example Recruiter',{exact:true}).first()).toBeVisible();
+ const message=page.getByRole('dialog',{name:'Message',exact:true});
+ async function checkMessage(){
+   await expect(message.getByRole('heading',{name:'Call with Example Recruiter'})).toBeVisible();
+   await message.getByRole('button',{name:'Close',exact:true}).click();
+ }
+ await page.getByRole('button',{name:'Open message',exact:true}).click();
+ await checkMessage();
+ await page.getByRole('button',{name:'Application',exact:true}).click();
+ const role=page.getByRole('dialog',{name:'Example Co'});
+ await role.getByRole('button',{name:'Messages',exact:true}).click();
+ await role.getByRole('button',{name:/Call with Example Recruiter/}).click();
+ await checkMessage();
+ await role.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('link',{name:'People',exact:true}).click();
  await page.getByRole('button').filter({hasText:'Ada Example'}).first().click();
  await expect(page.getByRole('link',{name:'ada@example.org',exact:true})).toBeVisible();
  await page.screenshot({path:path.join(directory,'contact.png'),fullPage:true});
- await page.getByRole('link',{name:/^Today/}).click();await page.setViewportSize({width:390,height:844});
- await expect.poll(()=>page.locator('aside').first().evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
- await expect(page.locator('.overview-usage dt')).toHaveCount(3);
- await aligned();await page.screenshot({path:path.join(directory,'today-mobile.png'),fullPage:true});
+}
+
+async function auditNavigation(page){
+ await page.setViewportSize({width:1440,height:1000});
+ await page.evaluate(()=>{location.hash='settings/sources'});
+ const counts=page.locator('.source-toolbar h3');
+ await expect(counts).toHaveText('2 sources · 1 enabled · 1 disabled');
+ await expect(page.locator('.source-list strong')).toHaveCount(2);
+ await expect(page.getByText(/Company board checks/i)).toHaveCount(0);
+ await page.getByLabel('Search sources',{exact:true}).fill('beta');
+ await expect(page.locator('.source-list strong')).toHaveText(['Beta Labs']);
+ const toggle=page.locator('.source-list input');
+ await expect(toggle).not.toBeChecked();
+ await expect(counts).toHaveText('1 match · 0 enabled · 1 disabled');
+ await toggle.check();
+ await expect(toggle).toBeEnabled();
+ await expect(counts).toHaveText('1 match · 1 enabled · 0 disabled');
+ await page.getByLabel('Search sources',{exact:true}).fill('');
+ await expect(counts).toHaveText('2 sources · 2 enabled · 0 disabled');
+
+ const routes=['today','applications','messages','people','people/history','settings/profile','settings/preferences','settings/resume','settings/connections','settings/review','settings/sources','settings/networking','settings/answers','settings/usage'];
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:width===390?844:1000});
+  for(const route of routes){
+   await page.evaluate(r=>{location.hash=r},route);
+   await page.waitForTimeout(350);
+   await expect(page.locator('.loading').filter({hasText:'Opening your desk'})).toHaveCount(0);
+   await page.evaluate(()=>window.scrollTo(0,0));
+   await page.screenshot({path:path.join(directory,route.replaceAll('/','-')+'-'+width+'.png'),fullPage:true});
+   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+   expect(overflow,route+' at '+width+'px has horizontal overflow').toBeLessThanOrEqual(1);
+   await expect(page.getByRole('alert')).toHaveCount(0);
+   await expect(page.getByRole('region',{name:'Research account access'})).toHaveCount(route==='settings/networking'||route==='people'||route==='people/history'?1:0);
+  }
+ }
+ await page.setViewportSize({width:1440,height:1000});
+ await page.goto(url+'/#applications/portals');
+ await expect(page.getByRole('dialog',{name:'Employer portals'})).toBeVisible();
+ await expect(page.getByText('Unknown application group',{exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.evaluate(()=>{location.hash='settings/profile'});
+ await page.getByLabel('Full name',{exact:true}).fill('Updated Example Candidate');
+ await page.getByRole('button',{name:'Save profile',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Preferences saved');
+ await page.reload();await expect(page.getByLabel('Full name',{exact:true})).toHaveValue('Updated Example Candidate');
+ await page.route('**/api/people?*',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'Contact service unavailable'})}));
+ await page.evaluate(()=>{location.hash='people'});
+ await expect(page.getByRole('alert')).toContainText('Contact service unavailable');
+ await page.unroute('**/api/people?*');
+ await page.evaluate(()=>{location.hash='today'});
+ await page.setViewportSize({width:390,height:844});
+ await page.getByRole('button',{name:'Toggle navigation'}).click();
+ await page.getByRole('link',{name:'Applications',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Applications',exact:true})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- expect(errors).toEqual([]);console.log('Overview, retired controls, call reminders, professional email and mobile layout passed. Artifacts: '+directory);
-}catch(e){console.error(output);throw e}finally{await browser?.close();server.kill('SIGTERM')}
+}

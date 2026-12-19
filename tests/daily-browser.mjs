@@ -57,6 +57,9 @@ try{
    for(const width of [1440,390]){
      await page.setViewportSize({width,height:930});
      await expect(card).toBeVisible();
+     await expect(page.getByRole('heading',{name:'Pipeline',exact:true})).toHaveCount(0);
+     await expect(page.getByRole('heading',{name:'Running now'})).toBeVisible();
+     await expect(page.getByRole('heading',{name:'Today’s usage'})).toBeVisible();
      await page.waitForFunction(()=>!document.getAnimations().some(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity));
      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
      await page.screenshot({path:path.join(directory,name+'-'+width+'.png')});

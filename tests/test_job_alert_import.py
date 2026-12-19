@@ -30,7 +30,17 @@ def test_indeed_wrapper_and_tracking_variants_have_one_identity():
  assert discovery.job_key('https://www.linkedin.com/comm/jobs/view/12345?tracking=x')=='linkedin:12345'
  assert discovery.job_key('https://jobs.lever.co/example/abc/apply')=='lever:abc'
 
-@pytest.mark.parametrize('target',['https://127.0.0.1/admin','https://evil.example/viewjob?jk=ab5235b5ec0e74c5','https://www.indeed.com/unsubscribe','https://www.indeed.com/rc/clk?jk=bad'])
+@pytest.mark.parametrize('target',[
+ 'https://127.0.0.1/admin',
+ 'https://evil.example/viewjob?jk=ab5235b5ec0e74c5',
+ 'https://www.indeed.com/unsubscribe',
+ 'https://www.indeed.com/rc/clk?jk=bad',
+ 'https://www.indeed.com/pagead/clk',
+ 'https://www.indeed.com/pagead/clk?ad=short',
+ 'https://www.indeed.com/unsubscribe?ad='+'a'*30,
+ 'https://www.indeed.com/settings?jk=ab5235b5ec0e74c5',
+ 'https://www.indeed.com/pagead/clk?ad='+'a'*19,
+])
 def test_wrapper_cannot_be_used_as_arbitrary_navigation(target):
  with pytest.raises(ValueError):posting_url(wrapper(target))
 

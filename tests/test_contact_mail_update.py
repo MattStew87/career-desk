@@ -127,10 +127,6 @@ async def test_sponsored_indeed_redirect_is_read_only_and_deduplicates_final_pos
     assert len(store.rows('SELECT * FROM job'))==1
     assert not store.rows('SELECT * FROM run')
 
-@pytest.mark.parametrize('target',['https://www.indeed.com/pagead/clk','https://www.indeed.com/pagead/clk?ad=short','https://www.indeed.com/unsubscribe?ad='+'a'*30])
-def test_invalid_ad_wrappers_stay_blocked(target):
-    with pytest.raises(ValueError):posting_url(wrapper(target))
-
 @pytest.mark.parametrize('subject,body',[
  ('Verify your email','Enter the following code below to complete the verification process: 123456. The code expires after 15 minutes.'),
  ('Confirm your identity','Confirm your identity using the one-time pass code : 123456. This code will expire in 10 minutes.'),
