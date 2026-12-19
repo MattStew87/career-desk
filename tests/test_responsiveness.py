@@ -27,7 +27,13 @@ def test_answer_is_saved_without_waiting_for_ai_and_survives_reopen(client):
  payload=json.loads(reopened.one("SELECT payload FROM run WHERE kind='answer'")['payload'])
  assert json.loads(reopened.one('SELECT details FROM task WHERE id=?',(tid,))['details'])['answer_submission']['value']=='my original experience'
  asyncio.run(workflow.process_saved_answer(reopened,client.app.state.ai,payload))
- assert reopened.one('SELECT answer FROM answer')['answer']=='My original experience.'
+ assert not reopened.one('SELECT answer FROM answer')
+ assert not reopened.one("SELECT id FROM run WHERE kind='apply'")
+ reopened=Store(s.root)
+ saved=json.loads(reopened.one('SELECT details FROM task WHERE id=?',(tid,))['details'])['answer_submission']
+ assert saved['draft']=='My original experience.' and saved['state']=='preview'
+ workflow.queue_answer(reopened,tid,'Edited and approved.',saved['question'],approve=True,preview_token=saved['token'])
+ assert reopened.one('SELECT answer FROM answer')['answer']=='Edited and approved.'
  assert reopened.one("SELECT id FROM run WHERE kind='apply' AND state='queued'")
 
 

@@ -319,7 +319,7 @@ async def revisit_waiting(store,ai,limit=5):
     """
     from .workflow import queue_application
     checked=0;resumed=0
-    rows=store.rows("SELECT t.id,t.job_id,t.details FROM task t JOIN job j ON j.id=t.job_id WHERE t.kind='browser' AND t.state='open' AND coalesce(json_extract(t.details,'$.question'),'')<>'' AND coalesce(json_extract(t.details,'$.answer_submission.state'),'')<>'queued' AND j.status='needs_you' AND j.submission_state='none' AND j.archived=0 ORDER BY t.updated_at")
+    rows=store.rows("SELECT t.id,t.job_id,t.details FROM task t JOIN job j ON j.id=t.job_id WHERE t.kind='browser' AND t.state='open' AND coalesce(json_extract(t.details,'$.question'),'')<>'' AND json_extract(t.details,'$.answer_submission') IS NULL AND j.status='needs_you' AND j.submission_state='none' AND j.archived=0 ORDER BY t.updated_at")
     for task in rows:
         question=json.loads(task['details'])['question']
         job=store.job(task['job_id'])
@@ -342,7 +342,7 @@ async def revisit_waiting(store,ai,limit=5):
         if not result:continue
         if json.loads(task['details']).get('multiple'):continue
         current=store.one("SELECT details FROM task WHERE id=? AND state='open'",(task['id'],))
-        if not current or current['details']!=task['details'] or json.loads(current['details']).get('question')!=question or json.loads(current['details']).get('answer_submission',{}).get('state')=='queued':continue
+        if not current or current['details']!=task['details'] or json.loads(current['details']).get('question')!=question or json.loads(current['details']).get('answer_submission'):continue
         job=store.job(task['job_id'])
         if job['status']!='needs_you' or job['archived'] or job['submission_state']!='none':continue
         store.set('question_resolution:'+job['id'],{'question':question,'answer':result['answer'],'sources':result['sources']})

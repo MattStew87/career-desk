@@ -80,7 +80,7 @@ def evaluations(store):
     return result
 
 
-def queue_application(store,job_id):
+def queue_application(store,job_id,*,answered_task=None):
     job=store.job(job_id)
     if not job or job['archived'] or job['submission_state']!='none' or job['status'] in ('skipped','applied','interview','assessment','offer','rejected','withdrawn','uncertain','applying'):
         raise ValueError('This application cannot be resumed in its current state')
@@ -88,6 +88,10 @@ def queue_application(store,job_id):
         raise ValueError('Queue scoring first. This job has not been evaluated.')
     if compensation.band(job,store.get('profile',{}))=='below_minimum':
         raise ValueError(compensation.EXCLUDED)
+    if store.one("""SELECT 1 FROM task WHERE job_id=? AND state='open' AND kind='browser'
+            AND id<>? AND json_extract(details,'$.answer_submission.state') IN ('queued','preview','failed')""",
+            (job_id,answered_task or '')):
+        raise ValueError('Review and approve the answer before continuing.')
     fit={**job['fit'],'manual_approved':True,'approved_at':now()}
     with store.connect(True) as c:
         c.execute("UPDATE job SET status='matched',fit=?,updated_at=? WHERE id=?",(dump(fit),now(),job_id))
@@ -141,27 +145,35 @@ async def clean_answer(ai,question,value,job_id=None):
     return cleaned.strip()
 
 
-def queue_answer(store,task_id,answer,question,*,related=None):
+def queue_answer(store,task_id,answer,question,*,related=None,preview_token=None,approve=False):
     from .answer_search.groups import peers
     if related and (not isinstance(related,list) or not set(related)<={r['id'] for r in peers(store,task_id)}):
         raise ValueError('Related questions changed. Refresh before answering.')
     task,details,job,saved,value=validate_answer(store,task_id,answer,question)
     prior=details.get('answer_submission',{})
     if prior.get('state')=='queued':
-        if prior.get('value')==value:return {'ok':True,'preparing':True,'message':'Answer saved; preparing in the background.'}
-        raise ValueError('Your saved answer is already being prepared')
-    if details.get('options') or value.lower().rstrip('.!') in ('yes','no','none','n/a','not applicable') or value in ('A','B','C'):
+        if prior.get('value')==value and not approve:return {'ok':True,'preparing':True}
+        raise ValueError('Your preview is still being prepared.')
+    if prior or preview_token is not None or approve:
+        if (not preview_token or prior.get('token')!=preview_token or prior.get('question')!=saved
+                or prior.get('state') not in ('preview','failed') or details.get('options')):
+            raise ValueError('The draft changed. Refresh and review it before continuing.')
+        if approve is True:
+            return answer_and_continue(store,task_id,value,question,original_answer=prior['value'],related=related)
+    elif details.get('options') or value.lower().rstrip('.!') in ('yes','no','none','n/a','not applicable','linkedin') or value in ('A','B','C') or (value.isdecimal() and len(value)<=4):
         if not details.get('options'):
             answer={'yes':'Yes','no':'No'}.get(value.lower().rstrip('.!'),value)
         return answer_and_continue(store,task_id,answer,question,related=related)
     token=uid();stamp=now()
     details['answer_submission']={'token':token,'related':related or [],'value':value,'question':saved,'state':'queued'}
     with store.connect(True) as c:
-        c.execute("UPDATE task SET details=?,updated_at=? WHERE id=? AND state='open'",(dump(details),stamp,task_id))
+        changed=c.execute("UPDATE task SET details=?,updated_at=? WHERE id=? AND state='open' AND details=?",(dump(details),stamp,task_id,task['details']))
+        if not changed.rowcount:raise ValueError('The question changed. Refresh before answering.')
         c.execute("UPDATE run SET state='cancelled' WHERE job_id=? AND kind='apply' AND state='queued'",(job['id'],))
         c.execute("INSERT INTO run(id,kind,job_id,payload,state,available_at,created_at,updated_at,priority) VALUES(?,'answer',?,?,'queued',?,?,?,-50)",(uid(),job['id'],dump({'task_id':task_id,'token':token}),stamp,stamp,stamp))
-    store.event('answer_received','Your answer was saved for background preparation',job['id'],{'question':saved,'original_answer':value,'task_id':task_id})
-    return {'ok':True,'preparing':True,'message':'Answer saved; preparing in the background.'}
+    store.event('answer_received','Answer draft requested',job['id'],{'question':saved,'original_answer':value,'task_id':task_id})
+    return {'ok':True,'preparing':True}
+
 
 async def process_saved_answer(store,ai,payload):
     task=store.one("SELECT * FROM task WHERE id=? AND state='open'",(payload['task_id'],))
@@ -169,33 +181,19 @@ async def process_saved_answer(store,ai,payload):
     details=json.loads(task['details']);saved=details.get('answer_submission',{})
     if saved.get('token')!=payload['token'] or saved.get('state')!='queued':return
     try:
-        result=await prepare_answer(store,ai,task['id'],saved['value'],saved['question'])
+        validate_answer(store,task['id'],saved['value'],saved['question'])
+        draft=await clean_answer(ai,saved['question'],saved['value'],task['job_id'])
+        validate_answer(store,task['id'],saved['value'],saved['question'])
+        saved.update(state='preview',draft=draft)
     except Exception as error:
-        # Preserve the submitted wording and make retry available in the same card.
-        current=store.one("SELECT details FROM task WHERE id=? AND state='open'",(task['id'],))
-        if current:
-            details=json.loads(current['details'])
-            if details.get('answer_submission',{}).get('token')==payload['token']:
-                details['answer_submission'].update(state='failed',error=str(error)[:300])
-                store.execute('UPDATE task SET details=?,updated_at=? WHERE id=?',(dump(details),now(),task['id']))
-                store.event('answer_preparation_failed','Saved answer needs another preparation attempt',task['job_id'])
-        return
-    details['answer_submission']['state']='done'
-    store.execute('UPDATE task SET details=?,updated_at=? WHERE id=?',(dump(details),now(),task['id']))
-    return result
-
-
-async def prepare_answer(store,ai,task_id,answer,question):
-    task,details,job,saved,value=validate_answer(store,task_id,answer,question)
-    if details.get('options'):
-        return answer_and_continue(store,task_id,answer,question)
-    cleaned=await clean_answer(ai,saved,value,job['id'])
-    # Recheck after awaiting the model: another tab or the worker may have
-    # resolved this task or replaced its question/options in the meantime.
-    current=validate_answer(store,task_id,answer,question)
-    if current[1].get('options')!=details.get('options'):
-        raise ValueError('The question changed while your answer was being prepared. Refresh before answering.')
-    return answer_and_continue(store,task_id,cleaned.strip(),question,original_answer=value,related=details.get('answer_submission',{}).get('related',[]))
+        saved.update(state='failed',error=str(error)[:300])
+    with store.connect(True) as c:
+        changed=c.execute("""UPDATE task SET details=json_set(details,'$.answer_submission',json(?)),updated_at=?
+            WHERE id=? AND state='open' AND json_extract(details,'$.answer_submission.token')=?
+            AND json_extract(details,'$.answer_submission.state')='queued'""",
+            (dump(saved),now(),task['id'],payload['token']))
+    if changed.rowcount and saved['state']=='failed':
+        store.event('answer_preparation_failed','Answer draft needs review',task['job_id'])
 
 
 def finish_answer(store,task,job):
@@ -210,7 +208,7 @@ def finish_answer(store,task,job):
                 (SELECT 1 FROM task WHERE job_id=? AND state='open' AND kind IN ('browser','review','resume_review','submission_uncertain'))""",
                 (now(),job['id'],job['id']))
         return {'message':'Answer saved. Application batch unchanged.'}
-    return queue_application(store,job['id'])
+    return queue_application(store,job['id'],answered_task=task['id'])
 
 
 def answer_and_continue(store,task_id,answer,question,*,original_answer=None,related=None):

@@ -103,7 +103,7 @@ def test_workflow_groups_distinguish_answers_technical_issues_and_outcomes(clien
     assert client.post('/api/jobs/'+blocked+'/evaluate').status_code==400
 
 
-def test_plain_text_answer_is_cleaned_before_saving_and_queueing(client):
+def test_rewrite_waits_for_approval_before_saving_and_queueing(client):
     store=client.app.state.store
     jid,_=store.upsert_job({'title':'Backend Engineer','company':'Example','status':'needs_you'})
     other,_=store.upsert_job({'title':'Backend Engineer','company':'Other','status':'needs_you'})
@@ -121,6 +121,18 @@ def test_plain_text_answer_is_cleaned_before_saving_and_queueing(client):
     from app.workflow import process_saved_answer
     pending=store.one("SELECT payload FROM run WHERE kind='answer'")
     asyncio.run(process_saved_answer(store,client.app.state.ai,json.loads(pending['payload'])))
+    preview=json.loads(store.one('SELECT details FROM task WHERE id=?',(tid,))['details'])['answer_submission']
+    assert preview['state']=='preview' and preview['draft']==cleaned and preview['value']==value
+    assert not store.rows('SELECT * FROM answer') and not store.rows("SELECT * FROM run WHERE kind='apply'")
+    assert not store.get('question_resolution:'+jid)
+    assert client.post('/api/jobs/'+jid+'/resume').status_code==400
+    for bad in ({'approve':True,'preview_token':'stale'},{'approve':True},{}):
+        assert client.post('/api/tasks/'+tid+'/answer',json={'question':question,'answer':'No',**bad}).status_code==400
+    assert not store.rows('SELECT * FROM answer')
+    approval={'question':question,'answer':cleaned,'approve':True,'preview_token':preview['token']}
+    assert client.post('/api/tasks/'+tid+'/answer',json=approval).is_success
+    assert client.post('/api/tasks/'+tid+'/answer',json=approval).status_code==400
+    client.app.state.ai.decide.assert_awaited_once()
     assert store.one('SELECT answer FROM answer WHERE question=?',(question,))['answer']==cleaned
     args=client.app.state.ai.decide.call_args.args
     assert args[0]=='answer_cleanup' and args[2]=={'question':question,'original_answer':value}

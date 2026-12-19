@@ -25,3 +25,11 @@ counts, a screenshot link, and a yellow confirmation panel.
 Check for a receipt before submitting externally if an attempt reached Submit.
 I submitted this myself reports an external submission and must never send
 another one.
+
+For Needs Answer, run `.venv/bin/python -m pytest tests/test_workflow.py tests/test_answer_search.py tests/test_responsiveness.py`
+and `npm run test:ui`. Preview a free-text reply, close the drawer, then reopen
+it and edit the suggested wording. Use original restores the initial text.
+Only Approve and continue saves the displayed text to Saved Answers, shares
+it with selected roles, and allows the usual batch checks to proceed. Verify
+that an older preview cannot approve a newer rewrite. Exact choices and
+simple answers such as Yes or No skip rewriting and save on one click.

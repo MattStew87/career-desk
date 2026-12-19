@@ -1,0 +1,14 @@
+.task.needs-input.application-question {background:var(--surface)}
+.application-question .answer-form textarea {
+  background:var(--surface);color:var(--ink);line-height:1.55;
+  resize:vertical;field-sizing:content;min-height:6em;max-height:36vh
+}
+.application-question .answer-form textarea::placeholder {color:var(--muted);opacity:1}
+.application-question .answer-form small {color:var(--muted)}
+.answer-form .answer-label,.answer-form .answer-buttons {
+  display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;width:100%
+}
+.answer-form .answer-label {justify-content:space-between}
+.answer-form .answer-buttons {margin-top:6px}
+.application-question .answer-form button {width:auto}
+.answer-form .answer-label .text-button {padding:4px 0;font-size:13px}

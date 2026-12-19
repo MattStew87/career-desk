@@ -141,7 +141,7 @@ async function checkAnswers(page){
  const acknowledged=page.waitForResponse(r=>r.url().endsWith('/answer')&&r.request().method()==='POST');
  const start=Date.now();
  const posted=page.waitForRequest(r=>r.url().endsWith('/answer')&&r.method()==='POST');
- await page.getByRole('button',{name:'Answer and continue'}).click();
+ await page.getByRole('button',{name:'Preview answer'}).click();
  const headers=(await posted).headers();
  await acknowledged;expect(Date.now()-start).toBeLessThan(1500);
  await waiting;
@@ -150,6 +150,23 @@ async function checkAnswers(page){
  const completion=await page.request.post(url+'/api/test/complete-answer',{headers:{'x-career-csrf':headers['x-career-csrf']}});
  expect(completion.ok()).toBe(true);
  await expect(page.locator('.answer-preparing')).toHaveCount(0,{timeout:1500});
+ const editor=page.getByLabel('Review your answer',{exact:true});
+ await expect(editor).toHaveValue('I built a website.');
+ expect(await editor.evaluate(el=>getComputedStyle(el.closest('.task')).backgroundImage)).toBe('none');
+ await page.getByRole('button',{name:'Use original'}).click();
+ await expect(editor).toHaveValue('I built a website');
+ await page.getByRole('button',{name:'Use rewrite'}).click();
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.getByRole('button').filter({hasText:'Writing role'}).first().click();
+ await expect(editor).toHaveValue('I built a website.');
+ for(const width of [390,1440]){
+  await page.setViewportSize({width,height:width===390?844:1000});
+  await page.screenshot({path:path.join(directory,'answer-preview-'+width+'.png'),animations:'disabled'});
+  expect(await editor.evaluate(el=>el.closest('dialog').scrollWidth-el.closest('dialog').clientWidth)).toBeLessThanOrEqual(1);
+ }
+ await editor.fill('I built the website myself.');
+ await page.getByRole('button',{name:'Approve and continue'}).click();
+ await expect(editor).toHaveCount(0);
  await page.getByRole('button',{name:'Close',exact:true}).click();
  await page.goto(url+'/#settings/answers');
  const preview=page.locator('.saved-preview').filter({hasText:'Explain the deployment process'});

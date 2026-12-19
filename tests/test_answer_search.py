@@ -27,6 +27,37 @@ def test_share_and_batch(client):
     assert not s.rows('SELECT * FROM run')
 
 
+@pytest.mark.asyncio
+async def test_failed_rewrite_retries_without_sharing_or_accepting_stale_approval(store):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    store.set('application_drain',{'enabled':True,'completed_at':1})
+    q='Describe an engineering project'
+    tid,jid=question(store,'Example',q)
+    other,second=question(store,'Example',q)
+    ai=SimpleNamespace(decide=AsyncMock(side_effect=[ValueError('Temporary failure'),{'answer':'I wrote a script.'}]))
+    def draft():
+        return json.loads(store.one('SELECT details FROM task WHERE id=?',(tid,))['details'])['answer_submission']
+    async def prepare(token=None):
+        workflow.queue_answer(store,tid,'wrote a script',q,preview_token=token,related=[other])
+        run=store.claim(('answer',))
+        await workflow.process_saved_answer(store,ai,json.loads(run['payload']))
+        store.finish(run['id'])
+        return draft()
+    failed=await prepare()
+    assert failed['state']=='failed' and failed['value']=='wrote a script'
+    ready=await prepare(failed['token'])
+    assert ready['state']=='preview' and ready['related']==[other]
+    with pytest.raises(ValueError):
+        workflow.queue_answer(store,tid,'old text',q,approve=True,preview_token=failed['token'])
+    assert not store.rows('SELECT * FROM answer')
+    assert not any(store.get('question_resolution:'+job) for job in (jid,second))
+    workflow.queue_answer(store,tid,'I wrote a Python script.',q,approve=True,preview_token=ready['token'],related=[other])
+    assert all(store.get('question_resolution:'+job)['answer']=='I wrote a Python script.' for job in (jid,second))
+    assert not store.rows("SELECT * FROM run WHERE kind='apply'")
+
+
 def test_cleanup_independent_of_batch(store):
     store.set('application_drain',{'enabled':True,'completed_at':1})
     tid,j=question(store,'Example','Describe your work')
@@ -91,7 +122,13 @@ async def test_answer_completion_wakes_all_listeners(store):
     assert all(await asyncio.wait_for(asyncio.gather(*watchers),1))
     assert await worker.wait_for_answer(tid,.01)
     assert not worker.answer_waiters
-    assert store.get('question_resolution:'+jid)['answer']=='I built a website.'
+    draft=json.loads(store.one("SELECT details FROM task WHERE id=?",(tid,))['details'])['answer_submission']
+    assert draft['draft']=='I built a website.' and not store.get('question_resolution:'+jid)
+    assert not store.rows("SELECT * FROM answer")
+    assert await knowledge.revisit_waiting(store,worker.ai)==0
+    worker.ai.decide.assert_awaited_once()
+    workflow.queue_answer(store,tid,draft['value'],draft['question'],approve=True,preview_token=draft['token'])
+    assert store.get('question_resolution:'+jid)['answer']=='I built a website'
 
 
 @pytest.mark.parametrize('answer',['No','None','N/A','Yes','A'])

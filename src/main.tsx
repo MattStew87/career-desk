@@ -10,6 +10,7 @@ import {Activity, ArrowUpRight, Bell, BriefcaseBusiness, Check, CheckCircle2, Ch
 import './style.css';
 import './theme.css';
 import './workspace.css';
+import './answer-preview.css';
 import './review.css';
 import './people.css';
 import './settings-panels.css';
@@ -189,8 +190,20 @@ function Task({task:t,openJob,openMessage,act}:any){
   const options:string[]=t.details?.options||[],multiple=!!t.details?.multiple;
   const [answer,setAnswer]=useState(''),[selected,setSelected]=useState<string[]>([]),[saving,setSaving]=useState(false),[asking,setAsking]=useState(false);
   const [share,setShare]=useState(false);
-  useEffect(()=>setShare(false),[t.id,question,JSON.stringify(t.related)]);
   const submitted=t.details?.answer_submission,preparing=submitted?.state==='queued';
+  const preview=submitted?.state==='preview',failed=submitted?.state==='failed';
+  const direct=options.length>0||/^(?:(?:yes|no|none|n\/a|not applicable|linkedin)[.!]*|[0-9]{1,4})$/i.test(answer.trim())||/^[ABC]$/.test(answer.trim());
+  useEffect(()=>{
+    setShare(!!t.related?.length&&t.related.every((r:Row)=>submitted?.related?.includes(r.id)));
+  },[t.id,question,JSON.stringify(t.related),submitted?.token]);
+  async function send(approve:boolean){
+    if(saving)return;
+    setSaving(true);
+    const payload={question,answer:multiple?selected:answer,related:share?t.related.map((r:Row)=>r.id):[],preview_token:submitted?.token,approve};
+    try{
+      await act(()=>api('/tasks/'+t.id+'/answer','POST',payload),approve||(!submitted&&direct)?'Answer saved':'');
+    }finally{setSaving(false)}
+  }
   const refreshAnswer=useRef(act);
   refreshAnswer.current=act;
   useEffect(()=>{
@@ -211,16 +224,57 @@ function Task({task:t,openJob,openMessage,act}:any){
     return ()=>controller.abort();
   },[t.id,preparing,submitted?.token]);
   const inputId=React.useId();
-  useEffect(()=>{setAnswer(t.details?.answer_submission?.value||'');setSelected([]);setAsking(false)},[t.id,question,JSON.stringify(options),t.details?.answer_submission?.state]);
+  useEffect(()=>{
+    setAnswer(submitted?.draft??submitted?.value??'');
+    setSelected([]);setAsking(false);
+  },[t.id,question,JSON.stringify(options),submitted?.token,submitted?.state]);
   const blocked=['browser','resume_review','submission_uncertain'].includes(t.kind);
-  return <article className={'task'+(blocked?' needs-input':'')}><div className={'task-symbol priority-'+t.priority}>{blocked?<Bell size={19}/>:<Circle size={18}/>}</div><div className="task-body">
+  return <article className={'task'+(blocked?' needs-input':'')+(question?' application-question':'')}><div className={'task-symbol priority-'+t.priority}>{blocked?<Bell size={19}/>:<Circle size={18}/>}</div><div className="task-body">
     {t.company&&<small className="overline">{t.company} · {t.role}</small>}{blocked&&<small className="attention-label">{t.kind==='submission_uncertain'?'Submission not confirmed':t.kind==='browser'&&!question?'Agent needs attention':'Application waiting for you'}</small>}
     <h3>{question||t.title}</h3>{t.body!==question&&<p>{t.body}</p>}{t.details?.message_id&&<small className="email-source">From Gmail · {t.details.subject||'Imported email'}</small>}
     {t.kind==='review'&&t.details?.concerns?.length>0&&<div className="review-flags"><strong>Flagged for review</strong><ul>{t.details.concerns.map((c:string,i:number)=><li key={i}>{c}</li>)}</ul></div>}{question&&!preparing&&<div className="question-mode" role="group" aria-label="Respond to application question"><button aria-pressed={!asking} className={!asking?'active':''} onClick={()=>setAsking(false)}>Answer</button><button aria-pressed={asking} className={asking?'active':''} onClick={()=>setAsking(true)}>Ask a question</button></div>}
-    {preparing&&<div className="answer-preparing" role="status"><span>Saved. Wording is being prepared in the background. You can close this panel.</span></div>}
-    {submitted?.state==='failed'&&<p className="inline-error">Preparation failed. Your original answer is kept below; you can try again.</p>}
+    {preparing&&<div className="answer-preparing" role="status">Preparing a preview. You can come back to approve it.</div>}
     {question&&asking&&!preparing&&<Clarification key={t.id+question} task={t} act={act}/>}
-    {question&&!asking&&!preparing&&<form className="answer-form" onSubmit={async e=>{e.preventDefault();setSaving(true);const r=await act(()=>api('/tasks/'+t.id+'/answer','POST',{question,answer:multiple?selected:answer,related:share?t.related.map((r:Row)=>r.id):[]}),'Answer saved');if(r){setAnswer('');setSelected([])}setSaving(false)}}>{options.length?(multiple?<fieldset className="answer-choices"><legend>Your answer · select all that apply</legend>{options.map(option=><label key={option}><input type="checkbox" checked={selected.includes(option)} onChange={e=>setSelected(values=>e.target.checked?[...values,option]:values.filter(v=>v!==option))}/><span>{option}</span></label>)}</fieldset>:<><label htmlFor={inputId}>Your answer</label><select id={inputId} value={answer} onChange={e=>setAnswer(e.target.value)} required><option value="">Choose an option</option>{options.map(option=><option value={option} key={option}>{option}</option>)}</select></>):<><label htmlFor={inputId}>Your answer</label><textarea id={inputId} value={answer} onChange={e=>setAnswer(e.target.value)} rows={2} maxLength={10000} placeholder="Write naturally—the agent will format it for the form." required/></>}<small>{options.length?'Your selection is saved exactly as chosen.':'Saved immediately. The agent then cleans up the wording without adding facts.'}</small>{!!t.related?.length&&<div><label className="check-label"><input type="checkbox" checked={share} onChange={e=>setShare(e.target.checked)}/>Use this answer for {t.related.length} other {t.related[0].company} application{t.related.length===1?'':'s'} with the same question</label><details><summary>Review affected roles</summary><ul>{t.related.map((r:Row)=><li key={r.id}>{r.title} · {r.location}</li>)}</ul></details></div>}<button className="primary small" disabled={(multiple?!selected.length:!answer.trim())||saving}>{saving?'Saving…':'Answer and continue'}</button></form>}
+    {question&&!asking&&!preparing&&<form className="answer-form" onSubmit={e=>{e.preventDefault();void send(preview||failed)}}>
+      {options.length?(multiple?<fieldset className="answer-choices">
+        <legend>Your answer · select all that apply</legend>
+        {options.map(option=><label key={option}>
+          <input type="checkbox" checked={selected.includes(option)} onChange={e=>setSelected(values=>e.target.checked?[...values,option]:values.filter(v=>v!==option))}/>
+          <span>{option}</span>
+        </label>)}
+      </fieldset>:<>
+        <label htmlFor={inputId}>Your answer</label>
+        <select id={inputId} value={answer} onChange={e=>setAnswer(e.target.value)} required>
+          <option value="">Choose an option</option>
+          {options.map(option=><option value={option} key={option}>{option}</option>)}
+        </select>
+      </>):<>
+        {failed&&<p role="alert">Couldn’t prepare a rewrite. Edit your original below or try again.</p>}
+        <div className="answer-label">
+          <label htmlFor={inputId}>{preview?'Review your answer':'Your answer'}</label>
+          {preview&&submitted.draft!==submitted.value&&<button type="button" className="text-button" disabled={saving}
+            onClick={()=>setAnswer(answer===submitted.value?submitted.draft:submitted.value)}>
+            {answer===submitted.value?'Use rewrite':'Use original'}
+          </button>}
+        </div>
+        <textarea id={inputId} value={answer} onChange={e=>setAnswer(e.target.value)} rows={preview?4:3} maxLength={10000}
+          disabled={saving} placeholder="Write naturally. You can review the wording before saving." required/>
+        {preview?<small>Edit the wording here. Only the answer you approve will be saved.</small>:
+          !failed&&!direct&&answer.trim()&&<small>You’ll review the rewrite before the application continues.</small>}
+      </>}
+      {!!t.related?.length&&<div>
+        <label className="check-label"><input type="checkbox" checked={share} onChange={e=>setShare(e.target.checked)}/>
+          Use this answer for {t.related.length} other {t.related[0].company} application{t.related.length===1?'':'s'} with the same question
+        </label>
+        <details><summary>Review affected roles</summary><ul>{t.related.map((r:Row)=><li key={r.id}>{r.title} · {r.location}</li>)}</ul></details>
+      </div>}
+      <div className="answer-buttons">
+        <button className="primary small" disabled={(multiple?!selected.length:!answer.trim())||saving}>
+          {saving?'Working…':preview||failed?'Approve and continue':direct?'Answer and continue':'Preview answer'}
+        </button>
+        {failed&&<button type="button" className="text-button" disabled={saving||!answer.trim()} onClick={()=>send(false)}>Retry rewrite</button>}
+      </div>
+    </form>}
     {t.due&&<small className={t.due<Date.now()/1000?'overdue':''}><Clock3 size={13}/> {time(t.due)}</small>}
     <div className="task-actions">{t.kind==='portal'&&<a className="button subtle" href="#applications/portals">Open employer portals</a>}{t.job_id&&openJob&&<button className="text-button" onClick={()=>openJob(t.job_id)}>{t.kind==='review'?'Review job':t.kind==='resume_review'?'Review résumé':'Application details'}</button>}<TaskEmails task={t} openMessage={openMessage}/>
     {t.kind==='browser'&&!question&&!t.manualOnly&&<button className="text-button" onClick={()=>act(()=>api('/jobs/'+t.job_id+'/resume','POST'),'Application queued')}>Retry with agent</button>}

@@ -554,7 +554,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
 
     @app.post('/api/tasks/{tid}/answer')
     async def task_answer(tid:str,body:dict):
-        return workflow.queue_answer(store,tid,body.get('answer',''),body.get('question',''),related=body.get('related',[]))
+        return workflow.queue_answer(store,tid,body.get('answer',''),body.get('question',''),related=body.get('related',[]),
+            preview_token=body.get('preview_token'),approve=body.get('approve',False))
 
     @app.post('/api/tasks/{tid}/clarify')
     async def task_clarify(tid:str,body:dict):
