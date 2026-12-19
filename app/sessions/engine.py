@@ -113,9 +113,12 @@ def dashboard(store):
         json_extract(j.fit,'$.score') score,json_extract(j.fit,'$.summary') summary,
         i.position,i.bonus,i.date_source,i.approved,
         {GROUP_SQL} stage,j.submission_state,
-        EXISTS(SELECT 1 FROM event e WHERE e.job_id=j.id AND e.kind='submitting') attempted
+        EXISTS(SELECT 1 FROM event e WHERE e.job_id=j.id AND e.kind='submitting' AND e.created_at>=?) attempted,
+        (SELECT e.kind FROM event e WHERE e.job_id=j.id AND e.created_at>=?
+         AND e.kind IN ('submitting','submission_prevented','submission_rejected')
+         ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) last_submission
         FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?
-        AND (position IS NOT NULL OR approved=1) ORDER BY position""",(bid,))
+        AND (position IS NOT NULL OR approved=1) ORDER BY position,j.id""",(batch['started'],batch['started'],bid))
     profile=store.get('profile',{})
     for item in items:
         item['pay_band']=compensation.band(item,profile)

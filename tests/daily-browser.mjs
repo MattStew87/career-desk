@@ -87,7 +87,7 @@ try{
  await button('Approve 4 & start').click();
  await expect(card).toContainText('Batch complete',{timeout:35000});
  await expect(card.locator('.overline')).toContainText('Last batch');
- await expect(card.locator('.daily-counts dt')).toHaveText(['Roles approved','Reached Submit','Confirmed','Need attention']);
+ await expect(card.locator('.daily-counts dt')).toHaveText(['Roles approved','Submit attempts','Receipt confirmed','Need attention']);
  await expect(card.locator('.daily-counts dd')).toHaveText(['4','0','0','4']);
  await check('finished');
  const state=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()));
@@ -95,6 +95,12 @@ try{
  expect(state.batch.items.length).toBe(4);
  await card.locator('summary').click();
  await expect(card.locator('.daily-pending button')).toHaveCount(4);
+ await expect(card.locator('.daily-pending .badge')).toHaveText(Array(4).fill('Agent issue'));
+ await expect(card.locator('.daily-pending summary')).toHaveCSS('margin','0px');
+ await check('batch-roles');
+ await card.locator('summary').press('Enter');
+ await expect(card.locator('.daily-pending button').first()).toBeHidden();
+ await card.locator('summary').press('Enter');
  await card.locator('.daily-pending button').first().click();
  await expect(page.getByRole('link',{name:'Last screenshot'})).toHaveAttribute('href','/api/evidence/sample.png');
  await expect(button('Activity')).toHaveCount(0);
@@ -225,6 +231,13 @@ try{
  await expect(card.locator('.daily-counts dd')).toHaveText(['4','2','1','3']);
  await button('Next 40').click();
  await expect(card).toContainText('No qualifying roles found',{timeout:20000});
+ const one={...state.batch,selected:1,blocked:1,items:[{...state.batch.items[0],last_submission:'submission_prevented'}]};
+ await page.route('**/api/state*',route=>route.fulfill({json:{...state,batch:one}}));
+ await page.reload();
+ await expect(card.locator('.daily-pending button')).toHaveCount(1);
+ await expect(card.locator('.daily-pending button')).toContainText('Stopped before sending');
+ await expect(card.locator('.daily-pending summary')).toHaveCount(0);
+ await check('single-role');
  expect(errors).toEqual([]);
  console.log('Daily browser passed',directory);
 } catch(e){console.error(output,directory);throw e}

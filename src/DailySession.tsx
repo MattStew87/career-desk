@@ -1,10 +1,11 @@
 import {pay, type PublishedPay} from './pay';
 import {useState} from 'react';
-import {ArrowRight, Check, ChevronRight, ExternalLink, Pause, Play, ScanSearch, Search} from 'lucide-react';
+import {Check, ChevronRight, List, ExternalLink, Pause, Play, ScanSearch, Search} from 'lucide-react';
 import './daily.css';
 
 type Item = PublishedPay & {
-  pay_band?:string;
+  pay_band?:string; attempted:number; submission_state:string;
+  last_submission:'submitting'|'submission_prevented'|'submission_rejected'|null;
   id:string; title:string; company:string; location:string; score:number; bonus:number;
   summary:string; status:string; date_source:string; date:number; url:string; stage:string;
 };
@@ -37,14 +38,14 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
   if(finished)results.push(...b.items.filter(closed));
   const numbers=searching||review?
     [['Boards checked',b.sources?.checked],['Candidates',b.searched],['Graded',b.graded],['Shortlisted',b.shortlisted]]:
-    [['Roles approved',b.selected],['Reached Submit',b.attempted],['Confirmed',b.confirmed],['Need attention',b.blocked]];
+    [['Roles approved',b.selected],['Submit attempts',b.attempted],['Receipt confirmed',b.confirmed],['Need attention',b.blocked]];
   return <section className="panel overview-panel daily" data-phase={b.state} aria-label="Daily session">
     <div className="daily-head">
       {b.state==='idle'&&<span className="daily-scan"><ScanSearch size={32} aria-hidden/></span>}
       <div className="daily-intro">
         {b.id&&<small className="overline">{finished?'Last batch':'Current batch'} · {batchTime.format(b.started*1000)}</small>}
         <h2 aria-live="polite">{title}</h2>
-        {finished&&b.items.length>0&&<p>Current status of the roles you approved in this batch.</p>}
+        {finished&&b.items.length>0&&<p>Attempts count once per role. A receipt confirms the employer received your application.</p>}
         {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
         {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
         {review&&<p>{b.graded} of {b.searched} roles graded across {b.sources?.checked??0} {b.sources?.checked===1?'board':'boards'}. Flagged roles need separate approval.</p>}
@@ -91,15 +92,31 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
     {single?<div className="daily-pending">
       <BatchRole role={single} openJob={openJob}/>
     </div>:!review&&results.length>0&&<details className="daily-pending">
-      <summary>{finished?'View roles in this batch':'Unfinished in this batch'} ({results.length})</summary>
-      {results.map(j=><BatchRole key={j.id} role={j} openJob={openJob}/>)}
+      <summary>
+        <List size={17} aria-hidden/>
+        {finished?'Roles in this batch':'Unfinished roles'}
+        <span>{results.length}</span>
+        <ChevronRight size={17} aria-hidden/>
+      </summary>
+      <div className="batch-roles">
+        {results.map(j=><BatchRole key={j.id} role={j} openJob={openJob}/>)}
+      </div>
     </details>}
   </section>
 }
 
 function BatchRole({role,openJob}:{role:Item;openJob:Props['openJob']}){
+  const confirmed=['confirmed','confirmed_manual'].includes(role.submission_state);
+  const outcome=confirmed?'Receipt confirmed':
+    role.last_submission==='submission_prevented'?'Stopped before sending':
+    role.last_submission==='submission_rejected'?'Form rejected submission':
+    role.attempted?'Submission attempted':'';
   return <button onClick={()=>openJob(role.id)}>
-    <span>{role.company} · {role.title}</span>
-    <strong>{labels[role.stage]??role.stage} <ArrowRight size={13}/></strong>
+    <span className="batch-identity">
+      <strong>{role.title}</strong>
+      <small>{role.company}{outcome&&<> · {outcome}</>}</small>
+    </span>
+    <span className={'badge '+role.stage}>{labels[role.stage]??role.stage}</span>
+    <ChevronRight size={16} aria-hidden/>
   </button>
 }

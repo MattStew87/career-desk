@@ -19,3 +19,9 @@ short requirement flags to read the original evidence.
 Check the timestamp and counts for the latest batch on Today. Expand the list
 to see each role’s current status. When a review approval starts a separate
 single-role batch, the card should show the role and its status directly.
+
+A submission attempt counts once per approved role from the start of the
+latest batch. An earlier batch, duplicate attempt or a click stopped before
+sending must not inflate it. Only verified receipts count as confirmed.
+Open and close the roles list with Enter. Check both widths and the difference
+between a form rejection and a submission stopped before sending.

@@ -66,6 +66,29 @@ def test_retire_and_reenter_only_when_observed(store):
     assert dashboard(store)['searched']==1
 
 
+def test_batch_attempts_distinguish_retries_blocked_clicks_and_older_runs(store):
+    setup(store)
+    start(store)
+    failed,prevented,resumed=[candidate(store,i) for i in range(3)]
+    tick(store)
+    approve(store,[failed,prevented,resumed])
+    previous=dashboard(store)['started']-1
+    store.event('submitting','Earlier batch',resumed)
+    store.execute("UPDATE event SET created_at=? WHERE job_id=? AND kind='submitting'",(previous,resumed))
+    for _ in range(2):
+        store.event('submitting','Submission started',failed)
+        store.event('submission_rejected','Employer form declined the request',failed)
+    store.event('submission_prevented','No request sent',prevented)
+    store.event('submission_click','Clicked a form button',prevented)
+    store.event('submission_blocked','Stopped by the form',prevented)
+    summary=dashboard(store)
+    assert (summary['selected'],summary['attempted'],summary['confirmed'])==(3,1,0)
+    rows={row['id']:row for row in summary['items']}
+    assert rows[failed]['attempted'] and rows[failed]['last_submission']=='submission_rejected'
+    assert not rows[prevented]['attempted'] and rows[prevented]['last_submission']=='submission_prevented'
+    assert not rows[resumed]['attempted'] and rows[resumed]['last_submission'] is None
+
+
 def test_shortlist_parallel_approval_and_next(store,monkeypatch):
     setup(store)
     start(store)
