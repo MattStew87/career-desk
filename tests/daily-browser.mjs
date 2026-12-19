@@ -86,11 +86,15 @@ try{
  await check('shortlist');
  await button('Approve 4 & start').click();
  await expect(card).toContainText('Batch complete',{timeout:35000});
+ await expect(card.locator('.overline')).toContainText('Last batch');
+ await expect(card.locator('.daily-counts dt')).toHaveText(['Roles approved','Reached Submit','Confirmed','Need attention']);
+ await expect(card.locator('.daily-counts dd')).toHaveText(['4','0','0','4']);
  await check('finished');
  const state=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()));
  expect(state.activity.some(e=>e.kind==='parallel')).toBe(true);
  expect(state.batch.items.length).toBe(4);
  await card.locator('summary').click();
+ await expect(card.locator('.daily-pending button')).toHaveCount(4);
  await card.locator('.daily-pending button').first().click();
  await expect(page.getByRole('link',{name:'Last screenshot'})).toHaveAttribute('href','/api/evidence/sample.png');
  await expect(button('Activity')).toHaveCount(0);
@@ -183,6 +187,7 @@ try{
  await button('Confirmed failed').click();
  await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
+ await expect(card.locator('.daily-counts dd')).toHaveText(['4','2','1','3']);
  await button('Next 40').click();
  await expect(card).toContainText('No qualifying roles found',{timeout:20000});
  expect(errors).toEqual([]);

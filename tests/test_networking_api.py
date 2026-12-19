@@ -100,6 +100,22 @@ def test_outreach_profile_enrichment_is_read_only_and_optional(client):
  assert 'developer tools' in client.get('/api/people/'+pid).json()['drafts'][jid]
  assert s.get('research_browser_mode')=='research'
 
+def test_outreach_excludes_suggested_people_from_profile_evidence(client):
+ s=client.app.state.store
+ jid,_=s.upsert_job({'company':'Example','title':'Data Engineer'})
+ source={'context':'Ada Example · Data Engineer\nExplore Premium profiles\nChris builds mapping tools',
+         'quote':'Chris builds mapping tools'}
+ pid,_=n.add_person(s,{'name':'Ada Example','company':'Example','url':'https://www.linkedin.com/in/ada',
+                       'sources':[source]},job_id=jid)
+ ai=client.app.state.ai
+ ai.decide=AsyncMock(return_value={'interest':'I am curious about your mapping tools.','evidence_quote':source['quote']})
+ result=client.post('/api/people/'+pid+'/draft',json={'job_id':jid}).json()
+ evidence=ai.decide.call_args.args[2]['sources'][0]
+ assert evidence['context']=='Ada Example · Data Engineer' and not evidence['quote']
+ assert 'mapping tools' not in result['text'] and result['notice']
+ assert client.get('/api/people/'+pid).json()['sources'][0]==source
+
+
 def test_outreach_weak_evidence_offers_intro_until_refresh_or_new_sources(client):
  s=client.app.state.store
  jid,_=s.upsert_job({'company':'Example','title':'AI Engineer'})

@@ -21,3 +21,7 @@ Open a contact without a verified topic. Expect an editable general introduction
 and a short explanation. Invalid suggestions must leave existing text intact.
 An unchanged source gets a 24-hour break from automatic retries. Personalize
 rechecks immediately. A source change also permits a fresh attempt.
+
+Give the contact a headline followed by a suggested profile. Only the
+contact’s own work may support a topic. Check that the raw source still
+contains the original page after drafting.
