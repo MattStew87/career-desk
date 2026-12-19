@@ -52,11 +52,11 @@ def test_outreach_is_cached_per_job_context(client):
  s.execute('INSERT INTO job_person(job_id,person_id,reason) VALUES(?,?,?)',(jobs[1],pid,'Relevant to both roles'))
  ai=client.app.state.ai
  s.execute("INSERT INTO outreach_draft VALUES (?,?,?,0)",(pid,jobs[0],'Old pitch'))
- bodies=['Your retrieval work caught my eye. I am curious about quality checks.',
-         'Your infrastructure work caught my eye. I wonder how you handle scale.',
-         'I would love to learn how you test retrieval quality.']
- ai.decide=AsyncMock(side_effect=[{'interest':text,'evidence_quote':'Ada builds retrieval systems'} for text in bodies])
- notes=[f'Hi Ada,\n\n{text}\n\nWould you be open to a short conversation about it?' for text in bodies]
+ bodies=['What do you test when a search gives plausible answers from the wrong document? Do you have 15 minutes to talk about retrieval quality?',
+         'Does your retrieval system slow down with more queries or with longer documents? Could we compare notes for 10 minutes next week?',
+         'What do you do when retrieval tests pass but users keep searching? Would you have 15 minutes to chat?']
+ ai.decide=AsyncMock(side_effect=[{'message':text,'evidence_quote':'Ada builds retrieval systems'} for text in bodies])
+ notes=[f'Hi Ada,\n\n{text}' for text in bodies]
  endpoint='/api/people/'+pid+'/draft'
  for jid,expected in [(jobs[0],notes[0]),(jobs[0],notes[0]),(jobs[1],notes[1])]:
   result=client.post(endpoint,json={'job_id':jid})
@@ -82,19 +82,19 @@ def test_outreach_profile_enrichment_is_read_only_and_optional(client):
  pid,_=n.add_person(s,{'name':'Ada','url':'https://www.linkedin.com/in/ada'},job_id=jid)
  research=client.app.state.worker.research
  research.client.call=AsyncMock(return_value={'url':'https://www.linkedin.com/in/ada','text':'Ada builds developer tools.'})
- client.app.state.ai.decide=AsyncMock(return_value={'interest':'I am curious about your developer tools.','evidence_quote':'Ada builds developer tools.'})
+ client.app.state.ai.decide=AsyncMock(return_value={'message':'What happened when someone first tried your developer tools without help? Would you have 15 minutes to talk?','evidence_quote':'Ada builds developer tools.'})
  assert client.post('/api/people/'+pid+'/draft',json={'job_id':jid}).status_code==200
  research.client.call.assert_awaited_once_with('read',url='https://www.linkedin.com/in/ada')
  assert client.get('/api/people/'+pid).json()['sources'][0]['context']=='Ada builds developer tools.'
  pid2,_=n.add_person(s,{'name':'Grace','url':'https://www.linkedin.com/in/grace'},job_id=jid)
  research.client.call=AsyncMock(side_effect=ResearchUnavailable('Sign in needed'))
  intro=client.post('/api/people/'+pid2+'/draft',json={'job_id':jid}).json()
- assert intro['text'].startswith('Hi Grace,\n\n') and 'No verified work' in intro['notice']
+ assert not intro['text'] and 'No verified work' in intro['notice']
  assert client.post('/api/people/'+pid2+'/draft',json={'job_id':jid}).json()==intro
  assert research.client.call.await_count==1
  assert client.app.state.ai.decide.await_count==1
  for quote,text in [('No source for this work','Your tools sound interesting.'),('Ada builds developer tools.','I applied and need a referral.')]:
-  client.app.state.ai.decide.return_value={'interest':text,'evidence_quote':quote}
+  client.app.state.ai.decide.return_value={'message':text,'evidence_quote':quote}
   result=client.post('/api/people/'+pid+'/draft',json={'job_id':jid,'refresh':True}).json()
   assert result['notice'] and 'developer tools' in result['text'] and 'referral' not in result['text']
  assert 'developer tools' in client.get('/api/people/'+pid).json()['drafts'][jid]
@@ -108,7 +108,7 @@ def test_outreach_excludes_suggested_people_from_profile_evidence(client):
  pid,_=n.add_person(s,{'name':'Ada Example','company':'Example','url':'https://www.linkedin.com/in/ada',
                        'sources':[source]},job_id=jid)
  ai=client.app.state.ai
- ai.decide=AsyncMock(return_value={'interest':'I am curious about your mapping tools.','evidence_quote':source['quote']})
+ ai.decide=AsyncMock(return_value={'message':'I am curious about your mapping tools.','evidence_quote':source['quote']})
  result=client.post('/api/people/'+pid+'/draft',json={'job_id':jid}).json()
  evidence=ai.decide.call_args.args[2]['sources'][0]
  assert evidence['context']=='Ada Example · Data Engineer' and not evidence['quote']
@@ -123,17 +123,17 @@ def test_outreach_weak_evidence_offers_intro_until_refresh_or_new_sources(client
           'sources':[{'quote':'Ada, Engineer at Example'}]}
  pid,_=n.add_person(s,contact,job_id=jid)
  ai=client.app.state.ai
- ai.decide=AsyncMock(return_value={'interest':'Your unrelated work was great.','evidence_quote':'A fabricated quote'})
+ ai.decide=AsyncMock(return_value={'message':'Your unrelated work was great.','evidence_quote':'A fabricated quote'})
  endpoint='/api/people/'+pid+'/draft'
  for refresh,count in [(False,1),(False,1),(True,2)]:
   draft=client.post(endpoint,json={'job_id':jid,'refresh':refresh}).json()
   assert ai.decide.await_count==count
   assert 'match a research source' in draft['notice'] and 'unrelated' not in draft['text']
-  assert 'work at Example' in draft['text'] and 'short conversation' in draft['text']
+  assert not draft['text']
  assert not client.get('/api/people/'+pid).json()['drafts']
  contact['sources']=[{'quote':'Ada builds\n  developer tools.'}]
  n.add_person(s,contact,job_id=jid)
- ai.decide.return_value={'interest':'I am curious about your developer tools.','evidence_quote':'Ada builds developer tools.'}
+ ai.decide.return_value={'message':'What happened when someone first tried your developer tools without help? Would you have 15 minutes to talk?','evidence_quote':'Ada builds developer tools.'}
  verified=client.post(endpoint,json={'job_id':jid}).json()
  assert 'developer tools' in verified['text'] and not verified.get('notice')
  assert ai.decide.await_count==3
@@ -200,3 +200,47 @@ def test_one_alert_can_be_shown_under_multiple_imported_jobs(client):
   s.event('job_alert_import','Imported from alert',jid,{'message_id':'multi-alert','source_url':'https://example.com/'+company})
   assert [m['id'] for m in client.get('/api/jobs/'+jid).json()['messages']]==['multi-alert']
  assert s.one("SELECT job_id FROM message WHERE id='multi-alert'")['job_id'] is None
+
+
+def test_draft_research_is_bounded_and_separate_from_employer_context(client):
+ s=client.app.state.store
+ s.set('research_browser_mode','research')
+ jid,_=s.upsert_job({'company':'Example','title':'Engineer','description':'The company tests a new search engine.'})
+ pid,_=n.add_person(s,{'name':'Ada Example','company':'Example','role':'Engineer','url':'https://example.org/ada',
+                       'sources':[{'quote':'Engineer at Example','context':'Ada Example, Engineer at Example'}]},job_id=jid)
+ links=[{'url':f'https://engineering.example.org/blog/test-{i}'} for i in range(5)]
+ read=AsyncMock(side_effect=[{'links':links},
+    {'url':links[0]['url'],'text':'Another author at Example. '*20},
+    {'url':links[1]['url'],'text':'By Ada Example at Example. We replayed failed queries before a release. '+'Content. '*20}])
+ client.app.state.worker.research.client.call=read
+ ai=client.app.state.ai
+ ai.decide=AsyncMock(return_value={'message':'Did replaying failed queries ever change a release decision? Would you have 15 minutes to compare notes?',
+                                   'evidence_quote':'We replayed failed queries before a release.'})
+ endpoint='/api/people/'+pid+'/draft'
+ response=client.post(endpoint,json={'job_id':jid}).json()
+ assert response['work_url']==links[1]['url'] and read.await_count==3
+ assert 'replaying failed queries' in response['text']
+ context=ai.decide.call_args.args[2]
+ assert context['sources'][0]['kind']=='public_work'
+ assert 'new search engine' in context['employer_context_only']
+ ai.decide.return_value={'message':'Could we discuss your new search engine for 10 minutes?','evidence_quote':'The company tests a new search engine.'}
+ assert client.post(endpoint,json={'job_id':jid,'refresh':True}).json()['text']==response['text']
+ assert read.await_count==3
+ assert len(client.get('/api/people/'+pid).json()['sources'])==2
+ assert not s.rows('SELECT * FROM delivery')
+
+
+def test_weak_message_does_not_trigger_more_searches_or_appear_as_a_draft(client):
+ s=client.app.state.store
+ s.set('research_browser_mode','research')
+ jid,_=s.upsert_job({'company':'Example','title':'Engineer'})
+ pid,_=n.add_person(s,{'name':'Ada Example','company':'Example','url':'https://example.org/ada',
+                       'sources':[{'context':'Ada Example builds search tools'}]},job_id=jid)
+ read=AsyncMock(return_value={'links':[]})
+ client.app.state.worker.research.client.call=read
+ client.app.state.ai.decide=AsyncMock(return_value={'message':'Your work caught my eye. Could we talk for 15 minutes?',
+                                                      'evidence_quote':'Ada Example builds search tools'})
+ for _ in range(2):
+  response=client.post('/api/people/'+pid+'/draft',json={'job_id':jid,'refresh':True}).json()
+  assert not response['text'] and response['notice']
+ assert read.await_count==1

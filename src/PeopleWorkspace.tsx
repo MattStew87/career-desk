@@ -5,6 +5,7 @@ const labels:Record<string,string>={to_contact:'To contact',contacted:'Contacted
 
 function OutreachDraft({person,jobId,api,act}:any){
  const [text,setText]=useState(person.drafts?.[jobId]||''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [workUrl,setWorkUrl]=useState(person.sources.find((s:any)=>s.kind==='public_work')?.url);
  const [notice,setNotice]=useState(''),[intro,setIntro]=useState(false);
  const alive=useRef(true);
  async function generate(refresh=false){
@@ -12,6 +13,7 @@ function OutreachDraft({person,jobId,api,act}:any){
   try{
    const result=await api('/people/'+person.id+'/draft','POST',{job_id:jobId,refresh});
    if(!alive.current)return;
+   if(result.work_url)setWorkUrl(result.work_url);
    if(!result.notice||!text){
     setText(result.text);
     setIntro(Boolean(result.notice));
@@ -23,8 +25,8 @@ function OutreachDraft({person,jobId,api,act}:any){
  }
  useEffect(()=>{alive.current=true;if(!text)generate();return()=>{alive.current=false}},[]);
  return <section className="outreach-draft" aria-label="Suggested outreach">
-  <div className="outreach-heading"><h3>Conversation starter</h3><span>{intro?'General introduction':'Draft only'}</span></div>
-  {busy&&!text?<div className="outreach-loading" role="status"><LoaderCircle size={17} className="spin"/> Preparing a personal draft…</div>:<textarea aria-label="Message draft" rows={6} readOnly={busy} value={text} placeholder="Your draft will appear here." onChange={e=>setText(e.target.value)}/>}
+  <div className="outreach-heading"><h3>Conversation starter</h3>{workUrl?<a href={workUrl} target="_blank" rel="noreferrer">Work source <ArrowUpRight size={13}/></a>:<span>{intro?'Needs context':'Draft only'}</span>}</div>
+  {busy&&!text?<div className="outreach-loading" role="status"><LoaderCircle size={17} className="spin"/> Checking sources and drafting…</div>:<textarea aria-label="Message draft" rows={6} readOnly={busy} value={text} placeholder="Write a note or try a new draft." onChange={e=>setText(e.target.value)}/>}
   {notice&&<small role="status" className="draft-notice">{notice}</small>}
   {error&&<p role="alert" className="inline-error">{error}</p>}
   <div className="outreach-actions"><button className="primary small" disabled={!text||busy} onClick={()=>act(()=>navigator.clipboard.writeText(text).then(()=>({ok:true})),'Copied. Ready for you to send.')}><Copy size={15}/> Copy message</button><button className="text-button" disabled={busy} onClick={()=>generate(true)}><RefreshCw size={14} className={busy?'spin':''}/>{busy?'Writing…':intro?'Personalize':text?'Rewrite':'Try again'}</button></div>

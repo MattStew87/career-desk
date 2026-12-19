@@ -17,11 +17,21 @@ Check the LinkedIn and Indeed controls in Settings → Connections and Networkin
 Verify that unavailable access remains visible on People. Use fixture accounts
 only. The directory fills the available width until a contact opens.
 
-Open a contact without a verified topic. Expect an editable general introduction
-and a short explanation. Invalid suggestions must leave existing text intact.
+Open a contact without a verified topic. Expect a short explanation and a blank editable note when no source supports a useful question. Invalid suggestions must leave existing text intact.
 An unchanged source gets a 24-hour break from automatic retries. Personalize
 rechecks immediately. A source change also permits a fresh attempt.
 
 Give the contact a headline followed by a suggested profile. Only the
 contact’s own work may support a topic. Check that the raw source still
 contains the original page after drafting.
+
+Check that a contact and employer search reads at most two article pages
+per week and keeps the work source available on the contact. A verified
+quote must come from the contact or their work, never the job description.
+Test that an off-topic result cannot overwrite a previous draft.
+
+The outreach guidance follows [Brown's meeting examples](https://masterscareers.brown.edu/blog/2026/04/16/networking-what-to-say-when-asking-for-an-informational-interview/)
+and [Berkeley's advice on referrals](https://www.career.berkeley.edu/prepare-for-success/networking/asking-for-a-job-referral/).
+Lead with a decision or detail the recipient recognizes, ask a question
+they could answer from experience, and suggest a brief call. Leave referral
+requests for the user after a conversation.

@@ -34,8 +34,11 @@ for i in range(35):n.add_person(s,{'name':'List Contact '+str(i),'role':'Enginee
 n.hold_for_contact(s,other)
 async def decide(purpose,*args,**kwargs):
  assert purpose=='networking_draft'
- return {'interest':'Your work integrating AI into the product caught my eye. I’m curious how your team decides which tasks benefit from automation.', 'evidence_quote':'Leads AI integration work'}
+ return {'message':'Where do you draw the line between offering a suggestion and letting the AI take action? Could we talk about that for 15 minutes next week?', 'evidence_quote':'Leads AI integration work'}
 app.state.ai.decide=decide
+async def read_fixture(*args,**kwargs):
+ return {'links':[], 'text':'', 'url':kwargs['url']}
+app.state.worker.research.client.call=read_fixture
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{cwd:root,stdio:['ignore','ignore','pipe']});
 let err='';server.stderr.on('data',b=>err+=b);
@@ -96,7 +99,7 @@ try{
  await contactPanel.getByText('Research sources',{exact:true}).click();
  await page.getByLabel('Conversation status',{exact:true}).last().selectOption('referral');
  await expect(page.getByText('Notes & referral',{exact:true})).toHaveCount(0);
- await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+15 minutes next week\?/);
  await page.getByRole('button',{name:'Example Company · AI Engineer',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Networking hold'})).toBeVisible();
  await expect(page.locator('.networking-job')).toContainText('Priority 1');
@@ -107,11 +110,11 @@ try{
  await expect(page.locator('.people-job-focus')).toContainText('Example Company · AI Engineer');
  await expect(page.getByRole('region',{name:'People list'}).getByRole('button')).toHaveCount(1);
  await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
- await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+15 minutes next week\?/);
  await page.reload();
  await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
  await expect(page.getByLabel('Conversation status',{exact:true})).toHaveValue('referral');
- await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+short conversation about it\?/);
+ await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+15 minutes next week\?/);
  await page.screenshot({path:path.join(directory,'contact-desktop.png'),fullPage:true});
  await page.setViewportSize({width:390,height:844});
  await page.screenshot({path:path.join(directory,'contact-mobile.png'),fullPage:true});
@@ -132,8 +135,8 @@ try{
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:/Other Contact/}).click();
- await expect(page.getByText('General introduction',{exact:true})).toBeVisible();
- await expect(page.getByLabel('Message draft')).toHaveValue(/work at Other Company/);
+ await expect(page.getByText('Needs context',{exact:true})).toBeVisible();
+ await expect(page.getByLabel('Message draft')).toHaveValue('');
  await expect(page.getByLabel('Message draft')).not.toHaveValue(/AI into the product/);
  await page.getByLabel('Message draft').fill('My own introduction');
  await page.getByRole('button',{name:'Personalize',exact:true}).click();
