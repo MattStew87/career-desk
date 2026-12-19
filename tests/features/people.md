@@ -37,3 +37,9 @@ and [Berkeley's advice on referrals](https://www.career.berkeley.edu/prepare-for
 Lead with a decision or detail the recipient recognizes, ask a question
 they could answer from experience, and suggest a brief call. Leave referral
 requests for the user after a conversation.
+
+In a finished daily batch, open an approved job on hold. Release networking
+hold should be available while Resume this application stays hidden. Release
+the hold and verify Resume appears without starting a batch. The daily-session
+tests also try two stale resume requests against both standard and referral
+holds. Neither may create a batch. Only a separate Resume starts work.

@@ -26,3 +26,6 @@ latest batch. An earlier batch, duplicate attempt or a click stopped before
 sending must not inflate it. Only verified receipts count as confirmed.
 Open and close the roles list with Enter. Check both widths and the difference
 between a form rejection and a submission stopped before sending.
+
+For a previously approved role on hold, follow the [release check](people.md).
+The hold must prevent an empty batch even if another tab still offers Resume.
