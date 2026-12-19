@@ -2,8 +2,6 @@
 import math
 import re
 
-from .profile import Profile
-
 
 EXCLUDED = 'Maximum base pay is below your minimum'
 SELECTIVE = 'Maximum base pay is below your preferred minimum'
@@ -35,11 +33,15 @@ def band(job, profile):
     if not bounds or bounds[1] is None:
         return 'undisclosed'
     top = bounds[1]
-    for field, label in (('salary_min', 'below_minimum'), ('salary_preferred_min', 'selective'),
-                         ('salary_target_low', 'acceptable')):
-        if top < profile.get(field, Profile.model_fields[field].default):
+    for field, label in (('salary_min', 'below_minimum'), ('salary_preferred_min', 'selective')):
+        if top < profile.get(field, 0):
             return label
-    return 'target' if top <= profile.get('salary_target_high', Profile.model_fields['salary_target_high'].default) else 'above_target'
+    low, high = profile.get('salary_target_low', 0), profile.get('salary_target_high', 0)
+    if not 0 < low <= high:
+        return 'unconfigured'
+    if top < low:
+        return 'acceptable'
+    return 'target' if top <= high else 'above_target'
 
 
 def published(job, result):
@@ -58,16 +60,18 @@ def published(job, result):
 
 def desired(job, profile):
     bounds = annual(job)
-    if not bounds:
+    if not bounds or not profile.salary_default:
         return None
     low, high = bounds
     number = max(profile.salary_default, math.ceil(low or 0))
     if high:
         number = min(number, math.floor(high))
-    return number if not low or number >= low else None
+    return number if number > 0 and number >= (low or 0) else None
 
 
 def statement(profile):
+    if not 0 < profile.salary_target_low <= profile.salary_target_high:
+        return None
     return (f'I’m targeting an annual base salary of ${profile.salary_target_low:,}–${profile.salary_target_high:,}, '
             'depending on the scope of the role, benefits and overall compensation.')
 
@@ -81,9 +85,7 @@ def form_answer(question, job, profile, *, numeric=False):
         return None
     if not re.search(r'\b(expect\w*|desired|target\w*|seeking|looking for|requirement\w*)\b', question, re.I):
         return None
-    number = desired(job, profile)
-    if number is None:
-        return None
     if numeric or re.search(r'\b(single (number|amount|figure)|one (number|amount|figure)|numbers? only|numeric\w*|digits? only)\b', question, re.I):
-        return str(number)
-    return statement(profile)
+        number = desired(job, profile)
+        return str(number) if number is not None else None
+    return statement(profile) if annual(job) else None

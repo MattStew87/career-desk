@@ -35,7 +35,7 @@ def test_new_builder_titles_reach_responsibility_evaluation(title):
     ('Data Engineer', {'location': 'Boston, Hybrid'}), ('Data Analyst', {}),
 ])
 def test_expansion_keeps_existing_scope_and_level_gates(title, fields):
-    assert matching.hard_exclusion(job(title, **fields), Profile().model_dump())
+    assert matching.hard_exclusion(job(title, **fields), Profile(country='United States').model_dump())
 
 
 def test_blockchain_data_roles_can_be_generic_titles():

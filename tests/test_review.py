@@ -28,7 +28,7 @@ from test_core import client, store
     ('Backend Engineer (UK)','Remote'),('Software Engineer','Remote EMEA'),
 ])
 def test_free_filters_exclude_obvious_mismatches(title,location):
-    assert matching.hard_exclusion({'title':title,'location':location,'company':'Example'},Profile().model_dump())
+    assert matching.hard_exclusion({'title':title,'location':location,'company':'Example'},Profile(country='United States').model_dump())
 
 
 @pytest.mark.parametrize('title,location',[
@@ -42,7 +42,7 @@ def test_free_filters_exclude_obvious_mismatches(title,location):
     ('Data Engineer','Remote US'), ('Data Pipeline Engineer','Remote US'),
 ])
 def test_free_filters_preserve_plausible_roles(title,location):
-    assert not matching.hard_exclusion({'title':title,'location':location,'company':'Example'},Profile().model_dump())
+    assert not matching.hard_exclusion({'title':title,'location':location,'company':'Example'},Profile(country='United States').model_dump())
     assert discovery.title_candidate(title)
 
 

@@ -56,7 +56,7 @@ def test_job_title_retrieval_keeps_employer_headers_and_excludes_project_titles(
 @pytest.mark.asyncio
 async def test_scoring_reuses_saved_facts_and_volume_mode_keeps_real_constraints(store):
     fact(store,'Can you attend international company events?','Yes, travel is acceptable.')
-    store.set('profile',Profile(volume_mode=True,apply_with_missing_terms=True,auto_submit=True).model_dump())
+    store.set('profile',Profile(volume_mode=True,apply_with_missing_terms=True,auto_submit=True,salary_preferred_min=95000).model_dump())
     store.set('preferences',Preferences(paused=False,min_score=60).model_dump())
     for delta,expected in [({'score':68,'decision':'review'},'matched'),({'remote':'no'},'skipped'),({'eligible_location':'unclear'},'review'),({'salary_max':90000},'review')]:
         store.execute('DELETE FROM result_cache')  # This fixture changes the supplied evaluator result.

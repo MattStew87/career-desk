@@ -65,16 +65,22 @@ def test_role_family_precedes_location_for_eligible_jobs():
  ('Toronto Hybrid, Remote in US',True),('Dublin, OH · Remote',True),
 ])
 def test_discovery_scope(location,keep):
- profile=Profile(nonremote_locations=list(location_policy.CITIES)).model_dump()
+ profile=Profile(country='United States',nonremote_locations=list(location_policy.CITIES)).model_dump()
  job=dict(title='Data Engineer',company='Example',location=location,description='')
  assert bool(matching.hard_exclusion(job,profile))!=keep
  assert bool(location_policy.blocker(job,profile))!=keep
 
 
+def test_country_filter_requires_known_home():
+ job=dict(title='Data Engineer',location='Remote Canada')
+ assert not location_policy.blocker(job,{})
+ assert not location_policy.blocker(job,Profile().model_dump())
+
+
 @pytest.mark.asyncio
 async def test_research_location_before_import(store,monkeypatch):
  from app import discovery,job_import
- store.set('profile',Profile().model_dump())
+ store.set('profile',Profile(country='United States').model_dump())
  url='https://example.org/jobs/123'
  monkeypatch.setattr(discovery,'import_url',AsyncMock(return_value=dict(title='AI Engineer',company='Example',location='Toronto',url=url)))
  assert await job_import.import_posting(store,None,dict(url=url,source='research')) is None

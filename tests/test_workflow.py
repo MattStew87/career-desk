@@ -36,7 +36,7 @@ def fit_result(**changes):
     (True,{'decision':'review','summary':'Essential candidate qualification is unconfirmed'},'review'),
 ])
 async def test_missing_terms_policy_preserves_real_gates(store,allowed,changes,expected):
-    store.set('profile',Profile(apply_with_missing_terms=allowed,auto_submit=True).model_dump())
+    store.set('profile',Profile(apply_with_missing_terms=allowed,auto_submit=True,salary_preferred_min=95000).model_dump())
     store.set('preferences',{'paused':False,'min_score':75})
     jid,_=store.upsert_job({'title':'Backend Engineer','company':'Example','status':'review'})
     tid=store.task('review','Review this match','Old reason',jid)
@@ -51,6 +51,16 @@ async def test_missing_terms_policy_preserves_real_gates(store,allowed,changes,e
     task=store.one('SELECT * FROM task WHERE id=?',(tid,))
     assert task['state']==('open' if expected=='review' else 'done')
     if expected=='review': assert task['body']==job['fit']['summary']
+
+
+def test_profile_distinguishes_missing_eligibility_from_explicit_answers(client):
+    profile=client.get('/api/state').json()['profile']
+    assert all(profile[k]=='' for k in ('city','region','country','salary_statement'))
+    assert all(profile[k] is None for k in ('citizen','authorized_us','needs_sponsorship'))
+    profile.update(city='Salem',region='Oregon',country='United States',
+                   citizen=False,authorized_us=True,needs_sponsorship=False)
+    assert client.put('/api/profile',json=profile).status_code==200
+    assert client.get('/api/state').json()['profile']==profile
 
 
 def test_missing_terms_setting_survives_profile_save(client):

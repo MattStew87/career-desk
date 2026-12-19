@@ -11,12 +11,12 @@ class Profile(BaseModel):
     email: str = ''
     primary_email: str = ''
     phone: str = ''
-    city: str = 'Boston'
-    region: str = 'Massachusetts'
-    country: str = 'United States'
-    citizen: bool = True
-    authorized_us: bool = True
-    needs_sponsorship: bool = False
+    city: str = ''
+    region: str = ''
+    country: str = ''
+    citizen: bool | None = None
+    authorized_us: bool | None = None
+    needs_sponsorship: bool | None = None
     linkedin: str = ''
     github: str = ''
     portfolio: str = ''
@@ -25,10 +25,10 @@ class Profile(BaseModel):
     nonremote_locations: list[str] = Field(default_factory=list)
     employment: str = 'Full-time employee with benefits'
     salary_min: int = Field(0, ge=0, le=1000000)
-    salary_preferred_min: int = Field(100000, ge=0, le=1000000)
-    salary_target_low: int = Field(120000, ge=0, le=1000000)
-    salary_target_high: int = Field(140000, ge=0, le=1000000)
-    salary_default: int = Field(130000, ge=0, le=1000000)
+    salary_preferred_min: int = Field(0, ge=0, le=1000000)
+    salary_target_low: int = Field(0, ge=0, le=1000000)
+    salary_target_high: int = Field(0, ge=0, le=1000000)
+    salary_default: int = Field(0, ge=0, le=1000000)
     earliest_hour: int = Field(8, ge=0, le=23)
     latest_hour: int = Field(18, ge=1, le=24)
     hours_confirmed: bool = False
@@ -42,7 +42,7 @@ class Profile(BaseModel):
     exclusions: str = EXCLUSIONS
     review_roles: str = ROLE_GUIDANCE
     employer_exclusions: str = ''
-    salary_statement: str = 'I’m targeting a base salary around $120,000–$140,000, depending on the role’s scope, benefits, and overall compensation. I’m open to discussing the budgeted range.'
+    salary_statement: str = ''
     demographic_policy: str = 'Prefer not to disclose'
     cover_letters: bool = True
     auto_submit: bool = False

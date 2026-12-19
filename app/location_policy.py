@@ -42,11 +42,11 @@ def blocker(job,profile,question='',form=''):
         other_scope=r'\b(?:emea|apac|latam|europe|eu|uk|united kingdom|canada|romania|sweden|italy|india|australia|new zealand|singapore|japan|germany|france|poland|portugal|spain|ireland|bulgaria|netherlands|brazil|mexico|costa rica|south korea|south africa)\b'
         title_scope=re.search(r'(?:\(| - )(UK|EU|EMEA|APAC|Canada|India|Australia)\)?\s*$',title,re.I)
         scope=location+(' '+title_scope[1] if title_scope else '')
-        if profile.get('country','United States')=='United States' and re.search(other_scope,scope,re.I) and not re.search(us_scope,scope,re.I):
+        if profile.get('country')=='United States' and re.search(other_scope,scope,re.I) and not re.search(us_scope,scope,re.I):
             return 'The listed hiring locations are outside the United States.'
         # Only match unambiguous single-market labels. Never reject a mixed
         # location list solely because one option is outside the US.
-        if profile.get('country','United States')=='United States' and re.fullmatch(
+        if profile.get('country')=='United States' and re.fullmatch(
                 r'(?:(?:remote|hybrid|on[- ]?site)\W+)?(?:toronto|bucharest|bengaluru|bangalore|milan|stockholm|sydney|london|dublin|barcelona|hyderabad|mumbai|vancouver,? bc|montreal|new delhi)(?:,? karnataka)?(?:\W+(?:remote|hybrid|on[- ]?site)\W*)?',
                 location.strip(),re.I):
             return 'The only hiring location is outside the United States.'
