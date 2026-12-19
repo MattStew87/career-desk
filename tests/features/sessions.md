@@ -16,17 +16,22 @@ approval can require a new review. The Review list highlights a whole row,
 including its checkbox, and omits explanations. Open a role and expand its
 short requirement flags to read the original evidence.
 
-Check the timestamp on Today. Active work shows progress counts. A finished
-batch hides the count strip and the number beside the disclosure. Expand
-the list to see each role’s current status. An active batch groups unfinished
-roles. A finished single-role batch shows its result directly. The daily
-fixture simulates that final state. Review tests exercise live approvals.
+Check the timestamp on Today and progress counts during active work.
+When a batch finishes, check that the attention count includes every role
+needing an answer, form review, decision, networking follow-up or resumption.
+Show the first two directly. Click an action and confirm the right application
+opens. Report a manual submission, verify the awaiting count and confirm a
+receipt. Check that the role drops from attention and the confirmed count rises.
+
+Open All roles with Enter. Page forward and back on desktop and phone, including
+a partial last page. Return to the recap without starting a session. The daily
+fixture also checks a batch with no outstanding actions, a single direct result
+and an empty search. Check both widths.
 
 A submission attempt counts once per approved role from the start of the
 latest batch. An earlier batch, duplicate attempt or a click stopped before
 sending must not inflate it. Only verified receipts count as confirmed.
-Open and close the roles list with Enter. Check both widths and the difference
-between a form rejection and a submission stopped before sending.
+Distinguish a form rejection from a submission stopped before sending.
 
 For a previously approved role on hold, follow the [release check](people.md).
 The hold must prevent an empty batch even if another tab still offers Resume.

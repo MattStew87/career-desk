@@ -1,6 +1,6 @@
 import {pay, type PublishedPay} from './pay';
 import {useState} from 'react';
-import {Check, ChevronRight, List, ExternalLink, Pause, Play, ScanSearch, Search} from 'lucide-react';
+import {Check, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Clock, List, ExternalLink, Pause, Play, ScanSearch, Search, Users, FileText} from 'lucide-react';
 import './daily.css';
 
 type Item = PublishedPay & {
@@ -32,10 +32,11 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
     applying:'Processing your applications',finished:b.reason
   })[b.state];
   const finished=b.state==='finished';
-  const single=finished&&b.items.length===1?b.items[0]:null;
+  const [page,setPage]=useState<number|null>(null);
+  const allRoles=finished&&page!==null;
   const closed=(j:Item)=>['skipped','applied','rejected','withdrawn'].includes(j.stage);
   const results=b.items.filter(j=>!closed(j));
-  if(finished)results.push(...b.items.filter(closed));
+
   const numbers=searching||review?
     [['Boards checked',b.sources?.checked],['Candidates',b.searched],['Graded',b.graded],['Shortlisted',b.shortlisted]]:
     [['Roles approved',b.selected],['Submit attempts',b.attempted],['Receipt confirmed',b.confirmed],['Need attention',b.blocked]];
@@ -44,7 +45,7 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
       {b.state==='idle'&&<span className="daily-scan"><ScanSearch size={32} aria-hidden/></span>}
       <div className="daily-intro">
         {b.id&&<small className="overline">{finished?'Last batch':'Current batch'} · {batchTime.format(b.started*1000)}</small>}
-        <h2 aria-live="polite">{title}</h2>
+        <h2 aria-live="polite">{allRoles?'Batch roles':title}</h2>
         {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
         {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
         {review&&<p>{b.graded} of {b.searched} roles graded across {b.sources?.checked??0} {b.sources?.checked===1?'board':'boards'}. Flagged roles need separate approval.</p>}
@@ -56,7 +57,8 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
         {(review||(active&&paused))&&<button disabled={busy} className="text-button" onClick={()=>{
           if(window.confirm('End this batch? Your history and unfinished applications will be saved.'))run('finish')
         }}>End batch</button>}
-        {!active&&!review&&<button className="primary" disabled={busy} onClick={()=>run('start')}>
+        {allRoles?<button className="text-button" onClick={()=>setPage(null)}><ChevronLeft size={15} aria-hidden/>Back to recap</button>:
+          !active&&!review&&<button className="primary" disabled={busy} onClick={()=>run('start')}>
           {b.today?<Search size={16}/>:<Play size={16}/>}{b.today?'Next 40':'Start session'}</button>}
       </div>
     </div>
@@ -88,13 +90,12 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
         </details>
       </li>)}</ol>
     </>}
-    {single?<div className="daily-pending">
-      <BatchRole role={single} openJob={openJob}/>
-    </div>:!review&&results.length>0&&<details className="daily-pending">
+    {finished&&b.items.length>1&&<Recap batch={b} openJob={openJob} page={page} setPage={setPage}/>}
+    {finished&&b.items.length===1&&<div className="daily-pending"><BatchRole role={b.items[0]} openJob={openJob}/></div>}
+    {active&&results.length>0&&<details className="daily-pending">
       <summary>
         <List size={17} aria-hidden/>
-        {finished?'Roles in this batch':'Unfinished roles'}
-        {!finished&&<span>{results.length}</span>}
+        Unfinished roles <span>{results.length}</span>
         <ChevronRight size={17} aria-hidden/>
       </summary>
       <div className="batch-roles">
@@ -118,4 +119,49 @@ function BatchRole({role,openJob}:{role:Item;openJob:Props['openJob']}){
     <span className={'badge '+role.stage}>{labels[role.stage]??role.stage}</span>
     <ChevronRight size={16} aria-hidden/>
   </button>
+}
+
+
+const actions:Record<string,string>={
+  needs_input:'Answer',agent_issue:'Review form',review:'Review',networking_hold:'View contacts',
+  networking_saic:'View referral',ready:'View role'
+};
+const icons:Record<string,typeof Check>={
+  needs_input:CircleHelp,agent_issue:CircleAlert,applied:Check,unconfirmed:Clock,
+  networking_hold:Users,networking_saic:Users
+};
+const pageSize=4;
+
+function Recap({batch,openJob,page,setPage}:Pick<Props,'batch'|'openJob'>&{page:number|null;setPage:(page:number)=>void}){
+  const {items,confirmed}=batch;
+  const attention=items.filter(j=>actions[j.stage]);
+  const pending=items.filter(j=>j.stage==='unconfirmed').length;
+  const start=(page??0)*pageSize;
+  const roles=page===null?attention.slice(0,2):
+    [...attention,...items.filter(j=>!actions[j.stage])].slice(start,start+pageSize);
+  const end=start+roles.length;
+  return <div className="batch-recap">
+    {page===null&&<div className="batch-attention" aria-live="polite">
+      {attention.length===0?'No action needed':attention.length===1?'1 needs your attention':attention.length+' need your attention'}
+    </div>}
+    {roles.map(j=>{
+      const Icon=icons[j.stage]??FileText;
+      return <button key={j.id} className="batch-row" data-stage={j.stage} onClick={()=>openJob(j.id)}>
+        <span className="batch-icon"><Icon size={18} aria-hidden/></span>
+        <span className="batch-identity"><strong>{j.title}</strong><small>{j.company}</small></span>
+        <span className="batch-tag">{page===null?actions[j.stage]:labels[j.stage]??j.stage}</span>
+        <ChevronRight size={16} aria-hidden/>
+      </button>
+    })}
+    <div className="batch-footer">
+      {page===null?<><small>{confirmed} confirmed · {pending} awaiting receipt</small>
+        <button className="text-button" onClick={()=>setPage(0)}>All {items.length} roles<ChevronRight size={15} aria-hidden/></button>
+      </>:<><small aria-live="polite">{roles.length===1?end:(start+1)+'–'+end} of {items.length}</small>
+        {items.length>pageSize&&<>
+          <button className="text-button" disabled={page===0} onClick={()=>setPage(page-1)}><ChevronLeft size={15} aria-hidden/>Previous</button>
+          <button className="text-button" disabled={end>=items.length} onClick={()=>setPage(page+1)}>Next<ChevronRight size={15} aria-hidden/></button>
+        </>}
+      </>}
+    </div>
+  </div>
 }

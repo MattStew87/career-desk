@@ -90,20 +90,21 @@ try{
  await expect(card).toContainText('Batch complete',{timeout:35000});
  await expect(card.locator('.overline')).toContainText('Last batch');
  await expect(card.locator('.daily-counts')).toHaveCount(0);
- await expect(card.locator('.daily-pending summary')).toHaveText('Roles in this batch');
+ const rows=card.locator('.batch-row');
+ await expect(card).toContainText('4 need your attention');
+ await expect(rows).toHaveCount(2);
+ await expect(rows.first()).toContainText('Review form');
  await check('finished');
  const state=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()));
  expect(state.activity.some(e=>e.kind==='parallel')).toBe(true);
  expect(state.batch.items.length).toBe(4);
- await card.locator('summary').click();
- await expect(card.locator('.daily-pending button')).toHaveCount(4);
- await expect(card.locator('.daily-pending .badge')).toHaveText(Array(4).fill('Agent issue'));
- await expect(card.locator('.daily-pending summary')).toHaveCSS('margin','0px');
+ await button('All 4 roles').press('Enter');
+ await expect(rows).toHaveCount(4);
+ await expect(rows.locator('.batch-tag')).toHaveText(Array(4).fill('Agent issue'));
  await check('batch-roles');
- await card.locator('summary').press('Enter');
- await expect(card.locator('.daily-pending button').first()).toBeHidden();
- await card.locator('summary').press('Enter');
- await card.locator('.daily-pending button').first().click();
+ await button('Back to recap').press('Enter');
+ await expect(rows).toHaveCount(2);
+ await rows.first().click();
  await expect(page.getByRole('link',{name:'Last screenshot'})).toHaveAttribute('href','/api/evidence/sample.png');
  const screenshot=page.waitForEvent('popup');
  await page.getByRole('link',{name:'Last screenshot'}).click();
@@ -214,6 +215,7 @@ try{
    probe.remove();
    return getComputedStyle(el).backgroundColor===expected;
  })).toBe(true);
+ await expect(card).toContainText('1 awaiting receipt');
  await capture('pending');
  await disclosure.click();
  await expect(recorded.getByText('Platform',{exact:true})).toBeVisible();
@@ -238,7 +240,9 @@ try{
  expect(outcomes).toEqual(['received']);
  await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
- await card.locator('.daily-pending button').first().click();
+ await expect(card).toContainText('3 need your attention');
+ await expect(card).toContainText('1 confirmed');
+ await rows.first().click();
  await button('I submitted this myself').click();
  await page.getByText('Record outcome',{exact:true}).click();
  await evidence.fill('The employer explicitly said the application failed.');
@@ -254,12 +258,45 @@ try{
  await button('Next 40').click();
  await expect(card).toContainText('No qualifying roles found',{timeout:20000});
  const one={...state.batch,selected:1,blocked:1,items:[{...state.batch.items[0],last_submission:'submission_prevented'}]};
- await page.route('**/api/state*',route=>route.fulfill({json:{...state,batch:one}}));
+ let batch=one;
+ await page.route('**/api/state*',route=>route.fulfill({json:{...state,batch}}));
  await page.reload();
  await expect(card.locator('.daily-pending button')).toHaveCount(1);
  await expect(card.locator('.daily-pending button')).toContainText('Stopped before sending');
  await expect(card.locator('.daily-pending summary')).toHaveCount(0);
  await check('single-role');
+ const stages=['needs_input','agent_issue','unconfirmed','applied','networking_hold','review','applied','ready','skipped'];
+ batch={...state.batch,confirmed:2,selected:stages.length,items:stages.map((stage,i)=>({
+   ...one.items[0],stage,id:String(i),title:'Engineer '+i,company:'Employer '+i,last_submission:null,
+   submission_state:stage==='applied'?'confirmed':stage==='unconfirmed'?'pending':'none'
+ }))};
+ await page.reload();
+ await expect(card).toContainText('5 need your attention');
+ await expect(rows.locator('.batch-tag')).toHaveText(['Answer','Review form']);
+ await expect(card).toContainText('2 confirmed · 1 awaiting receipt');
+ await check('next-actions');
+ for(const width of [390,1440]){
+   await page.setViewportSize({width,height:760});
+   await button('All 9 roles').click();
+   await expect(card).toContainText('1–4 of 9');
+   await expect(rows.locator('.batch-tag')).toHaveText(['Needs answer','Agent issue','Networking','Review']);
+   await button('Next').click();
+   await expect(card).toContainText('5–8 of 9');
+   await button('Next').click();
+   await expect(rows).toHaveCount(1);
+   await expect(card).toContainText('9 of 9');
+   await expect(button('Next')).toBeDisabled();
+   await button('Previous').click();
+   await expect(card).toContainText('5–8 of 9');
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+   await button('Back to recap').click();
+   await expect(button('Next 40')).toBeVisible();
+ }
+ batch={...batch,items:batch.items.filter(j=>['applied','unconfirmed'].includes(j.stage))};
+ await page.reload();
+ await expect(card).toContainText('No action needed');
+ await expect(card).toContainText('2 confirmed · 1 awaiting receipt');
+ await expect(rows).toHaveCount(0);
  expect(errors).toEqual([]);
  console.log('Daily browser passed',directory);
 } catch(e){console.error(output,directory);throw e}

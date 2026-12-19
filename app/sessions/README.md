@@ -36,4 +36,10 @@ Use `POST /api/jobs/{id}/reported` only for a manual outcome. Pending reports
 stay unconfirmed. A confirmed report requires independent evidence. The
 existing reconciliation endpoint handles a later receipt.
 
+Today builds the finished recap from the latest approved roles and their current
+workflow stages. It previews two actions. All roles puts outstanding actions
+first, four per page. Unconfirmed submissions stay in the receipt summary.
+Only a confirmed submission state counts toward the confirmed total. Opening a
+row goes to the existing application details without resuming the application.
+
 Run the [daily checks](../../tests/features/sessions.md) before rollout.
