@@ -369,8 +369,8 @@ class BrowserRunner:
             finally: await element.press('Escape')
         return choices if choices['options'] else {}
 
-    async def wait_for_user(self,job_id,title,body,question='',choices=None):
-        self.store.update_job(job_id,status='needs_you')
+    async def wait_for_user(self,job_id,title,body,question='',choices=None,*,already_blocked=False):
+        if not already_blocked:self.store.update_job(job_id,status='needs_you')
         intervention='question' if question else 'verification' if re.search(r'verification|captcha|sign.in|login',title+' '+body,re.I) else 'retry'
         details={'question':question,'intervention':intervention,**(choices or {})}
         tid=self.store.task('browser',title,body,job_id,details=details,priority=2)
@@ -427,11 +427,9 @@ class BrowserRunner:
         await self.save(job_id,'complete')
         return True
 
-    async def submission_evidence(self,job_id,stage,*,error='',responses=None,request_count=None,writes=None):
+    async def submission_evidence(self,job_id,stage,*,error='',responses=None,requests=None,writes=None):
         """Persist text evidence even if the browser is later closed or restarted."""
         details={'stage':stage,'error':error[:400],'responses':responses or [],'checked_at':now()}
-        if request_count is not None: details['network_request_count']=request_count
-        if writes is not None: details['write_requests']=writes
         try:
             observation=await self.observe(job_id)
             details.update(url=observation['url'],page_text=observation['text'][-7000:])
@@ -441,14 +439,16 @@ class BrowserRunner:
                 try:
                     async with asyncio.timeout(4):
                         if frame!=session['page'].main_frame and not await (await frame.frame_element()).is_visible():continue
-                        errors.extend(await frame.evaluate(r'''() => [...document.querySelectorAll('[role="alert"],[aria-invalid="true"],.error-message,.field-error,input:invalid,select:invalid,textarea:invalid')].filter(e=>e.getClientRects().length).map(e=>{const label=e.labels?.[0]?.textContent?.trim()||e.getAttribute('aria-label')||(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.name||'';return (label?label+': ':'')+(e.validationMessage||(e.getAttribute('aria-errormessage')||e.getAttribute('aria-describedby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.innerText||'Invalid field')}).filter(Boolean).slice(0,12)'''))
+                        errors.extend(await frame.evaluate(r'''() => [...document.querySelectorAll('[role="alert"],[aria-invalid="true"],.error-message,.field-error,input:invalid,select:invalid,textarea:invalid')].filter(e=>e.getClientRects().length&&(e.matches('[aria-invalid="true"],:invalid')||e.innerText?.trim())).map(e=>{const label=e.labels?.[0]?.textContent?.trim()||e.getAttribute('aria-label')||(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.name||'';return (label?label+': ':'')+(e.validationMessage||(e.getAttribute('aria-errormessage')||e.getAttribute('aria-describedby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.innerText||'Invalid field')}).filter(Boolean).slice(0,12)'''))
                 except Exception as exc:
                     details.setdefault('unreadable_validation_frames',[]).append(type(exc).__name__)
             details['form_errors']=errors[:12]
         except Exception as exc:
             details['observation_error']=type(exc).__name__
-        self.store.event('submission_observation','Submission evidence recorded: '+stage.replace('_',' '),job_id,details)
         if stage!='before_click':await self.record_screen(job_id)
+        if requests is not None:
+            details.update(network_request_count=len(requests),write_requests=writes,responses=responses)
+        self.store.event('submission_observation','Submission evidence recorded: '+stage.replace('_',' '),job_id,details)
         return details
 
     async def read_email_code(self,job_id,domain,since):
@@ -863,9 +863,9 @@ class BrowserRunner:
                     responses.append({'url':url.scheme+'://'+url.netloc+url.path,'status':response.status})
             s['context'].on('response',response_seen)
             s['context'].on('request',request_seen)
-            await self.submission_evidence(job_id,'before_click')
-            stage='click_started';failure=''
+            stage='click_started';failure='';before={}
             try:
+                before=await self.submission_evidence(job_id,'before_click')
                 if element: await element.click()
                 else: await page.mouse.click(float(action['x']),float(action['y']))
                 stage='click_returned'
@@ -885,16 +885,30 @@ class BrowserRunner:
             except Exception as exc:
                 failure=type(exc).__name__+': '+str(exc)[:300]
             finally:
-                s['context'].remove_listener('response',response_seen)
-                s['context'].remove_listener('request',request_seen)
-                if self.store.job(job_id)['submission_state']=='pending':
-                    evidence=await self.submission_evidence(job_id,stage,error=failure,responses=responses,request_count=len(requests),writes=writes)
+                try:
+                    if self.store.job(job_id)['submission_state']=='pending':
+                        evidence=await self.submission_evidence(job_id,stage,error=failure,responses=responses,requests=requests,writes=writes)
+                finally:
+                    s['context'].remove_listener('response',response_seen)
+                    s['context'].remove_listener('request',request_seen)
+            if self.store.job(job_id)['submission_state']!='pending':return 'waiting'
+            block=recovery.live_submission_block(evidence,before)
+            if block:
+                title='Site verification did not finish' if block=='verification' else 'The form flagged an invalid field'
+                body=title+'. No application request was sent.'
+                with self.store.connect(True) as c:
+                    changed=c.execute("UPDATE job SET status='needs_you',submission_state='none',updated_at=? WHERE id=? AND submission_state='pending' AND archived=0",(now(),job_id)).rowcount
+                    if not changed:return 'waiting'
+                    c.execute("UPDATE event SET kind='submission_prevented',text=? WHERE id=?",(body,reservation))
+                self.store.event('submission_blocked',body,job_id,{'reason':block,'write_requests':writes,'form_errors':evidence.get('form_errors',[])})
+                await self.wait_for_user(job_id,title,body,already_blocked=True)
+                return 'waiting'
             if stage=='click_returned' and not failure and recovery.confirmation_step(evidence):
                 self.store.update_job(job_id,status='applying',submission_state='none')
                 self.store.execute("UPDATE event SET kind='submission_prevented',text='The first button opened a confirmation dialog; no application request was sent' WHERE id=?",(reservation,))
                 self.store.event('submission_blocked','Review the open confirmation dialog and use its final Submit application button.',job_id)
                 return 'continue'
-            if stage=='click_returned' and not failure and not requests:
+            if stage=='click_returned' and not failure and not requests and not responses and not evidence.get('observation_error') and not evidence.get('unreadable_validation_frames'):
                 # Browser-side validation prevented every network request. This is
                 # a known unsent form, unlike a timeout or an absent receipt.
                 with self.store.connect(True) as c:
@@ -903,14 +917,6 @@ class BrowserRunner:
                     self.store.execute("UPDATE event SET kind='submission_prevented',text='The form prevented submission before any network request' WHERE id=?",(reservation,))
                     self.store.event('submission_blocked','No submission request left the browser; inspecting the form before retrying',job_id,{'form_errors':evidence.get('form_errors',[])})
                     return 'validation'
-            if stage=='click_returned' and not failure and recovery.challenge_only_writes(evidence):
-                with self.store.connect(True) as c:
-                    changed=c.execute("UPDATE job SET status='needs_you',submission_state='none',updated_at=? WHERE id=? AND submission_state='pending'",(now(),job_id)).rowcount
-                if not changed:return 'waiting'
-                self.store.execute("UPDATE event SET kind='submission_prevented',text='Verification stopped the form before an application request was sent' WHERE id=?",(reservation,))
-                self.store.event('submission_blocked','Site verification did not finish; the complete write-request record contains no application submission.',job_id,{'reason':'verification','write_requests':writes})
-                await self.wait_for_user(job_id,'Site verification did not finish','Stuck at CAPTCHA. Site verification did not finish. No application request was sent. No action is needed from you.')
-                return 'waiting'
             if stage=='click_returned' and not failure and recovery.employer_application_limit(evidence):
                 self.store.update_job(job_id,status='needs_you',submission_state='none')
                 body=' '.join(evidence['form_errors'])
@@ -933,8 +939,9 @@ class BrowserRunner:
                         return 'validation'
                 await self.wait_for_user(job_id,'Application was not sent','The site rejected this attempt. The agent will retry within its recovery limit; no application answer is missing.')
                 return 'waiting'
-            if self.store.job(job_id)['submission_state']!='pending': return 'waiting'
-            self.store.update_job(job_id,status='uncertain')
+            with self.store.connect(True) as c:
+                if not c.execute("UPDATE job SET status='uncertain',updated_at=? WHERE id=? AND submission_state='pending' AND archived=0",(now(),job_id)).rowcount:
+                    return 'waiting'
             self.store.task('submission_uncertain','Submission not confirmed','No receipt is confirmed. This is an agent investigation, not a question for you. Site evidence is saved in application details and Gmail monitoring continues. Another submission is held to avoid duplicates.',job_id,priority=1)
             await self.save(job_id,'uncertain')
             return 'uncertain'

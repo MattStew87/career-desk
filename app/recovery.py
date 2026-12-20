@@ -99,6 +99,51 @@ def challenge_only_writes(evidence,*,include_verification=False):
         and re.search(r'select all (?:images|squares) with',evidence.get('page_text',''),re.I)
         and any(challenge(r) for r in writes) and all(challenge(r) or telemetry(r) for r in writes))
 
+_TELEMETRY={
+    'https://px.ads.linkedin.com/wa/',
+    'https://b.clarity.ms/collect',
+    'https://browser-intake-datadoghq.com/api/v2/rum',
+    'https://browser-intake-datadoghq.com/api/v2/replay',
+}
+_HUMAN_CHECK=re.compile(r"verifying you['’]re human\.\s*if a checkbox appears, tick it, then submit again\.",re.I)
+_HCAPTCHA_LOAD=re.compile(r'https://api\.hcaptcha\.com/getcaptcha/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',re.I)
+
+
+def live_submission_block(evidence,before):
+    """Only a positive blocker plus a complete, known-safe write log releases a live hold."""
+    from .browser import CONFIRMED
+    writes=evidence.get('write_requests')
+    responses=evidence.get('responses')
+    count=evidence.get('network_request_count')
+    text=evidence.get('page_text','')
+    if (evidence.get('stage')!='click_returned' or evidence.get('error') or CONFIRMED.search(text)
+            or evidence.get('observation_error') or evidence.get('unreadable_validation_frames')
+            or not isinstance(writes,list) or not isinstance(responses,list)
+            or type(count) is not int or count<len(writes) or len(responses)>len(writes)
+            or any(r.get('method')!='POST' or not r.get('url','').startswith('https://') for r in writes)):
+        return None
+    urls={r['url'] for r in writes}
+    if any(r.get('url') not in urls or not 200<=r.get('status',0)<300 for r in responses):return None
+    if challenge_only_writes(evidence):return 'verification'
+
+    page=urlsplit(evidence.get('url',''))
+    if page.scheme!='https' or before.get('observation_error') or before.get('unreadable_validation_frames'):return None
+    if not page.hostname or before.get('url')!=evidence.get('url'):return None
+    errors=set(evidence.get('form_errors',[]))-set(before.get('form_errors',[]))
+    other=urls-_TELEMETRY
+    if page.hostname=='jobs.lever.co' and page.path.rstrip('/').endswith('/apply'):
+        if (other and all(_HCAPTCHA_LOAD.fullmatch(url) for url in other)
+                and any(re.fullmatch(r'Please try again\.\s*(?:⚠️?)?',e,re.I) for e in errors)):
+            return 'verification'
+    if other:return None
+    if (_HUMAN_CHECK.search(text)
+            and not _HUMAN_CHECK.search(before.get('page_text',''))):
+        return 'verification'
+    if page.hostname in ('boards.greenhouse.io','job-boards.greenhouse.io') and any(
+            re.search(r'(?:^|: )Invalid field$',error,re.I) for error in errors):
+        return 'validation'
+
+
 def recover_verification_blocks(store):
     """Aged complete request logs can prove verification never sent a form."""
     resolved=[]
