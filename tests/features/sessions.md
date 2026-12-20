@@ -7,6 +7,21 @@ overlap. Unchecked picks move to Skipped and never run. Verify Skip all requires
 explicit confirmation. Next 40 excludes prior picks. Restart blocks
 new reservations. Confirm that limits and referral holds persist.
 
+## Contact research
+
+Use `tests/networking-browser.mjs` with a finished run and previously approved
+picks. Open Research blocked from Today. Check for Try again, Apply without
+networking and Skip. Skip one, retry another from the phone viewport and
+reload. Check that contact research is queued and the batch is running.
+Continue the third role without networking. Its status should be Ready
+with a stopped test worker. Neither choice should send an extra Resume
+request. Do not show Resume in Contact research.
+
+Use `tests/test_daily_sessions.py` to check that the worker can claim the
+chosen role alone. A retry must run research before applying. Check
+duplicate clicks, stale decisions, explicit pauses, approval, and the
+[separate hold workflow](people.md). No real employer should be contacted.
+
 ## After the last answer
 
 In the daily browser fixture, finish a batch with one real question. Open
@@ -38,10 +53,7 @@ Check the timestamp on Today and progress counts during active work.
 After processing stops, compare Today and Applications. Every original pick
 outside Networking Hold, Unconfirmed, Applied, Rejected and Skipped must
 keep Next 40 disabled. Contact research with a failed lookup must read
-Research blocked. In `tests/networking-browser.mjs`, open the blocked role
-from Today. Check for Find another contact, Apply without networking and
-Skip. Resume alone cannot restart a failed search. Skip the last blocker
-and check that Start session unlocks. Test the server lock after midnight, a continuation, a
+Research blocked. Test the server lock after midnight, a continuation, a
 stale request and a released hold. Clear the last blocker and start another
 search. Prior unrelated roles and overflow must stay outside the count.
 Show the first two directly. Click an action and confirm the right application

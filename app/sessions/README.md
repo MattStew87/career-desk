@@ -30,6 +30,17 @@ progress. Retrying, ending a run and crossing midnight do not remove open
 picks. Only approved jobs in the active run may execute. Unrelated past
 jobs and candidates outside the shortlist stay out of the count.
 
+## Contact research
+
+**Try again** restarts the contact search for a blocked pick. **Apply
+without networking** moves the pick to Ready. Both actions continue the
+previously approved role after the worker run ends. The server checks
+the contact state at the time of the decision. An explicit pause still
+requires Resume on Today.
+
+A **Networking Hold** means there is already a contact or referral.
+Releasing that hold stays separate from resuming the application.
+
 ## After the last answer
 
 Answer and continue (or Approve and continue for a rewrite) resumes a

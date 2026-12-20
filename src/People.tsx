@@ -60,11 +60,40 @@ export function ResearchAccess({state,api,act,always=false}:Props&{always?:boole
 export {People} from './PeopleWorkspace';
 export function JobNetworking({job,api,act,onClose}:any){
  const data=job.networking;if(!data?.research)return null;const r=data.research;
- if(data.referral_label)return <section className="detail-section networking-job held"><h3>{data.referral_label}</h3><p>{['skipped','rejected','withdrawn'].includes(job.status)?'This role is not eligible for the referral hold.':r.state==='released'?'You released this referral hold. Normal application checks still apply.':r.state==='awaiting_score'?`Awaiting fit grading. Only roles scoring at least ${data.referral_min_score}/100 enter this referral hold.`:r.state==='below_threshold'?`Below the ${data.referral_min_score}/100 fit threshold. This role cannot be released.`:'Held for your existing referral. No contact research or outreach draft is needed.'}</p>{r.state==='held'&&!['skipped','rejected','withdrawn'].includes(job.status)&&<button className="primary" onClick={()=>act(()=>api('/jobs/'+job.id+'/networking/release','POST'),'Referral hold released; application checks still apply')}>Release referral hold</button>}</section>;
+ const change=(action:'release'|'retry',notice:string)=>act(
+  ()=>api('/jobs/'+job.id+'/networking/'+action,'POST',{expected_state:r.state}),notice);
+ if(data.referral_label)return <section className="detail-section networking-job held"><h3>{data.referral_label}</h3><p>{['skipped','rejected','withdrawn'].includes(job.status)?'This role is not eligible for the referral hold.':r.state==='released'?'You released this referral hold. Normal application checks still apply.':r.state==='awaiting_score'?`Awaiting fit grading. Only roles scoring at least ${data.referral_min_score}/100 enter this referral hold.`:r.state==='below_threshold'?`Below the ${data.referral_min_score}/100 fit threshold. This role cannot be released.`:'Held for your existing referral. No contact research or outreach draft is needed.'}</p>{r.state==='held'&&!['skipped','rejected','withdrawn'].includes(job.status)&&<button className="primary" onClick={()=>change('release','Referral hold released. Application checks still apply.')}>Release referral hold</button>}</section>;
  if(!data.can_research&&!data.can_view_contacts)return null;
  if(!data.people.length&&['released','no_contact'].includes(r.state))return null;
  const label:any={pending:'Contact search queued',searching:'Finding contacts',blocked:'Contact research needs attention',held:'Networking hold',no_contact:'No suitable contact found',released:'Networking hold released'};
- return <section className={"detail-section networking-job "+r.state}><h3>{label[r.state]||r.state}</h3>{job.fit?.networking&&<p className="networking-score"><strong>Networking {job.fit.networking.score}/100</strong> · {job.fit.networking.reason}</p>}{!job.fit?.networking&&['held','pending','searching','blocked'].includes(r.state)&&<p className="networking-score">Networking score pending</p>}{!(job.fit?.networking&&r.reason?.startsWith('Networking score '))&&<p>{r.reason||(data.paused?'Applications are paused, so contact research is queued.':data.browser_mode==='manual'?'Finish browser sign-in to allow contact research.':'Contact research runs before the application continues.')}</p>}{data.people.map((p:any)=><p key={p.id}><a href={"#people/job/"+job.id+"/"+p.id} onClick={onClose}>{p.name} →</a> · {p.role}{p.priority&&<> · Priority {p.priority}</>}<br/><small>{p.jobs.find((j:any)=>j.id===job.id)?.reason||p.reason}</small></p>)}{job.tasks?.some((t:any)=>t.kind==='browser'&&t.details?.question)&&<p>The application also has an unanswered question below. Answering it does not release the networking hold.</p>}<div className="button-row">{data.can_view_contacts&&<a className="button subtle" href={"#people/job/"+job.id} onClick={onClose}>View job contacts</a>}{job.submission_state==='none'&&!['skipped','withdrawn','rejected'].includes(job.status)&&!['no_contact','released'].includes(r.state)&&<button className="primary" onClick={()=>act(()=>api('/jobs/'+job.id+'/networking/release','POST'),'Networking hold released; existing application rules still apply')}>{r.state==='held'?(job.daily?'Release networking hold':'Continue application'):'Apply without networking'}</button>}{data.can_research&&job.submission_state==='none'&&!['skipped','withdrawn','rejected'].includes(job.status)&&<button className="subtle" onClick={()=>act(()=>api('/jobs/'+job.id+'/networking/retry','POST'),'Contact research queued')}>Find another contact</button>}</div></section>
+ const active=job.submission_state==='none'&&!['skipped','withdrawn','rejected'].includes(job.status);
+ const research=job.workflow_group==='finding_contacts';
+ const canRetry=r.state==='blocked'||(r.state==='pending'&&job.daily&&!job.in_batch);
+ const assessment=job.fit?.networking;
+ const reason=r.reason||(data.paused?'Applications are paused, so contact research is queued.':
+  data.browser_mode==='manual'?'Finish browser sign-in to allow contact research.':'Contact research runs before the application continues.');
+ return <section className={"detail-section networking-job "+r.state}>
+  <h3>{label[r.state]||r.state}</h3>
+  {assessment?<p className="networking-score"><strong>Networking {assessment.score}/100</strong> · {assessment.reason}</p>:
+   ['held','pending','searching','blocked'].includes(r.state)&&<p className="networking-score">Networking score pending</p>}
+  {!(assessment&&r.reason?.startsWith('Networking score '))&&<p>{reason}</p>}
+  {data.people.map((p:any)=><p key={p.id}>
+   <a href={"#people/job/"+job.id+"/"+p.id} onClick={onClose}>{p.name} →</a> · {p.role}{p.priority&&<> · Priority {p.priority}</>}
+   <br/><small>{p.jobs.find((j:any)=>j.id===job.id)?.reason||p.reason}</small>
+  </p>)}
+  {job.tasks?.some((t:any)=>t.kind==='browser'&&t.details?.question)&&<p>The application also has an unanswered question below. Answering it does not release the networking hold.</p>}
+  <div className="button-row">
+   {data.can_view_contacts&&<a className="button subtle" href={"#people/job/"+job.id} onClick={onClose}>View job contacts</a>}
+   {active&&data.can_research&&research&&canRetry&&
+    <button className="primary" onClick={()=>change('retry','Contact research queued')}>Try again</button>}
+   {active&&!['no_contact','released'].includes(r.state)&&
+    <button className={research&&canRetry?'subtle':'primary'} onClick={()=>change('release',research?'Contact research skipped':'Networking hold released')}>
+     {r.state==='held'?(job.daily?'Release networking hold':'Continue application'):'Apply without networking'}
+    </button>}
+   {active&&data.can_research&&!research&&
+    <button className="subtle" onClick={()=>change('retry','Contact research queued')}>Find another contact</button>}
+  </div>
+ </section>
 }
 export function NetworkingSettings({state,api,act}:Props){
  const [form,setForm]=useState<any>(state.networking?.settings||{});
