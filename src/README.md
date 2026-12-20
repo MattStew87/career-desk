@@ -1,6 +1,10 @@
 # Dashboard
 
 [DailySession.tsx](DailySession.tsx) presents the current shortlist on Today.
+Board totals and candidate counts describe different stages of the search.
+[Dashboard refresh](main.tsx) retries a timed-out read once and keeps the
+current view. A successful read clears refresh warnings independently from
+action errors. A newer request supersedes both attempts.
 Only checkbox exclusions live in the browser. The server owns membership and
 approval. Reopening a tab reads the current batch. A new batch resets selections.
 Use [the daily browser check](../tests/daily-browser.mjs) for desktop and mobile.

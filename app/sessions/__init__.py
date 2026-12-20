@@ -1,5 +1,6 @@
 """One explicit search and one frozen shortlist per batch."""
 import json
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -10,6 +11,7 @@ from . import shortlist
 
 TZ = ZoneInfo("America/New_York")
 SIZE = 40
+IMPORT_WINDOW = 120
 OPEN = "SELECT * FROM daily_batch WHERE state!='finished'"
 MEMBERS = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='applying' AND i.approved=1 AND NOT {SAIC}"
 POOL = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='searching' AND i.approved=0 AND NOT {SAIC}"
@@ -39,7 +41,9 @@ def claim_filter(c):
     prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
     if batch and prefs and not json.loads(prefs[0]).get('paused',True):
         if batch['state']=='searching':
-            scope+=f""" OR r.kind IN ('scan','import','company_board','posting_check')
+            if now()<batch['started']+IMPORT_WINDOW:
+                scope+=f" OR (r.kind='import' AND r.available_at<={float(batch['started'])})"
+            scope+=f""" OR r.kind IN ('scan','company_board','posting_check')
                         OR (r.kind='evaluate' AND r.job_id IN ({POOL}))"""
         elif batch['state']=='applying':
             scope+=f""" OR r.kind='contact_email'
@@ -65,8 +69,23 @@ def rank(row, stamp):
     except (ValueError,TypeError,AttributeError,OverflowError):
         published=row['created_at']
         source='First seen'
-    bonus=round(5*max(0,1-max(0,stamp-published)/(14*86400)),3)
+    weight=5 if source=='Posted' else 1
+    bonus=round(weight*max(0,1-max(0,stamp-published)/(14*86400)),3)
     return bonus,source,published
+
+
+def screening_priority(job):
+    """Lower first. Order the pool once using the same clock for every board."""
+    from ..location_policy import priority
+    title=job['title']
+    text=job['description'] or ''
+    ai=roles.AI_TITLE.search(title)
+    data=roles.DATA_TITLE.search(title)
+    duties=bool(roles.WORKFLOW.search(text) or roles.DATA_WORK.search(text))
+    fit=12 if ai else 10 if data else 8 if duties else 0
+    bonus=rank(job,job['started'])[0]
+    early=bool(re.search(r'\b(?:junior|jr|entry|new grad|associate|engineer I)\b',title,re.I))
+    return round(100*(priority(job)/20-fit-3*duties-2*early-bonus))
 
 
 def collect(c, values, key, found, fields):
@@ -260,7 +279,7 @@ def action(store, name, body):
                 raise ValueError('The review changed. Refresh before ending this batch.')
             if c.execute("SELECT 1 FROM run WHERE state='running' AND kind NOT IN ('mail','answer')").fetchone() or c.execute("SELECT 1 FROM research_run WHERE state='running'").fetchone():
                 raise ValueError('Pause first and wait for current work to finish')
-            c.execute("UPDATE run SET state='cancelled' WHERE state='queued' AND kind NOT IN ('mail','answer','import')")
+            c.execute("UPDATE run SET state='cancelled' WHERE state IN ('queued','staged') AND kind NOT IN ('mail','answer','import')")
             c.execute("UPDATE research_run SET state='cancelled' WHERE state='queued' AND job_id IS NULL")
             if batch['state']=='review':
                 shortlist.skip_unselected(c,batch['id'])

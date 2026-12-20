@@ -13,6 +13,35 @@ search. Stale actions fail. The normal authenticated session and CSRF controls a
 | continue | Resume a previously approved job by `job_id`. |
 | approve_review | Accept flags for one `job_id` or up to 40 distinct `jobs`. The list sends `reviewed`, a map from job ID to the version shown. |
 
+## How a search fills
+
+1. Start opens one batch. Four board downloads share a CPU limit for HTML
+   parsing and filtering. The browser searches applied AI and data roles within
+   the configured page and time limits. It rotates titles between batches.
+   Large custom boards keep a small recent prefix and rotate remaining detail
+   links. A partial scan means some listings could not be inspected this time.
+2. A separate worker reads email links due at Start. It can claim links for
+   two minutes. An active read has 45 seconds to finish. Later and deferred
+   links wait for the next search. The board scan can proceed throughout.
+3. Local eligibility rules and posting identities screen the pool. Staged
+   evaluations wait for the scan, current imports and browser search to settle.
+   Title, job duties, level, work arrangement and recency set their order.
+   A pause retains staged work and the board scan records completed sources.
+4. Release up to 40 grades. After each wave, release at most the number
+   of vacancies until 40 qualify, the pool is exhausted or a daily limit
+   intervenes. The final order reflects the qualified roles actually scored.
+   Unused candidates can return on rediscovery. A low score never earns
+   eligibility from a date bonus.
+5. Matching reuses a 30-day result only when the job content, grading evidence,
+   prompt, output schema and model routes still match. A daily grade defers
+   the separate networking assessment until approval. Approval preserves
+   referral holds and all normal submission checks.
+
+The scan event is scoped to the batch. Listings count returned rows before
+deduplication. Candidates include alerts and browser discoveries as well.
+The scored count includes local screening results and cached grades. Use the
+usage ledger for model calls. See [verification](../../tests/features/sessions.md#search-coverage).
+
 ## When the next 40 unlock
 
 One search owns up to 40 ranked picks. Each pick keeps its original
@@ -67,7 +96,8 @@ Daily budgets, referral holds and submission checks still apply.
 migration. [Session commands](__init__.py) register stable posting identities
 and check membership at claim and submission. [The scheduler](engine.py) ranks
 eligible roles by fit plus a freshness bonus that declines from five points
-to zero over fourteen days. Break ties by track, experience level, work
+to zero over fourteen days. Missing or invalid dates use first sighting
+with a one-point maximum. Break ties by track, experience level, work
 arrangement and stable id. Keep eligibility and referral thresholds on raw fit.
 
 Unchecked shortlist picks move to Skipped. Previously archived unchecked picks count as skipped without changing history. A shortlisted job never competes twice.

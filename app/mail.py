@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 
 import httpx
 
-from . import wellfound, alert_import
+from . import alert_import
 from .net import plain
 from .providers import BOOL, STR, STRINGS, object_schema
 from .store import dump, now, uid
@@ -206,7 +206,7 @@ class Gmail:
             headers={x['name'].lower():x['value'] for x in data.get('payload',{}).get('headers',[])}
             details={'message_id':headers.get('message-id',''),'reply_to':headers.get('reply-to',headers.get('from','')),'found_in_spam':'SPAM' in labels}
             stamp=int(data.get('internalDate',0))/1000
-            body=body_text(data.get('payload',{}),include_html=wellfound.sender(headers.get('from','')))[:60000]
+            body=body_text(data.get('payload',{}),include_html=bool(alert_import.provider(headers.get('from',''))))[:60000]
             with self.store.connect(True) as db:
                 inserted=db.execute('INSERT OR IGNORE INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',
                     (message_id,data.get('threadId'),headers.get('from',''),headers.get('subject',''),body,stamp,None,None,dump(details),0))
@@ -450,10 +450,10 @@ def classify_known_mail(store, *, message_id=None):
     contains=lambda text,phrase:bool(normalize(phrase)) and ' '+normalize(phrase)+' ' in ' '+text+' '
     for msg in store.rows("SELECT * FROM message WHERE (? IS NOT NULL AND id=?) OR (? IS NULL AND (processed=0 OR (category='receipt' AND job_id IS NULL))) ORDER BY processed,received_at DESC LIMIT 200",(message_id,message_id,message_id)):
         verification=is_verification_message(msg)
-        if not verification and not msg['processed'] and wellfound.sender(msg['sender']):
-            alert=wellfound.parse(msg['subject'],msg['body'])
+        if not verification and not msg['processed'] and (platform:=alert_import.provider(msg['sender'])):
+            alert=alert_import.parse(platform,msg['subject'],msg['body'])
             if alert and (alert.companies or alert.postings):
-                alert_import.record(store,msg,alert)
+                alert_import.record(store,msg,alert,platform)
                 continue
         if verification:
             text=normalize(msg['subject']+' '+msg['body'])
@@ -488,17 +488,17 @@ async def classify_pending(store,ai):
         if is_verification_message(msg):
             record_verification(store,msg,msg['job_id']);continue
         jobs,linked=mail_jobs(store,msg)
-        from_wellfound=wellfound.sender(msg['sender'])
+        platform=alert_import.provider(msg['sender'])
         schema,prompt=MAIL_SCHEMA,MAIL_PROMPT
-        if from_wellfound:
+        if platform in ('Wellfound','Handshake'):
             schema=object_schema({**MAIL_SCHEMA['properties'],'alert_employers':STRINGS})
-            prompt+=' For Wellfound job alerts only, extract employer names exactly as shown next to advertised openings into alert_employers. Exclude the platform itself. Welcome messages are not alerts. Otherwise return an empty list.'
+            prompt+=f' For {platform} job alerts only, extract employer names exactly as shown next to advertised openings into alert_employers. Exclude the platform itself. Welcome messages are not alerts. Otherwise return an empty list.'
         result=await ai.decide('email',prompt,{'email':{'sender':msg['sender'],'subject':msg['subject'],'body':msg['body'][:10000],'received':datetime.fromtimestamp(msg['received_at'],timezone.utc).isoformat()},'jobs':jobs,'known_thread_job':linked},schema)
         job_id=result['job_id']
         if job_id not in {j['id'] for j in jobs}: job_id=None
         category=result['category']
-        if category=='job_alert' and from_wellfound:
-            alert_import.record(store,msg,alert_import.from_classification(msg,result))
+        if category=='job_alert' and platform:
+            alert_import.record(store,msg,alert_import.from_classification(msg,result,platform),platform)
             continue
         if category=='verification':
             record_verification(store,msg,job_id);continue
@@ -509,8 +509,7 @@ async def classify_pending(store,ai):
             store.execute("UPDATE task SET state='done',resolved_at=? WHERE dedup_key=? AND state='open'",(now(),'mail_unclassified:'+msg['id']))
         if category=='other': complete();continue
         if category=='job_alert':
-            for url in result['job_links'][:15]:
-                if url in msg['body'] and not wellfound.host(url): store.enqueue('import',payload={'url':url,'message_id':msg['id']})
+            alert_import.stage_links(store,msg,result['job_links'][:15])
             complete();continue
         if category in ('rejection','receipt') and job_id and result['confidence']>=.9:
             if not _apply_mail_outcome(store,job_id,category,msg['received_at']):

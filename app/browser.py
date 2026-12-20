@@ -20,6 +20,16 @@ from .store import dump, now, uid
 from . import compensation, knowledge, captcha, recovery, answers as form_answers
 from .quick_apply import application_scope
 from .research_access import ResearchUnavailable
+from .regional_boards import is_builtin
+
+
+CHILD_FRAME_SECONDS=8
+
+
+def _check_form_host(url):
+    if is_builtin(url):
+        from .discovery import PostingReviewRequired
+        raise PostingReviewRequired('Built In returned a listing. A verified employer application link is required.')
 
 
 class ApplicationStepLimit(RuntimeError):
@@ -176,6 +186,7 @@ class BrowserRunner:
         scope=application_scope(job['apply_url'] or job['url'])
         if scope: url=scope.url  # Never replay a saved form action URL.
         else: application_destination(url)
+        _check_form_host(url)
         await public_url(url,self.allow_local)
         domain=urlsplit(url).hostname
         state=self.store.secret('application_browser:'+job_id)
@@ -188,6 +199,8 @@ class BrowserRunner:
             u=route.request.url
             try:
                 if u.startswith(('data:','blob:')): return await route.continue_()
+                if route.request.is_navigation_request() or route.request.method not in ('GET','HEAD','OPTIONS'):
+                    _check_form_host(u)
                 if scope and not scope.external:
                     if route.request.method not in ('GET','HEAD','OPTIONS'):
                         current=self.store.job(job_id)
@@ -226,7 +239,9 @@ class BrowserRunner:
             session['page']=p
             p.set_default_timeout(12000)
         context.on('page',popup)
-        try:await page.goto(url,wait_until='domcontentloaded',timeout=45000)
+        try:
+            await page.goto(url,wait_until='domcontentloaded',timeout=45000)
+            _check_form_host(page.url)
         except Exception:
             await context.close();self.sessions.pop(job_id,None)
             if scope and scope.auth_blocked:
@@ -254,11 +269,23 @@ class BrowserRunner:
         s=self.sessions.get(job_id) if retained else await self.session(job_id)
         if not s or s['page'].is_closed(): raise ValueError('The original browser page is no longer open')
         page=s['page']; controls=[]; texts=[];readable_frames=[]
+        _check_form_host(page.url)
+        clock=asyncio.get_running_loop().time
+        deadline=clock()+CHILD_FRAME_SECONDS
         for index,frame in enumerate(page.frames):
+            child=frame!=page.main_frame
+            if child and (clock()>=deadline or is_builtin(getattr(frame,'url',''))):continue
             try:
-                async with asyncio.timeout(8):
-                    if frame!=page.main_frame and not await (await frame.frame_element()).is_visible():continue
+                async with asyncio.timeout_at(deadline if child else clock()+8):
+                    if child and not await (await frame.frame_element()).is_visible():continue
                     observed=await frame.evaluate(OBSERVE_JS)
+                    if s.get('scope') and not s['scope'].external:
+                        allowed=[]
+                        for control in observed['controls']:
+                            try:await s['scope'].control(frame.locator('[data-career-id='+json.dumps(control['id'])+']'),frame.url)
+                            except ValueError:continue
+                            allowed.append(control)
+                        observed['controls']=allowed
             except TimeoutError:
                 if frame==page.main_frame:raise BrowserTimeout('The application page stopped responding while reading its controls; retrying safely before submission.') from None
                 continue
@@ -266,15 +293,14 @@ class BrowserRunner:
             readable_frames.append(frame)
             texts.append(observed['text'])
             for c in observed['controls']:
-                if s.get('scope') and not s['scope'].external:
-                    try: await s['scope'].control(frame.locator('[data-career-id='+json.dumps(c['id'])+']'),frame.url)
-                    except ValueError: continue
                 c['id']=f'{index}:'+c['id']; controls.append(c)
         s['controls']={control['id']:control for control in controls}
         errors=[]
         for frame in readable_frames:
+            child=frame!=page.main_frame
+            if child and clock()>=deadline:continue
             try:
-                async with asyncio.timeout(4):
+                async with asyncio.timeout_at(min(deadline,clock()+4) if child else clock()+4):
                     errors+=await frame.evaluate(r"()=>[...document.querySelectorAll('input:invalid,select:invalid,textarea:invalid,[aria-invalid=true]')].filter(e=>e.getClientRects().length).map(e=>({label:e.labels?.[0]?.textContent?.trim()||e.getAttribute('aria-label')||(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.name||e.id,message:e.validationMessage||(e.getAttribute('aria-errormessage')||e.getAttribute('aria-describedby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||'Invalid field'})).slice(0,20)")
             except Exception: pass
         text='\n'.join(texts)
@@ -315,6 +341,7 @@ class BrowserRunner:
         frame,index=target.split(':')
         frames=session['page'].frames
         if int(frame)>=len(frames): raise ValueError('This frame is no longer available')
+        _check_form_host(frames[int(frame)].url)
         control=session.get('controls',{}).get(target,{})
         if control.get('dom_id'):
             # React can remove our temporary attribute during hydration. The
@@ -435,10 +462,16 @@ class BrowserRunner:
             details.update(url=observation['url'],page_text=observation['text'][-7000:])
             session=self.sessions[job_id]
             errors=[]
+            clock=asyncio.get_running_loop().time
+            deadline=clock()+CHILD_FRAME_SECONDS
             for frame in session['page'].frames:
+                child=frame!=session['page'].main_frame
+                if child and clock()>=deadline:
+                    details.setdefault('unreadable_validation_frames',[]).append('TimeoutError')
+                    break
                 try:
-                    async with asyncio.timeout(4):
-                        if frame!=session['page'].main_frame and not await (await frame.frame_element()).is_visible():continue
+                    async with asyncio.timeout_at(min(deadline,clock()+4) if child else clock()+4):
+                        if child and not await (await frame.frame_element()).is_visible():continue
                         errors.extend(await frame.evaluate(r'''() => [...document.querySelectorAll('[role="alert"],[aria-invalid="true"],.error-message,.field-error,input:invalid,select:invalid,textarea:invalid')].filter(e=>e.getClientRects().length&&(e.matches('[aria-invalid="true"],:invalid')||e.innerText?.trim())).map(e=>{const label=e.labels?.[0]?.textContent?.trim()||e.getAttribute('aria-label')||(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.name||'';return (label?label+': ':'')+(e.validationMessage||(e.getAttribute('aria-errormessage')||e.getAttribute('aria-describedby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.innerText||'Invalid field')}).filter(Boolean).slice(0,12)'''))
                 except Exception as exc:
                     details.setdefault('unreadable_validation_frames',[]).append(type(exc).__name__)
@@ -629,6 +662,7 @@ class BrowserRunner:
 
     async def action(self,job_id,action,*,human=False):
         s=await self.session(job_id);scope=s.get('scope')
+        if action['action'] not in ('ask','done'):_check_form_host(s['page'].url)
         if not scope or scope.external:return await self._action(job_id,action,human=human)
         kind=action['action'];target=action.get('target');element=self.target(s,target) if target and kind!='ask' else None
         if kind in ('navigate','click_xy','password','otp') or kind=='submit' and element is None:
@@ -807,8 +841,10 @@ class BrowserRunner:
                 return 'waiting'
             await element.fill(code)
         elif kind=='navigate':
+            _check_form_host(value)
             await public_url(value,self.allow_local)
             await page.goto(value,wait_until='domcontentloaded',timeout=45000)
+            _check_form_host(page.url)
         elif kind=='scroll': await page.mouse.wheel(0,-650 if value=='up' else 650)
         elif kind=='visual': s['visual']=await self.screenshot(job_id)
         elif kind=='click_xy':
@@ -822,6 +858,7 @@ class BrowserRunner:
                 hit_element=handle.as_element()
                 child=await hit_element.content_frame() if hit_element else None
                 if not child: break
+                _check_form_host(child.url)
                 box=await hit_element.bounding_box()
                 if not box: raise ValueError('Refresh the browser before clicking this embedded page')
                 border=await hit_element.evaluate('e=>({x:e.clientLeft,y:e.clientTop})')

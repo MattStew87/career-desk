@@ -103,6 +103,10 @@ def ensure_referral(store,job):
     return False
 
 
+def _requires_score(store,job):
+    return job['fit'].get('networking_deferred') or store.get('networking_score_policy_v1',False)
+
+
 def ensure(store,job_id):
     """True only when networking explicitly permits an application."""
     job=store.job(job_id)
@@ -114,14 +118,17 @@ def ensure(store,job_id):
     row=store.one('SELECT * FROM networking_job WHERE job_id=?',(job_id,))
     if row and row['fingerprint']==fp and row['state'] in ('released','no_contact'):return True
     assessment=job['fit'].get('networking')
-    if assessment or store.get('networking_score_policy_v1',False):
+    if assessment or _requires_score(store,job):
         if not assessment:
             if row and row['reason']!='Assessing networking fit before contact research':
                 with store.connect(True) as c:
                     c.execute("UPDATE networking_job SET state='pending',reason='Assessing networking fit before contact research',held_at=NULL,updated_at=? WHERE job_id=?",(now(),job_id))
                     c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind='networking' AND state='open'",(now(),now(),job_id))
                     c.execute("UPDATE research_run SET state='cancelled' WHERE job_id=? AND state IN ('queued','waiting')",(job_id,))
-            store.enqueue('network_score',job_id,priority=-4)
+            if not store.one("""SELECT 1 FROM run r WHERE r.job_id=? AND r.kind='network_score'
+                AND (r.state IN ('queued','running','waiting') OR (r.state='failed' AND EXISTS (
+                     SELECT 1 FROM task WHERE dedup_key='run:'||r.id AND state='open'))) LIMIT 1""",(job_id,)):
+                store.enqueue('network_score',job_id,priority=-4)
             return False
         if assessment['score']<settings(store).min_job_score or assessment.get('essential_gap'):
             reason=f"Networking score {assessment['score']}/100; continuing without outreach. "+assessment.get('reason','')
@@ -294,7 +301,7 @@ def qualifies_for_hold(store,job):
     if referral_label(store,job):return False
     if not eligible(job):return False
     assessment=job['fit'].get('networking')
-    if not assessment:return not store.get('networking_score_policy_v1',False)
+    if not assessment:return not _requires_score(store,job)
     return assessment.get('score',0)>=settings(store).min_job_score and not assessment.get('essential_gap')
 
 def hold_for_contact(store,job_id):

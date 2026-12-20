@@ -68,6 +68,7 @@ function App(){
   const scope=route==='settings/review'?'settings/preferences':route.split('/')[0]==='messages'?'applications':route.startsWith('settings/')?route:route.split('/')[0];
   // Reopening a role must wait for its previous save, even if its dialog was closed.
   const jobWrites=useRef(new Map<string,Promise<unknown>>());
+  const [refreshError,setRefreshError]=useState('');
   const stateRequest=useRef<AbortController|null>(null);
   const currentScope=useRef(scope);
   currentScope.current=scope;
@@ -75,15 +76,23 @@ function App(){
     stateRequest.current?.abort();
     const controller=new AbortController();
     stateRequest.current=controller;
-    const timer=setTimeout(()=>controller.abort(),10000);
     try{
-      // A mutation can finish after the user has already changed sections.
-      const next=await api('/state?'+new URLSearchParams({scope:currentScope.current}),'GET',undefined,controller.signal);
-      if(!controller.signal.aborted)setState(next);
-    }catch(e){
-      if(stateRequest.current===controller)setError(controller.signal.aborted?'Dashboard refresh timed out.':(e as Error).message);
+      // Retry a stalled read once. Route changes and newer requests supersede both attempts.
+      for(let attempt=0;attempt<2;attempt++){
+        const timeout=AbortSignal.timeout(10000);
+        const signal=AbortSignal.any([controller.signal,timeout]);
+        try{
+          const next=await api('/state?'+new URLSearchParams({scope:currentScope.current}),'GET',undefined,signal);
+          if(!controller.signal.aborted){setState(next);setRefreshError('')}
+          return;
+        }catch(e){
+          if(controller.signal.aborted)return;
+          if(timeout.aborted&&!attempt)continue;
+          setRefreshError(timeout.aborted?'Dashboard refresh delayed. Retrying automatically.':(e as Error).message);
+          return;
+        }
+      }
     }finally{
-      clearTimeout(timer);
       if(stateRequest.current===controller)stateRequest.current=null;
     }
   }
@@ -93,7 +102,7 @@ function App(){
   async function act(fn:()=>Promise<any>,success='Saved'){setBusy(true);setError('');try{const result=await fn();await load();if(success)setNotice(result?.message?result.message+(result.resume_at?' Resumes '+time(result.resume_at)+'.':''):success);return result}catch(e){setError((e as Error).message);return null}finally{setBusy(false)}}
   if(!auth)return <div className="loading"><LoaderCircle className="spin"/> Loading Career Desk{error&&<p>{error}</p>}</div>;
   if(!auth.authenticated)return <Login registered={auth.registered} onLogin={a=>{csrf=a.csrf;setAuth(a)}}/>;
-  if(!state)return <div className="loading">{error?<><span role="alert">{error}</span><button className="subtle" onClick={()=>{setError('');void load()}}>Retry</button></>:<><LoaderCircle className="spin"/> Opening your desk</>}</div>;
+  if(!state)return <div className="loading">{(refreshError||error)?<><span role="alert">{refreshError||error}</span><button className="subtle" onClick={()=>{setError('');setRefreshError('');void load()}}>Retry</button></>:<><LoaderCircle className="spin"/> Opening your desk</>}</div>;
   const section=['today','applications','people','settings'].includes(scope.split('/')[0])?scope.split('/')[0]:'today',missing=state.readiness.filter((x:Row)=>!x.ok);
   return <Feedback.Provider value={{error,notice:'',clear:()=>setError('')}}><div className="shell">
     {mobile&&<button className="nav-scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}<aside className={mobile?'sidebar open':'sidebar'}><a href="#today" className="brand"><span className="brand-mark">c<span>·</span></span><div>Career Desk</div></a>
@@ -108,6 +117,7 @@ function App(){
     </aside>
     <main><header className="topbar"><button className="icon mobile-toggle" aria-label="Toggle navigation" onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Career Desk <ChevronRight size={14}/><strong>{section==='settings'?'Settings':section==='applications'?'Applications':section==='people'?'People':'Today'}</strong></div><div className="top-actions">{state.worker.active&&<span className="working"><LoaderCircle className="spin" size={14}/>{pretty(state.worker.active.kind)}</span>}</div></header>
       {error&&<div role="alert" className="banner error">{error}<button className="icon" aria-label="Dismiss error" onClick={()=>setError('')}><X size={16}/></button></div>}
+      {refreshError&&<div role="status" className="banner error">{refreshError}<button className="subtle" onClick={()=>void load()}>Retry</button></div>}
       {notice&&<div role="status" className="toast"><CheckCircle2 size={18}/>{notice}</div>}
       <div className="content">{section==='people'&&<ResearchAccess state={state} api={api} act={act}/>}
       {section==='today'&&<><h1 className="sr-only">Today</h1>

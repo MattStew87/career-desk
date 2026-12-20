@@ -7,6 +7,24 @@ overlap. Unchecked picks move to Skipped and never run. Verify Skip all requires
 explicit confirmation. Next 40 excludes prior picks. Restart blocks
 new reservations. Confirm that limits and referral holds persist.
 
+## Search coverage
+
+Run `.venv/bin/python -m pytest -q tests/test_search_waves.py tests/test_discovery_coverage.py tests/test_efficient_grading.py tests/test_handshake.py`.
+Use temporary stores and simulated providers. Verify these boundaries.
+
+- Hold the last board open. A fresh late arrival should grade before older
+  similar jobs. With 46 available and two first-wave misses, expect 42
+  grades, 40 picks and four reusable overflow roles. No application may start.
+- Check checkpoint recovery after a pause, mixed publication dates, bounded
+  regional pagination and both browser tracks sharing a page budget.
+- Verify that a slow import cannot block the board worker. A third failure
+  across old and new attempts must stop, even on reconnection.
+- Repeat an unchanged grade. Changing applicant evidence or the grading route
+  must invalidate the cache. Only approved roles get networking assessment.
+- In `tests/daily-browser.mjs`, force two expired refreshes, check the warning
+  and retry. Verify the next successful read clears it and the review shows
+  the fixture listing count on desktop and mobile.
+
 ## Contact research
 
 Use `tests/networking-browser.mjs` with a finished run and previously approved

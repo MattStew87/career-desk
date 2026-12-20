@@ -53,12 +53,16 @@ replays a synthetic Gmail history response and message through sync and matching
 Open Applied → Fixture Sound → Messages and check the receipt body in
 `receipt.png`. It must be absent from the unrelated Unconfirmed role.
 
-## Wellfound alerts
+## Job alerts
 
-Run `.venv/bin/python -m pytest -q tests/test_wellfound.py tests/test_alert_inbox.py tests/test_job_alert_import.py tests/test_connections.py`.
+Run `.venv/bin/python -m pytest -q tests/test_handshake.py tests/test_wellfound.py tests/test_alert_inbox.py tests/test_job_alert_import.py tests/test_connections.py`.
 Use synthetic Gmail responses with separate text and HTML alternatives.
 Verify repeated messages produce a single pending import and one lead.
 With sessions paused, verify no job, research or application starts. Start
 a synthetic batch and confirm ordinary company checks and fit grading can
 pick up the lead and supported posting. Verify login, unsubscribe, directory,
 tracking, disabled board and SAIC links never enter regular imports.
+Check both Handshake campus URLs and LinkedIn email tracking variants. Verify
+that redirected listings and page navigation alone produce no job. Replay
+an old missing-details failure twice, keeping only one eligible repair and
+preserving previous attempts. Reconnect must never reset the attempt limit.

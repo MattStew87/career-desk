@@ -9,13 +9,19 @@ from .net import fetch, public_url
 BROWSER_LIMIT=asyncio.Semaphore(2)
 
 
+def _has_careers_link(html):
+    soup=BeautifulSoup(html,'html.parser')
+    return any(re.search(r'career|jobs|positions|join',a.get('href','')+' '+a.get_text(),re.I)
+               for a in soup.select('a[href]'))
+
+
 async def read(url, *, browser=False, require_links=False):
     if not browser:
         try:
             response=await fetch(url,accept='text/html')
-            soup=BeautifulSoup(response.text,'html.parser')
-            if not require_links or any(re.search(r'career|jobs|positions|join',a.get('href','')+' '+a.get_text(),re.I) for a in soup.select('a[href]')):
-                return str(response.url),response.text
+            html=response.text
+            if not require_links or await asyncio.to_thread(_has_careers_link,html):
+                return str(response.url),html
         except Exception:
             pass
     from playwright.async_api import async_playwright

@@ -10,6 +10,13 @@ unlinked. Drafts and recorded answers must never start an application.
 
 ## Blocked forms
 
+Run `tests/test_application_routes.py` and `tests/test_discovery_coverage.py`.
+Check that a Built In redirect to the listing itself cannot become a form.
+An unresolved route stays out of a new daily pool. For an existing approved
+job, verify the preflight stops before filling. Check retained pages and
+changes of host. Unresponsive child frames must share one timeout and leave
+the main form's validation available.
+
 Run `.venv/bin/python -m pytest -q tests/test_repairs.py tests/test_application.py`.
 Use local fixtures with intercepted requests. Never submit a real application.
 

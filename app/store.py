@@ -192,14 +192,24 @@ class Store:
                 if protected(c,job_id):return None
             if kind=='apply' and enabled(c) and not member(c,job_id):
                 return None
-            old = c.execute("SELECT id FROM run WHERE kind=? AND job_id IS ? AND payload=? AND state IN ('queued','running')", (kind, job_id, dump(payload or {}))).fetchone()
+            state='queued'
+            if kind=='evaluate' and job_id and enabled(c):
+                from .sessions import screening_priority
+                staged=c.execute("""SELECT j.title,j.location,j.description,j.created_at,j.posted_at,b.started
+                    FROM job j JOIN batch_item i ON i.job_id=j.id JOIN daily_batch b ON b.id=i.batch_id
+                    WHERE j.id=? AND j.archived=1 AND j.status='discovered'
+                    AND b.state='searching' AND i.approved=0""",(job_id,)).fetchone()
+                if staged:
+                    state='staged'
+                    priority=screening_priority(dict(staged))
+            old = c.execute("SELECT id FROM run WHERE kind=? AND job_id IS ? AND payload=? AND state IN ('queued','running','staged')", (kind, job_id, dump(payload or {}))).fetchone()
             if old:
                 return old[0]
             if priority is None:
                 job = c.execute('SELECT title,company,description,location FROM job WHERE id=?', (job_id,)).fetchone() if job_id and kind in ('evaluate','apply') else None
                 priority = evaluation_priority(dict(job)) if job else 10
             run_id = uid()
-            c.execute("INSERT INTO run(id,kind,job_id,payload,state,available_at,created_at,updated_at,priority) VALUES (?,?,?,?,?,?,?,?,?)", (run_id, kind, job_id, dump(payload or {}), 'queued', now()+delay, now(), now(), priority))
+            c.execute("INSERT INTO run(id,kind,job_id,payload,state,available_at,created_at,updated_at,priority) VALUES (?,?,?,?,?,?,?,?,?)", (run_id, kind, job_id, dump(payload or {}), state, now()+delay, now(), now(), priority))
         return run_id
 
     def claim(self,kinds=None):
@@ -297,10 +307,13 @@ CREATE TABLE IF NOT EXISTS job(
 CREATE INDEX IF NOT EXISTS jobs_page_newest ON job(archived,coalesce(applied_at,created_at) DESC,created_at DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_page_score ON job(archived,CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,coalesce(applied_at,created_at) DESC,created_at DESC,id);
 CREATE INDEX IF NOT EXISTS jobs_search ON job(archived,title,company,notes);
+CREATE INDEX IF NOT EXISTS jobs_employer_recent ON job(lower(company),created_at DESC);
+CREATE INDEX IF NOT EXISTS jobs_url ON job(url);
 CREATE INDEX IF NOT EXISTS jobs_status ON job(status,archived,created_at);
 CREATE INDEX IF NOT EXISTS jobs_dashboard ON job(archived,status,submission_state,id,json_type(fit,'$.score'),json_extract(fit,'$.score'));
 CREATE INDEX IF NOT EXISTS jobs_confirmed_at ON job(applied_at,submission_state) WHERE applied_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS event(id TEXT PRIMARY KEY,job_id TEXT REFERENCES job(id),kind TEXT,text TEXT,details TEXT,created_at REAL);
+CREATE INDEX IF NOT EXISTS alert_posting_lookup ON event(json_extract(details,'$.source_url'),job_id) WHERE kind='job_alert_import';
 CREATE INDEX IF NOT EXISTS event_job ON event(job_id,created_at);
 CREATE INDEX IF NOT EXISTS event_recent ON event(created_at DESC);
 CREATE INDEX IF NOT EXISTS event_kind_recent ON event(kind,created_at,job_id);
@@ -308,6 +321,7 @@ CREATE TABLE IF NOT EXISTS task(id TEXT PRIMARY KEY,job_id TEXT REFERENCES job(i
 CREATE UNIQUE INDEX IF NOT EXISTS open_task_key ON task(dedup_key) WHERE state='open';
 CREATE INDEX IF NOT EXISTS task_job_state ON task(job_id,state,kind,priority,updated_at DESC);
 CREATE TABLE IF NOT EXISTS run(id TEXT PRIMARY KEY,kind TEXT,job_id TEXT REFERENCES job(id),payload TEXT,state TEXT,available_at REAL,created_at REAL,updated_at REAL,attempts INTEGER NOT NULL DEFAULT 0,error TEXT,priority INTEGER NOT NULL DEFAULT 10);
+CREATE INDEX IF NOT EXISTS run_by_stage ON run(state,kind,job_id);
 CREATE INDEX IF NOT EXISTS run_ready ON run(state,available_at);
 CREATE INDEX IF NOT EXISTS run_job_kind_state ON run(job_id,kind,state);
 CREATE TABLE IF NOT EXISTS source(id TEXT PRIMARY KEY,kind TEXT,name TEXT,locator TEXT,enabled INTEGER DEFAULT 1,last_checked REAL,last_error TEXT,count INTEGER DEFAULT 0);
@@ -329,6 +343,7 @@ CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY,category TEXT NOT NULL,t
 CREATE TABLE IF NOT EXISTS answer_review(answer_id TEXT PRIMARY KEY REFERENCES answer(id) ON DELETE CASCADE,state TEXT NOT NULL DEFAULT 'ready',note TEXT NOT NULL DEFAULT '',sources TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS answer_revision(id TEXT PRIMARY KEY,answer_id TEXT,question TEXT,answer TEXT,reason TEXT,created_at REAL);
 CREATE TABLE IF NOT EXISTS company_lead(id TEXT PRIMARY KEY,name TEXT,source TEXT,url TEXT,details TEXT,state TEXT,created_at REAL);
+CREATE INDEX IF NOT EXISTS leads_employer_recent ON company_lead(lower(name),created_at DESC) WHERE state='new';
 CREATE INDEX IF NOT EXISTS lead_state_created ON company_lead(state,created_at DESC);
 CREATE TABLE IF NOT EXISTS result_cache(key TEXT PRIMARY KEY,value TEXT NOT NULL,created_at REAL NOT NULL);
 """

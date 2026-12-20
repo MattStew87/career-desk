@@ -169,7 +169,7 @@ class Research:
             connected={x['site'] for x in await self.connection_snapshot() if x['state']=='connected'}
             if discovery:
                 if not connected:raise ResearchUnavailable('Sign-in or verification is needed; use the global sign-in check')
-                return await self.discover(read,connected)
+                return await self.discover(read,connected,page_budget=s.job_pages-run.get('pages',0))
             if job:self.store.execute("UPDATE networking_job SET state='searching',updated_at=? WHERE job_id=? AND state NOT IN ('released','held')",(now(),job['id']))
             query=job['company']+' '+job['title']
             # Start with the manager for this opening, then broaden to its team.
@@ -273,6 +273,10 @@ class Research:
             budget=(s.job_seconds)-run.get('seconds',0)
             if budget<=0:raise ResearchUnavailable('Active research time limit reached')
             contacts=await asyncio.wait_for(execute(),budget)
+            if discovery and contacts is None:
+                self.store.execute("UPDATE research_run SET state='queued',updated_at=? WHERE id=? AND state='running'",
+                                   (now(),run['id']))
+                return
             count=0 if discovery else n.complete(self.store,run,contacts)
             self.store.execute("UPDATE research_run SET state='done',people=?,error='',updated_at=? WHERE id=?",(count,now(),run['id']))
         except asyncio.CancelledError:raise
@@ -284,23 +288,46 @@ class Research:
             if job:self.store.execute("UPDATE networking_job SET state='blocked',reason=?,updated_at=? WHERE job_id=? AND state NOT IN ('released','held')",(msg,now(),job['id']))
         finally:
             self.store.execute('UPDATE research_run SET seconds=seconds+? WHERE id=?',(max(0,now()-started),run['id']))
-    async def discover(self,read,connected):
-        from . import discovery,matching
-        from .roles import search_focus, ML_TITLE
-        slot=self.store.one("SELECT count(*) n FROM daily_batch")['n']-1 if self.store.get('daily_sessions') else int(now()//10800)
-        focus=search_focus(slot)
+
+    async def discover(self,read,connected,*,page_budget=None):
+        from .job_import import import_posting
+        from .roles import search_focus
+        daily=self.store.get('daily_sessions')
+        if daily:
+            scans=self.store.one("""SELECT count(DISTINCT json_extract(payload,'$.batch')) n FROM run
+                                     WHERE kind='scan' AND job_id IS NULL""")['n']
+            start=2*max(0,scans-1)
+            focuses=[search_focus(start),search_focus(start+1)]
+        else:
+            focuses=[search_focus(int(now()//10800))]
+        cities=[c for c in self.store.get('profile',{}).get('nonremote_locations',[])
+                if c in ('Boston, MA','Washington, DC')]
         urls=[]
-        if 'linkedin' in connected:urls.append('https://www.linkedin.com/jobs/search/?keywords='+quote(focus)+'&f_WT=2&location=United%20States')
-        if 'indeed' in connected:urls.append('https://www.indeed.com/jobs?q='+quote(focus)+'&l=Remote')
-        for city in self.store.get('profile',{}).get('nonremote_locations',[]):
-            if city not in ('Boston, MA','Washington, DC'):continue
-            if 'linkedin' in connected:urls.append('https://www.linkedin.com/jobs/search/?keywords='+quote(focus)+'&location='+quote(city))
-            if 'indeed' in connected:urls.append('https://www.indeed.com/jobs?q='+quote(focus)+'&l='+quote(city))
+        for city in ('Remote',*dict.fromkeys(cities)):
+            for focus in focuses:
+                if 'linkedin' in connected:
+                    place='&f_WT=2&location=United%20States' if city=='Remote' else '&location='+quote(city)
+                    urls.append(('linkedin','https://www.linkedin.com/jobs/search/?keywords='+quote(focus)+place))
+                if 'indeed' in connected:
+                    urls.append(('indeed','https://www.indeed.com/jobs?q='+quote(focus)+'&l='+quote(city)))
+        remaining=n.settings(self.store).job_pages if page_budget is None else page_budget
+        # A small custom budget still leaves room for reading the jobs found.
+        search_limit=max(1,remaining//2)
+        async def budget_read(url):
+            nonlocal remaining
+            if remaining<=0:raise ResearchUnavailable('Research page limit reached before completion')
+            remaining-=1
+            return await read(url)
+        interrupted=False
+        def paused():
+            nonlocal interrupted
+            if daily and self.store.get('preferences',{}).get('paused',True):interrupted=True
+            return interrupted
         seen=set()
         blocked=set()
         failures=[]
         async def fetch(url,site):
-            try:return await read(url)
+            try:return await budget_read(url)
             except ResearchUnavailable as exc:
                 if 'page limit' in str(exc).lower():raise
                 blocked.add(site)
@@ -314,29 +341,52 @@ class Research:
                     self.store.execute('UPDATE research_connection SET state=?,reason=?,last_checked=? WHERE site=?',
                         (state,str(exc)[:150],now(),site))
                 return None
-        for url in urls:
-            site='indeed' if 'indeed.com' in urlsplit(url).hostname else 'linkedin'
+        groups=[]
+        searches=0
+        for site,url in urls:
             if site in blocked:continue
-            site_seen=0
+            if searches>=search_limit or remaining<=0 or paused():break
+            searches+=1
             listing=await fetch(url,site)
-            if listing is None:continue
-            for link in listing['links']:
-                from .job_links import posting_url,board_job_key
-                try:u=posting_url(link['url'])
-                except ValueError:continue
-                if ML_TITLE.search(link.get('label','').split('\n')[0]):continue
-                if not (board_job_key(u) or '').startswith(site+':') or u in seen:continue
-                if site_seen>=max(1,8//len(urls)):break
-                seen.add(u);site_seen+=1
+            if listing is not None:
+                groups.append(await asyncio.to_thread(_search_links,self.store,site,listing['links'],seen))
+        # Round robin across boards, tracks and locations so the first page cannot take the budget.
+        for group in zip_longest(*groups):
+            for item in group:
+                if not item:continue
+                site,u=item
+                if site in blocked:continue
+                if remaining<=0 or paused():break
                 posting=await fetch(u,site)
-                if posting is None:break
+                if posting is None or paused():continue
                 self.store.execute('INSERT INTO research_listing(url,title,source,checked_at) VALUES(?,?,?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title,checked_at=excluded.checked_at',(u,posting['title'],urlsplit(u).hostname,now()))
-                from .job_import import import_posting
                 try:
-                    await import_posting(self.store,self,{'url':u,'source':'research'},reader=read,prefetched=posting)
-                except (ValueError,httpx.HTTPError,ResearchUnavailable) as exc:
+                    await import_posting(self.store,self,{'url':u,'source':'research'},reader=budget_read,prefetched=posting)
+                except (ValueError,httpx.HTTPError,ResearchUnavailable):
                     # Keep unresolved listings visible without dropping the rest of the search.
                     self.store.execute("UPDATE research_listing SET state='needs_external_link' WHERE url=?",(u,))
+            if remaining<=0 or paused():break
         if failures:
             raise ResearchUnavailable('Discovery restriction: '+'; '.join(failures))
-        return []
+        return None if remaining>0 and paused() else []
+
+
+def _search_links(store,site,links,seen):
+    from .job_import import existing_job
+    from .job_links import posting_url,board_job_key
+    from .roles import AI_TITLE, DATA_TITLE, ML_TITLE
+    candidates=[]
+    with store.read_snapshot():
+        for link in links:
+            try:
+                url=posting_url(link['url'])
+                key=board_job_key(url)
+            except ValueError:continue
+            if not key or not key.startswith(site+':') or key in seen:continue
+            title=(link.get('label') or '').split('\n')[0]
+            if ML_TITLE.search(title) or re.search(r'\b(?:senior|sr|staff|principal|lead|manager|director|head|vp)\b',title,re.I):continue
+            seen.add(key)
+            if existing_job(store,url):continue
+            preferred=bool(AI_TITLE.search(title) or DATA_TITLE.search(title))
+            candidates.append((preferred,url))
+    return [(site,url) for _,url in sorted(candidates,key=lambda row:row[0],reverse=True)]

@@ -118,7 +118,18 @@ class GuardedBrowser:
             page=await self.context.new_page()
             try:
                 response=await page.goto(url,wait_until='domcontentloaded',timeout=30000)
-                await page.wait_for_timeout(1500)
+                if board=='linkedin' and '/jobs/view/' in urlsplit(url).path and response and response.ok:
+                    from playwright.async_api import TimeoutError as PageTimeout
+                    try:
+                        await page.wait_for_function('''() =>
+                            (document.querySelector('#job-details, .jobs-description-content__text, .show-more-less-html__markup')?.innerText?.length >= 100)
+                            || document.body.innerText.includes('About the job')
+                            || document.querySelector('script[type="application/ld+json"]')?.textContent?.includes('JobPosting')
+                        ''', timeout=5000)
+                    except PageTimeout:
+                        pass  # Continue with the same access and posting checks.
+                else:
+                    await page.wait_for_timeout(1500)
                 text=(await page.locator('body').inner_text(timeout=10000))[:20000]
                 status=response.status if response else 0
                 problem=access_error(status,text)
@@ -133,7 +144,15 @@ class GuardedBrowser:
                 links=await page.locator('a[href]').evaluate_all("els => els.map(e=>({url:e.href,label:(e.innerText||'').slice(0,200)})).filter(x=>x.url.startsWith('http')).slice(0,160)")
                 job_data=await page.evaluate('''() => {
                     const textOf=selector=>(document.querySelector(selector)?.innerText||'').trim();
-                    return {quick_apply:!!document.querySelector('[data-indeed-apply-jobid], .indeed-apply-button'),title:textOf('h1'),company:textOf('[data-testid="inlineHeader-companyName"], [data-testid="company-name"], .job-details-jobs-unified-top-card__company-name'),location:textOf('[data-testid="job-location"], .job-details-jobs-unified-top-card__primary-description-container'),description:textOf('#jobDescriptionText, .jobs-description-content__text'),json_ld:Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0,10).map(e=>e.textContent.slice(0,64000)),buttons:Array.from(document.querySelectorAll('button')).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,80)};
+                    return {
+                        quick_apply:!!document.querySelector('[data-indeed-apply-jobid], .indeed-apply-button'),
+                        title:textOf('.job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, .top-card-layout__title') || textOf('h1'),
+                        company:textOf('[data-testid="inlineHeader-companyName"], [data-testid="company-name"], .job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link, .topcard__flavor a[href*="/company/"]'),
+                        location:textOf('[data-testid="job-location"], .job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet'),
+                        description:textOf('#jobDescriptionText, #job-details, .jobs-description-content__text, .jobs-box__html-content, .description__text .show-more-less-html__markup'),
+                        json_ld:Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0,10).map(e=>e.textContent.slice(0,64000)),
+                        buttons:Array.from(document.querySelectorAll('button')).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,80)
+                    };
                 }''')
                 if url==SITES['indeed']:
                     # Only boolean account controls leave the browser, never account identifiers.

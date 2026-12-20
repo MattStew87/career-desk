@@ -3,6 +3,9 @@ import base64,json,re,zlib
 from urllib.parse import urlsplit,parse_qs
 from .net import canonical_url
 
+_HANDSHAKE=re.compile(r'(?:[a-z0-9-]+\.)?joinhandshake\.com')
+_JOB=re.compile(r'/(?:stu/)?jobs/([0-9]{1,20})')
+
 
 def posting_url(value):
     url=canonical_url(value);p=urlsplit(url);host=p.hostname or ''
@@ -30,6 +33,10 @@ def posting_url(value):
     if host in ('linkedin.com','www.linkedin.com'):
         match=re.fullmatch(r'/(?:comm/)?jobs/view/(?:[^/]*-)?(\d+)/?',p.path)
         if match:return 'https://www.linkedin.com/jobs/view/'+match[1]
+    if _HANDSHAKE.fullmatch(host):
+        if p.scheme=='https' and p.netloc==host and _JOB.fullmatch(p.path):
+            return 'https://'+host+p.path
+        raise ValueError('Use a direct Handshake job link')
     if urlsplit(value).hostname=='cts.indeed.com':raise ValueError('The Indeed email link is not a supported job-posting link')
     if re.search(r'/(?:unsubscribe|email-preferences|settings|messaging|feedback)(?:/|$)',p.path,re.I):
         raise ValueError('Use the job-posting link, not an email action or application action link')
@@ -38,6 +45,9 @@ def posting_url(value):
 
 def board_job_key(value):
     host=urlsplit(canonical_url(value)).hostname or ''
+    if _HANDSHAKE.fullmatch(host):
+        match=_JOB.fullmatch(urlsplit(posting_url(value)).path)
+        return 'handshake:'+match[1]
     if host not in ('cts.indeed.com','linkedin.com','www.linkedin.com') and not re.fullmatch(r'(?:[a-z]+\.)?indeed\.(?:com|co\.uk|ca)',host):return None
     url=posting_url(value);p=urlsplit(url)
     if p.hostname=='www.indeed.com' and p.path=='/viewjob':

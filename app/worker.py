@@ -57,8 +57,8 @@ class Worker:
         await self.research.start()
         self.proactive.start()
         self.runner=asyncio.create_task(self.loop(('apply',)))
-        self.background=asyncio.create_task(self.loop(('scan','import','posting_check','company_board','contact_email')))
-        self.extra_workers=[asyncio.create_task(self.loop(kinds)) for kinds in [('apply',),('mail',),('answer','questions'),*[('evaluate','network_score')]*3]]
+        self.background=asyncio.create_task(self.loop(('scan','posting_check','company_board','contact_email')))
+        self.extra_workers=[asyncio.create_task(self.loop(kinds)) for kinds in [('apply',),('import',),('mail',),('answer','questions'),*[('evaluate','network_score')]*3]]
         from .saic_review import clock
         self.extra_workers.append(asyncio.create_task(clock(self.store,self.ai)))
         self.scheduler=asyncio.create_task(self.schedule())
@@ -72,7 +72,7 @@ class Worker:
                 if (not daily or not p.paused) and stamp-self.store.get('posting_checks_scheduled',0)>=300:
                     from . import posting_health, company_boards
                     posting_health.schedule(self.store)
-                    company_boards.schedule(self.store)
+                    await asyncio.to_thread(company_boards.schedule,self.store)
                     from .contact_email import schedule as schedule_emails
                     schedule_emails(self.store)
                     self.store.set('posting_checks_scheduled',stamp)
@@ -153,7 +153,8 @@ class Worker:
             await discover(self.store,payload['company'])
         elif kind=='import':
             from .job_import import import_posting
-            await import_posting(self.store,self.research,payload)
+            async with asyncio.timeout(45):
+                await import_posting(self.store,self.research,payload)
         elif kind=='answer':
             from .workflow import process_saved_answer
             await process_saved_answer(self.store,self.ai,payload)
@@ -314,11 +315,13 @@ class Worker:
             except asyncio.CancelledError:
                 if run: self.store.finish(run['id'],'queued','Worker stopped')
                 raise
+            except discovery.ScanPaused:
+                self.store.finish(run['id'],'queued')
             except ResearchUnavailable as e:
                 if run and run['kind'] in ('import','apply'):
                     if run['kind']=='import':
                         from .job_import import recoverable_import_site
-                        if not recoverable_import_site(json.loads(run['payload']),str(e),run['attempts']):
+                        if not recoverable_import_site(json.loads(run['payload']),str(e),run['attempts']+1):
                             self.store.finish(run['id'],'failed','Posting import: '+str(e)[:350])
                             continue
                     message='Research access: '+str(e)[:350]
@@ -346,7 +349,13 @@ class Worker:
                         job=self.store.job(run['job_id'])
                         if job and job['submission_state']=='none' and job['status'] not in ('skipped','withdrawn','applied','interview','offer','rejected'):
                             self.store.update_job(job['id'],status='needs_you')
-                            self.store.task('browser','Agent needs attention',message+' No application answer is missing. Retry with the agent; if it repeats, the integration needs fixing.',job['id'],details={'intervention':'retry','question':''},priority=2)
+                            route_issue=isinstance(e,discovery.PostingReviewRequired)
+                            title='Employer form unavailable' if route_issue else 'Agent needs attention'
+                            body=message if route_issue else message+' No application answer is missing. Retry with the agent; if it repeats, the integration needs fixing.'
+                            self.store.task('browser',title,body,job['id'],details={'intervention':'retry','question':''},priority=2)
+                    elif run['kind']=='import' and run['attempts']+1+json.loads(run['payload']).get('previous_attempts',0)>=3:
+                        self.store.finish(run['id'],'failed','Posting import: '+message)
+                        continue
                     elif run['attempts']<3:
                         self.store.execute("UPDATE run SET state='queued',available_at=?,error=?,updated_at=? WHERE id=?",(now()+min(1800,60*2**run['attempts']),message,now(),run['id']))
                     else:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import hashlib
@@ -8,7 +9,7 @@ from .profile import Profile, Preferences
 from .providers import BOOL, STR, STRINGS, object_schema
 from .store import dump, now
 from .roles import PRIORITIES, family, title_candidate, evaluation_priority
-from . import compensation, knowledge
+from . import compensation, knowledge, models
 from . import experience_policy, networking_score, location_policy
 
 
@@ -112,7 +113,7 @@ async def evaluate(store,ai,job_id):
         store.execute("UPDATE networking_job SET state='not_eligible',reason=?,updated_at=? WHERE job_id=?",(reason,now(),job_id))
         store.event('evaluated',reason,job_id)
         return
-    result=await grade(store,ai,job,profile,job_id)
+    result=await grade(store,ai,job,profile,job_id,defer_networking=staged)
     p=Preferences(**store.get('preferences',{}))
     if result is None:return
     from .networking import referral_min_score,referral_label,ensure_referral
@@ -120,7 +121,11 @@ async def evaluate(store,ai,job_id):
     if minimum and result['score']<minimum:
         result['decision']='skip'
         result['concerns'].append(f'Fit score is below the {minimum}/100 referral threshold.')
-    result['networking']=networking_score.normalize(result.get('networking'),result)
+    if staged:
+        result.pop('networking',None)
+        result['networking_deferred']=True
+    else:
+        result['networking']=networking_score.normalize(result.get('networking'),result)
     status={'match':'matched','review':'review','skip':'skipped'}[result['decision']]
     requirements={k:result[k] for k in ('remote','eligible_location','full_time','hours','hours_compatible','on_call','travel','seniority','benefits','evidence')}
     store.update_job(job_id,status=status,fit=result,requirements=requirements,salary_min=result['salary_min'],salary_max=result['salary_max'],currency=result['currency'],salary_period=result['salary_period'])
@@ -145,15 +150,29 @@ async def evaluate(store,ai,job_id):
         if status=='matched' and profile['auto_submit'] and not p.paused: store.enqueue('apply',job_id)
 
 
-async def grade(store,ai,job,profile,job_id=None,*,manual_review=False):
+def _match_key(prompt,context,schema,settings):
+    providers={'api_only':['api'],'codex_only':['codex'],'api_first':['api','codex']}[settings.provider]
+    routes={provider:[models.route(settings,'match',provider,escalate=flag) for flag in (False,True)]
+            for provider in providers}
+    payload=json.dumps([prompt,context,schema,routes],sort_keys=True,ensure_ascii=False,separators=(',',':'))
+    return 'match:'+hashlib.sha256(payload.encode()).hexdigest()
+
+
+async def grade(store,ai,job,profile,job_id=None,*,manual_review=False,defer_networking=False):
     """Score one screened posting without advancing its application workflow."""
-    facts=knowledge.search(store,job['title']+' '+job['description'],limit=14,max_chars=7000)
-    preferences={k:v for k,v in profile.items() if not k.startswith('salary_') and k not in ('primary_email','phone','linkedin','github','portfolio')}
-    prompt=MATCH_PROMPT+'''\nUse candidate_evidence from all supplied sources, including the current approved résumés, verified projects and saved answers, by meaning. A different question wording is not missing experience. In volume_mode, favor applications to reasonably relevant roles even with gaps in preferred tools, years, or depth. These gaps are visible concerns, not requests to the candidate for permission. Judge relevance to the core work, not perfect checklist coverage. Do not assume AI-assisted work means no programming experience. Unsupported proficiency must never become a claimed qualification. Preserve explicit remote, location, employment, hours, salary and excluded-role constraints. A score of 60-74 can represent a worthwhile adjacent opportunity; poor core-role fit scores below 60. When apply_with_missing_terms is enabled, do not describe omitted salary, hours, benefits, travel or on-call details as needing approval or confirmation before applying. Record them as not specified and leave the fit score unchanged. Only actual conflicting terms, genuine scope mismatch, or unresolved remote/residence eligibility should prevent an otherwise relevant role from progressing.'''
+    description='\n'.join(' '.join(line.split()) for line in job['description'].splitlines() if line.strip())
+    query=job['title']+' '+(description or PRIORITIES)
+    found=await asyncio.to_thread(knowledge.search,store,query,limit=14,max_chars=7000)
+    # Profile facts are already in the payload. Keep only independent evidence and its source IDs.
+    facts={'evidence':[f for f in found['evidence'] if not f['source'].startswith('profile:')]}
+    excluded={'name','email','primary_email','phone','linkedin','github','portfolio','demographic_policy',
+              'cover_letters','auto_submit','auto_create_accounts'}
+    preferences={k:v for k,v in profile.items() if not k.startswith('salary_') and k not in excluded}
+    prompt=MATCH_PROMPT+'''\nUse candidate_evidence from approved résumés, verified projects and saved answers by meaning. In volume_mode favor relevant jobs despite preferred tool, year or depth gaps. Report these as concerns without requesting permission. Never waive mandatory requirements. Score worthwhile adjacent opportunities 60-74 and poor core-role fit below 60. Cite profile fields as profile.<field> and other evidence by exact source ID.'''
     prompt+='''\nSeparately extract eligibility gates with exact posting quotes and supporting candidate source IDs. Write each requirement as a short, specific noun phrase (2–8 words), retaining thresholds and technology names. Put explanations only in reason. Include essential day-one skills and required level/scope. Distinguish preferred tools and transferable skills from mandatory expertise. If a required tool is explicitly known only through reading or not used at all, mark conflict when hands-on expertise is essential; do not pretend general experience satisfies it. Mark unknown for an important required qualification with insufficient evidence. Apply the explicit required-years policy; do not waive a mandatory experience minimum based on general scope similarity. Omitted employment terms are not qualification gates. A high fit score never overrides an essential or level conflict.'''
     prompt+='\n'+experience_policy.policy(store)
     schema=FIT_SCHEMA
-    if manual_review:
+    if manual_review or defer_networking:
         schema=object_schema({k:v for k,v in FIT_SCHEMA['properties'].items() if k!='networking'})
     else:
         prompt+='\n'+networking_score.PROMPT
@@ -164,10 +183,10 @@ data (production data engineering or shared data infrastructure), or outside. Ci
 passage from the description establishing that responsibility as core_duty_quote. Use outside and skip
 when neither track is a primary responsibility. Merely using vendor AI or mentioning company technology
 is insufficient. For outside roles use an empty quote. Judge location separately.'''
-    context={'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,'job':{k:job[k] for k in ('company','title','description','location','salary_min','salary_max','currency','salary_period')}}
-    settings=store.get('preferences',{})
-    routing={k:settings.get(k) for k in ('model_routes','model_api','model_codex','provider')}
-    key='match:'+hashlib.sha256(dump([prompt,context,routing]).encode()).hexdigest()
+    posting={k:job[k] for k in ('company','title','location','salary_min','salary_max','currency','salary_period')}
+    context={'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,
+             'job':{**posting,'description':description}}
+    key=_match_key(prompt,context,schema,Preferences(**store.get('preferences',{})))
     cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',(key,now()-30*86400))
     result=json.loads(cached['value']) if cached else await ai.decide('match',prompt,context,schema,job_id)
     if not cached: store.execute('INSERT OR REPLACE INTO result_cache VALUES(?,?,?)',(key,dump(result),now()))

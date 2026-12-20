@@ -59,6 +59,13 @@ def record(store,company,state,attempted=(),sources=(),reason='',*,connection=No
 
 
 def schedule(store):
+    with store.read_snapshot():
+        pending=list(_due_companies(store))
+    for name in pending:
+        store.enqueue('company_board',payload={'company':name},priority=30)
+
+
+def _due_companies(store):
     if paused(store):return
     from .saic_review import identity
     checked=store.get('company_board_checks',{})
@@ -68,13 +75,13 @@ def schedule(store):
         prior=checked.get(name.casefold(),{})
         if prior.get('state')=='not_found' and 'hiring_links' in prior:
             if set(hiring_links(store,name))-set(prior['hiring_links']):
-                store.enqueue('company_board',payload={'company':name},priority=30)
+                yield name
             continue
         if prior.get('auto_stopped') or prior.get('state') in ('ambiguous','not_found','needs_adapter'):continue
         if prior.get('next_check',0)>now():
             latest=store.one('SELECT max(created_at) stamp FROM job WHERE lower(company)=lower(?)',(name,))
             if prior.get('state') in ('found','existing','excluded') or not latest or (latest['stamp'] or 0)<=prior.get('checked_at',0):continue
-        store.enqueue('company_board',payload={'company':name},priority=30)
+        yield name
 
 
 async def discover(store,company,*,maintenance=False):

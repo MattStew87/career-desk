@@ -21,13 +21,13 @@ def is_board(url):
 
 def links(html):
     soup = BeautifulSoup(html, 'html.parser')
-    result = []
+    result = {}
     for a in soup.select('h2.job-title a[href]'):
         url = canonical_url(urljoin(BOARD, a['href']))
         p = urlsplit(url)
         if p.hostname == 'venturefizz.com' and p.path.startswith('/job/') and title_candidate(a.get_text(' ', strip=True)):
-            if url not in result: result.append(url)
-    return result[:40]
+            result[url] = None
+    return list(result)
 
 
 def parse(url, html):
@@ -63,7 +63,9 @@ def parse(url, html):
                 url=url, apply_url=apply_url, external_key=job_key(apply_url), posted_at=node.get('datePosted'))
 
 
-async def fetch_jobs():
+async def fetch_jobs(source=None):
+    from .discovery import detail_window, advance_window
+    if source is None: source = {}
     # No signed-in profile, form interactions, or changes to application browsers.
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path='/usr/bin/google-chrome', headless=True, chromium_sandbox=True)
@@ -85,14 +87,20 @@ async def fetch_jobs():
                     raise ValueError('VentureFizz returned an unavailable page')
                 return await page.content()
             listing = await read(BOARD + '/?filter-orderby=newest&jobs_ppp=100')
-            urls = links(listing)
+            urls = await asyncio.to_thread(links, listing)
             if not urls: raise ValueError('VentureFizz returned no readable matching job links')
+            urls = await asyncio.to_thread(detail_window, source, urls, 60)
+            if not urls: return []
             results = []
+            attempted = 0
             deadline = asyncio.get_running_loop().time() + 65
             for url in urls:
                 if asyncio.get_running_loop().time() > deadline: break
-                try: results.append(parse(url, await read(url)))
+                attempted += 1
+                try: results.append(await asyncio.to_thread(parse, url, await read(url)))
                 except (ValueError, TimeoutError, BrowserError): continue
+            advance_window(source, attempted)
+            if len(results) < len(urls): source['_partial'] = True
             if not results: raise ValueError('VentureFizz job details could not be read; no jobs imported')
             return results
         finally:

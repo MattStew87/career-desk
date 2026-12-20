@@ -96,7 +96,7 @@ A matching employer domain can supplement an already confirmed submission
 with an exact role and timing match. Verification codes never confirm a job.
 [Verification steps](../tests/features/history.md#application-email).
 
-### Wellfound alerts
+### Job alerts from Handshake, LinkedIn and Wellfound
 
 [The parser](wellfound.py) reads email content, including HTML links missing
 from the text alternative. [Routing](alert_import.py) records employer names
@@ -104,11 +104,17 @@ for the ordinary company board checks. Clear alerts with usable evidence need
 no model call. For unusual wording the mail classifier can identify employer
 names that appear verbatim in visible text.
 
-Only supported direct Greenhouse, Lever and Ashby postings are queued for the
-next search. Career Desk leaves Wellfound pages and opaque email links alone.
+Handshake and Wellfound alerts can supply direct Greenhouse, Lever and Ashby
+links. Handshake alerts can also contain campus or app job links. A numeric
+posting ID identifies the same opportunity across campuses and tracking URLs.
+LinkedIn digests supply direct job IDs. The read-only browser waits briefly
+for job details and can recover an employer from a matching tab title. A
+navigation page or a different listing cannot stand in for the requested role.
+
+Career Desk leaves Wellfound pages and opaque email links alone.
 If neither a usable company nor a supported posting is present, the original
 message and the reason stay in mail history. No alert starts a session or
-grants application approval. [Verify the route](../tests/features/history.md#wellfound-alerts).
+grants application approval. [Verify the route](../tests/features/history.md#job-alerts).
 
 ### Job alert import recovery
 
@@ -117,6 +123,12 @@ reason in the run history. It does not invalidate the account session. Only
 recognized browser access problems on the relevant board can resume after
 reconnection, with three attempts total per import. See
 `tests/test_job_alert_import.py` for reconnect and failure cases.
+
+For the alert reader upgrade, `alert_import.restage_recent(store)` previews
+counts for up to 14 days of synced LinkedIn and Handshake alerts. After a
+backup, `apply=True` queues eligible missed links for the next search, including
+old extraction failures below the retry limit. This is an explicit repair.
+Running it again does not reset attempts or restart completed imports.
 
 ### Browser access failures
 

@@ -9,7 +9,7 @@ from ..profile import readiness
 from ..store import now
 from ..workflow import capacity
 from . import shortlist
-from . import OPEN, MEMBERS, POOL, SIZE, TZ, _finish, _pause, rank
+from . import OPEN, MEMBERS, POOL, SIZE, IMPORT_WINDOW, TZ, _finish, _pause, rank
 
 
 def level(row):
@@ -19,7 +19,7 @@ def level(row):
     return 2 if re.search(r'\b(mid|II|intermediate)\b',title,re.I) else 1
 
 
-def freeze(store,batch):
+def freeze(store,batch,*,limited=False):
     stamp=now()
     floor=store.get('preferences',{}).get('min_score',75)
     rows=store.rows(f"""SELECT j.* FROM job j WHERE id IN ({POOL}) AND archived=1
@@ -36,8 +36,20 @@ def freeze(store,batch):
         eligible.append((ordering,bonus,source,job['id']))
     with store.connect(True) as c:
         current=c.execute(OPEN).fetchone()
-        if not current or current['id']!=batch['id'] or current['state']!='searching':
+        if (not current or current['id']!=batch['id'] or current['state']!='searching'
+                or c.execute("SELECT 1 FROM setting WHERE key='preferences' AND json_extract(value,'$.paused')").fetchone()):
             return
+        # Only spend grades on the remaining slots. Staging survives a restart.
+        if not limited and len(eligible)<SIZE:
+            released=c.execute(f"""UPDATE run SET state='queued',updated_at=? WHERE id IN (
+                SELECT id FROM run WHERE kind='evaluate' AND state='staged' AND job_id IN ({POOL})
+                ORDER BY priority,created_at,id LIMIT ?)""",(stamp,SIZE-len(eligible)))
+            if released.rowcount:
+                return
+        c.execute(f"""UPDATE run SET state='cancelled',updated_at=? WHERE kind='evaluate'
+                      AND state='staged' AND job_id IN ({POOL})""",(stamp,))
+        if limited:
+            c.execute("UPDATE daily_batch SET reason='Grading limit reached' WHERE id=?",(batch['id'],))
         for position,(_,bonus,source,jid) in enumerate(sorted(eligible)[:SIZE],1):
             c.execute("UPDATE batch_item SET position=?, bonus=?, date_source=? WHERE job_id=? AND batch_id=?",
                       (position,bonus,source,jid,batch['id']))
@@ -47,7 +59,7 @@ def freeze(store,batch):
         elif c.execute("SELECT 1 FROM batch_item WHERE batch_id=? AND approved=1",(batch['id'],)).fetchone():
             c.execute("UPDATE daily_batch SET state='applying' WHERE id=?",(batch['id'],))
         else:
-            _finish(c,batch,'No qualifying roles found')
+            _finish(c,batch,'Grading limit reached' if limited else 'No qualifying roles found')
 
 
 def tick(store):
@@ -57,16 +69,19 @@ def tick(store):
     limits=capacity(store)
     limit_reached=(limits['call_limit'] and limits['calls']>=limits['call_limit'])
     if batch['state']=='searching':
-        if limit_reached or (limits['evaluation_limit'] and limits['evaluations']>=limits['evaluation_limit']):
+        limited=limit_reached or (limits['evaluation_limit'] and limits['evaluations']>=limits['evaluation_limit'])
+        if limited:
             store.execute(f"UPDATE run SET state='waiting',error='Grading limit reached' WHERE state='queued' AND kind='evaluate' AND job_id IN ({POOL})")
         if store.one(f"""SELECT 1 FROM run WHERE state IN ('queued','running')
-               AND (kind IN ('scan','import') OR (kind='evaluate' AND job_id IN ({POOL})))"""):
+               AND (kind='scan' OR (kind='import' AND (state='running' OR
+                    (available_at<=? AND ?<?))) OR (kind='evaluate' AND job_id IN ({POOL})))""",
+                     (batch['started'],now(),batch['started']+IMPORT_WINDOW)):
             return
         if store.one("SELECT 1 FROM research_run WHERE run_key=? AND state IN ('queued','running')",('jobs:'+batch['id'],)):
             if store.get('research_browser_mode')=='research':
                 return
             store.execute("UPDATE research_run SET state='waiting' WHERE run_key=? AND state='queued'",('jobs:'+batch['id'],))
-        freeze(store,batch)
+        freeze(store,batch,limited=limited)
         return
     if limit_reached or (limits['submission_limit'] and limits['submissions']>=limits['submission_limit']):
         with store.connect(True) as c:
@@ -118,7 +133,17 @@ def dashboard(store):
             AND (i.position IS NOT NULL OR i.approved=0)""",(bid,)))
         batch['sources']=store.one("""SELECT count(*) checked,count(last_error) errors FROM source
             WHERE last_checked BETWEEN ? AND ? AND NOT saic_job(name,locator,'','','')""",window)
-        batch['failures']=store.one("""SELECT count(*) n FROM run WHERE created_at>=? AND created_at<=?
+        scan=c.execute("""SELECT details FROM event WHERE kind='scan' AND created_at>=?
+                          AND json_extract(details,'$.batch')=? ORDER BY created_at DESC LIMIT 1""",(window[0],bid)).fetchone()
+        stats=json.loads(scan[0]) if scan else {}
+        batch['listings']=stats.get('listings')
+        batch['partial']=stats.get('partial',0)
+        if 'checked' in stats:
+            batch['sources']={'checked':stats['checked'],'errors':stats['errors']}
+        batch['unresolved']=stats.get('unresolved',0)
+        batch['deferred_alerts']=c.execute("""SELECT count(*) FROM run WHERE kind='import'
+                AND state='queued' AND created_at<=? AND available_at<=?""",(window[0],window[0])).fetchone()[0]
+        batch['failures']=store.one("""SELECT count(*) n FROM run WHERE updated_at>=? AND updated_at<=?
                 AND kind IN ('evaluate','scan','import') AND state IN ('failed','waiting')""",window)['n']
         batch['failures']+=store.one("SELECT count(*) n FROM research_run WHERE run_key=? AND state IN ('waiting','failed')",('jobs:'+bid,))['n']
         profile=store.get('profile',{})

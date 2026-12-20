@@ -34,15 +34,14 @@ def validate(program):
 
 def extract(html,url,rules):
     from .roles import title_candidate
-    found=[]
+    found={}
     for a in BeautifulSoup(html[:4_000_000],'html.parser').select('a[href]'):
         target=urljoin(url,a['href']);p=urlsplit(target)
         if p.scheme!='https' or p.username or p.password:continue
         if not title_candidate(a.get_text(' ',strip=True)):continue
         if any(p.hostname==r['host'] and p.path.startswith(r['prefix']) for r in rules):
-            if target not in found:found.append(target)
-        if len(found)>=100:break
-    return found
+            found[target]=None
+    return list(found)
 
 
 def execute(program,html,url):
@@ -74,7 +73,7 @@ async def detail(url,company):
     from .roles import title_candidate
     final,html=await asyncio.wait_for(read(url),15)
     if urlsplit(final).hostname!=urlsplit(url).hostname:raise ValueError('Job redirected to a different host')
-    job=parse_job_page(final,html)
+    job=await asyncio.to_thread(parse_job_page,final,html)
     if not title_candidate(job.get('title','')) or len(job.get('description',''))<200:raise ValueError('No complete job detail')
     normalize=lambda s:''.join(c for c in s.casefold() if c.isalnum())
     if job.get('company') and normalize(job['company'])!=normalize(company):raise ValueError('Employer does not match')
@@ -87,8 +86,8 @@ async def build(company,url,diagnostics=None):
     diagnostics=diagnostics if diagnostics is not None else {}
     final,html=await read(url,require_links=True)
     if urlsplit(final).hostname!=urlsplit(url).hostname:raise ValueError('Board redirected to a different host')
-    program=propose(final,html)
-    urls=execute(program,html,final)
+    program=await asyncio.to_thread(propose,final,html)
+    urls=await asyncio.to_thread(execute,program,html,final)
     diagnostics.update({'candidate':program,'sample_urls':urls[:2],'listing_sha256':hashlib.sha256(html.encode()).hexdigest()})
     if len(urls)<2:raise ValueError('Need two independent job pages to test a reader')
     # Test against real detail pages, not only the listing used to infer the rules.
@@ -100,7 +99,7 @@ async def build(company,url,diagnostics=None):
         await asyncio.gather(*tasks,return_exceptions=True)
     if len({j['external_key'] for j in jobs})!=2:raise ValueError('Duplicate test jobs')
     fresh_url,fresh_html=await read(final,require_links=True)
-    fresh=execute(program,fresh_html,fresh_url)
+    fresh=await asyncio.to_thread(execute,program,fresh_html,fresh_url)
     if not set(urls[:2]).issubset(fresh):raise ValueError('Reader did not reproduce its test results')
     if execute(program,'<a href="https://other.example/jobs/1">Software Engineer</a>',final):raise ValueError('Cross-host isolation failed')
     program['tests']={'checked_at':now(),'sample_urls':urls[:2],'listing_sha256':hashlib.sha256(html.encode()).hexdigest(),'checks':['two_job_details','employer_match','repeat_read','cross_host_isolation']}
@@ -108,14 +107,30 @@ async def build(company,url,diagnostics=None):
 
 
 async def fetch_jobs(source):
+    deadline=asyncio.get_running_loop().time()+65
     program=validate(json.loads(source['locator']))
     final,html=await read(program['board'],require_links=True)
     if urlsplit(final).hostname!=urlsplit(program['board']).hostname:raise ValueError('Board host changed')
-    urls=execute(program,html,final)
+    urls=await asyncio.to_thread(execute,program,html,final)
     if not urls:raise ValueError('Reader no longer finds roles; requires revalidation')
+    from .discovery import detail_window,advance_window
+    urls=await asyncio.to_thread(detail_window,source,urls,32)
     results=[]
-    for url in urls[:source.get('validation_limit',20)]:
-        results.append(await detail(url,source['name']))
+    attempted=0
+    for start in range(0,len(urls),3):
+        if asyncio.get_running_loop().time()>deadline:
+            source['_partial']=True
+            break
+        group=await asyncio.gather(*(detail(u,source['name']) for u in urls[start:start+3]),
+                                   return_exceptions=True)
+        attempted+=len(group)
+        for item in group:
+            if isinstance(item,Exception):
+                if 'validation_limit' in source:raise item
+                source['_partial']=True
+            else:results.append(item)
+    advance_window(source,attempted)
+    if urls and not results:raise ValueError('Reader no longer returns valid details; requires revalidation')
     return results
 
 

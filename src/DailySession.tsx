@@ -13,7 +13,7 @@ type Item = PublishedPay & {
 type Batch = {
   id:string|null; state:'idle'|'searching'|'review'|'applying'|'finished'; items:Item[];
   can_start:boolean; today:boolean; started:number; reason:string; failures:number; sources?:{checked:number;errors:number};
-  searched:number; graded:number; shortlisted:number; selected:number; attempted:number; confirmed:number; blocked:number;
+  listings?:number|null; partial?:number; unresolved?:number; deferred_alerts?:number; searched:number; graded:number; shortlisted:number; selected:number; attempted:number; confirmed:number; blocked:number;
 };
 type Props = {
   batch:Batch; paused:boolean; busy:boolean; openJob:(id:string)=>void;
@@ -42,6 +42,13 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
   const numbers=searching||review?
     [['Boards checked',b.sources?.checked],['Candidates',b.searched],['Graded',b.graded],['Shortlisted',b.shortlisted]]:
     [['Roles approved',b.selected],['Submit attempts',b.attempted],['Receipt confirmed',b.confirmed],['Need attention',b.blocked]];
+  const gaps=[
+    b.partial&&b.partial+' limited scans',
+    b.unresolved&&b.unresolved+' missing employer links',
+    b.sources?.errors&&b.sources.errors+' board errors',
+    b.failures&&b.failures+' failed or pending checks',
+    !searching&&b.deferred_alerts&&b.deferred_alerts+' alerts saved for later'
+  ].filter(Boolean);
   return <section className="panel overview-panel daily" data-phase={b.state} aria-label="Daily session">
     <div className="daily-head">
       {b.state==='idle'&&<span className="daily-scan"><ScanSearch size={32} aria-hidden/></span>}
@@ -50,8 +57,12 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
         <h2 aria-live="polite">{allRoles?'Batch roles':title}</h2>
         {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
         {locked&&!allRoles&&<p>Resolve or skip the remaining roles to unlock the next 40.</p>}
-        {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
-        {review&&<p>{b.graded} of {b.searched} roles graded across {b.sources?.checked??0} {b.sources?.checked===1?'board':'boards'}. Flagged roles need separate approval.</p>}
+        {searching&&<p>{b.listings==null?'Checking boards and collecting fresh listings.':'Ranking candidates and grading the strongest matches first.'} Applications wait for your approval.</p>}
+        {(review||finished&&!b.shortlisted&&b.listings!=null)&&<p>
+          {b.listings!=null&&b.listings.toLocaleString()+' board listings checked. '}
+          {b.searched} candidates across all sources · {b.graded} scored · {b.shortlisted} shortlisted.
+          {review&&' Flagged roles need separate approval.'}
+        </p>}
         {b.state==='applying'&&<p>Only approved roles can run. You can answer questions while other roles continue.</p>}
       </div>
       <div className="daily-buttons">
@@ -68,7 +79,7 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
       </div>
     </div>
     {active&&<dl className="daily-counts">{numbers.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n??0}</dd></div>)}</dl>}
-    {Boolean(b.sources?.errors||b.failures)&&<p className="helper">Partial coverage · {b.sources?.errors} board errors · {b.failures} unfinished checks. <a href="#settings/sources">View sources</a></p>}
+    {gaps.length>0&&<p className="helper">Partial coverage · {gaps.join(' · ')}. <a href="#settings/sources">View sources</a></p>}
     {review&&<>
       <div className="daily-actions">
         <strong aria-live="polite">{selected.length} of {b.items.length} selected</strong>

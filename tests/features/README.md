@@ -3,6 +3,7 @@
 | User path | Implementation | Verification |
 | --- | --- | --- |
 | Today → Start session, pause, approve, remaining roles and Next 40 lock | [Sessions](../../app/sessions/README.md) | [Batch lifecycle](sessions.md) |
+| Today → board coverage, candidate ranking, backfill and refresh recovery | [Search](../../app/sessions/README.md#how-a-search-fills) | [Search coverage](sessions.md#search-coverage) |
 | Job preferences → ranking, salary and Review flags | [Role filters](../../app/roles.py) | [Ranking](matching.md) |
 | Applications → SAIC Review, manual reporting and independent daily scan | [SAIC](../../app/README.md#saic-review) | [Schedule and workflow](applications.md#saic-review) |
 | Applications → filters, pagination, selection and adding to a running batch | [Application list](../../src/main.tsx) | [Navigation](applications.md) and [Review](sessions.md) |
@@ -17,7 +18,7 @@
 | People → Job contacts, research, conversation drafts, profile and referral holds | [Networking](../../app/networking.py) | [Contacts](people.md) |
 | People → LinkedIn and Indeed connection alerts | [Account checks](../../app/research.py) | [Reconnect checks](people.md#connection-checks) |
 | Connections → Hunter.io and Job contacts → work email | [Email lookup](../../app/contact_email.py), [OpenEnrich](../../app/openenrich.py) and [Hunter](../../app/hunter.py) | [Work email](people.md#work-email) |
-| Wellfound alerts → employer leads and session imports | [Alert routing](../../app/alert_import.py) | [Inbox to session](history.md#wellfound-alerts) |
+| Handshake, LinkedIn and Wellfound alerts → session imports and employer leads | [Alert routing](../../app/alert_import.py) | [Inbox to session](history.md#job-alerts) |
 | Applications → linked email | [Gmail and receipts](../../app/mail.py) | [Message matching](history.md#application-email) |
 | Applications → employer portals and history | [Dashboard](../../src/README.md) | [History](history.md) |
 | Settings → profile, résumés, permissions, connections, discovery, usage and backups | [Settings](../../src/main.tsx) | [Settings and evidence](history.md) |
