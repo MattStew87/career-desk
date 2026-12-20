@@ -9,7 +9,9 @@ the report, including two roles at the same employer. Ambiguous receipts stay
 unlinked. Drafts and recorded answers must never start an application.
 
 Use `node tests/pagination-browser.mjs` for page changes, delayed filters,
-contact history and saved limits. `npm run test:ui` covers retrying a failed
+contact history and saved limits. At desktop and phone widths verify the
+page and range align left, Next aligns right and the controls stay visible
+after a failed page request. `npm run test:ui` covers retrying a failed
 detail request. The daily browser fixture checks the evidence countdown
 and both manual outcomes. Use `tests/test_performance.py` to guard read-only
 detail access, bounded query counts and stable ordering.

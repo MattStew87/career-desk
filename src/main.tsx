@@ -6,7 +6,7 @@ import {People,ResearchAccess,JobNetworking,NetworkingSettings} from './People';
 import {ModelRoutes} from './ModelRoutes';
 import React, {useEffect, useRef, useState, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Activity, ArrowUpRight, Bell, BriefcaseBusiness, Check, CheckCircle2, ChevronRight, Circle, Clock3, Download, ExternalLink, FileText, Inbox, LoaderCircle, LogOut, Menu, Image as ImageIcon, Plus, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Upload, X} from 'lucide-react';
+import {Activity, ArrowUpRight, Bell, BriefcaseBusiness, Check, CheckCircle2, ChevronLeft, ChevronRight, Circle, Clock3, Download, ExternalLink, FileText, Inbox, LoaderCircle, LogOut, Menu, Image as ImageIcon, Plus, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Upload, X} from 'lucide-react';
 import './style.css';
 import './theme.css';
 import './workspace.css';
@@ -459,13 +459,19 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
         </label>}
         {row}
       </div>
-    })}</>}</section></section>
-    <div className="overview-links">
-      {shownPage>0&&<button className="subtle" disabled={loading} onClick={()=>turnPage(shownPage-1)}>Previous applications</button>}
-      {(shownPage+1)*50<total&&<button className="subtle" disabled={loading} onClick={()=>turnPage(shownPage+1)}>Next applications</button>}
+    })}</>}</section>
+    <div className="application-pages">
+      <div className="list-foot" aria-live="polite">
+        {total>50&&<strong>Page {shownPage+1} of {Math.ceil(total/50)}</strong>}
+        <span>{total?`${shownPage*50+1}–${shownPage*50+jobs.length}`:'0'} of {total} jobs</span>
+      </div>
+      {total>50&&<>
+        <button className="subtle" aria-label="Previous applications" disabled={loading||!shownPage} onClick={()=>turnPage(shownPage-1)}><ChevronLeft size={16} aria-hidden/><span>Previous</span></button>
+        <button className="subtle" aria-label="Next applications" disabled={loading||(shownPage+1)*50>=total} onClick={()=>turnPage(shownPage+1)}><span>Next</span><ChevronRight size={16} aria-hidden/></button>
+      </>}
     </div>
     {changingPage&&(failure||<p role="status" className="helper">Loading applications…</p>)}
-    <p className="list-foot">{saicReview?'Highest score, then newest':sort==='score'?'Highest score first':'Newest first'} · {total?`${shownPage*50+1}–${shownPage*50+jobs.length}`:'0'} of {total} jobs</p>
+    </section>
   </>
 }
 

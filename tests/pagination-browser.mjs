@@ -46,6 +46,13 @@ try{
    await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
    const button=page.getByRole('button',{name:direction+' applications',exact:true});
    await expect(button).toBeInViewport({ratio:1});
+   const row=await page.locator('.job-row').last().boundingBox();
+   const next=await page.getByRole('button',{name:'Next applications',exact:true}).boundingBox();
+   const count=await page.locator('.list-foot').boundingBox();
+   expect(Math.abs(next.x+next.width-row.x-row.width)).toBeLessThan(10);
+   expect(Math.abs(count.x-row.x)).toBeLessThan(10);
+   expect(Math.abs(count.y+count.height/2-next.y-next.height/2)).toBeLessThan(4);
+   await page.screenshot({path:path.join(directory,'footer-'+direction+'-'+page.viewportSize().width+'.png')});
    await button.click();
  };
  const expectFirstVisible=async()=>{
