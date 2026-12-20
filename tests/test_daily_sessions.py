@@ -551,3 +551,79 @@ def test_only_one_new_search_after_resolution(store):
         assert sorted(pool.map(launch,range(2)))==[False,True]
     assert not dashboard(store)['can_start']
     assert len(store.rows("SELECT 1 FROM run WHERE kind='scan' AND state='queued'"))==1
+
+
+def research_pick(client, *, paused=False, pending=False):
+    from app import networking
+    s=client.app.state.store
+    setup(s)
+    s.set('networking_installed',True)
+    start(s)
+    jid,other=candidate(s,1),candidate(s,2)
+    tick(s)
+    approve(s,[jid,other])
+    s.set('research_browser_mode','research')
+    s.update_job(jid,fit=fit_result(networking={'score':90}))
+    assert not networking.ensure(s,jid)
+    if not pending:
+        s.execute("UPDATE networking_job SET state='blocked' WHERE job_id=?",(jid,))
+        s.execute("UPDATE research_run SET state='failed' WHERE job_id=?",(jid,))
+    sessions.action(s,'pause' if paused else 'finish',{'id':dashboard(s)['id']})
+    return s,jid
+
+
+@pytest.mark.parametrize('action,pending',[('release',False),('retry',False),('retry',True)])
+def test_contact_action_continues_only_requested_pick(client,monkeypatch,action,pending):
+    from app import networking
+    s,jid=research_pick(client,pending=pending)
+    monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
+    url=f'/api/jobs/{jid}/networking/{action}'
+    body={'expected_state':'pending' if pending else 'blocked'}
+    assert client.post(url,json=body).is_success
+    assert dashboard(s)['state']=='applying' and not s.get('preferences')['paused']
+    assert s.rows(f'SELECT id FROM job WHERE id IN ({sessions.MEMBERS})')==[{'id':jid}]
+    duplicate=client.post(url,json=body)
+    assert not duplicate.is_success or pending
+    assert len(s.rows("SELECT id FROM daily_batch"))==2
+    tick(s)
+    if action=='retry':
+        assert not s.claim(('apply',))
+        assert len(s.rows("SELECT id FROM research_run WHERE state='queued'"))==1
+        run=client.app.state.worker.research.next_run()
+        assert run['job_id']==jid
+        networking.complete(s,run,[])
+    assert s.claim(('apply',))['job_id']==jid
+    assert not s.claim(('apply',))
+
+
+@pytest.mark.parametrize('action',['retry','release'])
+def test_contact_action_keeps_explicit_pause(client,action):
+    s,jid=research_pick(client,paused=True)
+    assert client.post(f'/api/jobs/{jid}/networking/{action}',json={'expected_state':'blocked'}).is_success
+    assert s.get('preferences')['paused'] and not s.claim(('apply',))
+    assert client.app.state.worker.research.next_run() is None
+
+
+def test_contact_decision_rejects_stale_stage_and_never_bypasses_hold(client):
+    s,jid=research_pick(client)
+    url=f'/api/jobs/{jid}'
+    assert not client.post('/api/batches/continue',json={'id':dashboard(s)['id'],'job_id':jid}).is_success
+    s.execute("UPDATE networking_job SET state='held' WHERE job_id=?",(jid,))
+    for action in ('release','retry'):
+        assert not client.post(url+'/networking/'+action,json={'expected_state':'blocked'}).is_success
+    assert client.post(url+'/networking/retry',json={'expected_state':'held'}).is_success
+    assert s.one('SELECT state FROM networking_job WHERE job_id=?',(jid,))['state']=='held'
+    assert dashboard(s)['state']=='finished' and not s.claim(('apply',))
+
+
+@pytest.mark.parametrize('guard',['unapproved','drain','already_sent','question'])
+def test_contact_action_never_grants_approval(client,guard):
+    s,jid=research_pick(client)
+    if guard=='unapproved':s.execute('UPDATE batch_item SET approved=0 WHERE job_id=?',(jid,))
+    if guard=='drain':s.set('application_drain',{'enabled':True})
+    if guard=='already_sent':s.update_job(jid,submission_state='pending',status='uncertain')
+    if guard=='question':s.task('browser','Question','',jid,details={'question':'Which city?'})
+    for action in ('release','retry'):
+        client.post(f'/api/jobs/{jid}/networking/{action}',json={'expected_state':'blocked'})
+    assert dashboard(s)['state']=='finished' and s.get('preferences')['paused']
+    assert not s.claim(('apply',))
