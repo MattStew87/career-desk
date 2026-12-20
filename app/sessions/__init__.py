@@ -131,29 +131,39 @@ def _open_batch(c,state):
     return bid
 
 
-def resume_answer(c,jid):
-    """An approved answer can continue one existing pick, never approve a new job."""
+def resume_approved(c,jid):
+    """Join one approved pick to the current run, or start a scoped continuation."""
     job=c.execute(f"""SELECT j.salary_min,j.salary_max,j.currency,j.salary_period FROM job j
-        WHERE j.id=? AND j.status='matched' AND j.archived=0 AND j.submission_state='none'
+        WHERE j.id=? AND j.status IN ('matched','queued') AND j.archived=0 AND j.submission_state='none'
         AND j.applied_at IS NULL AND NOT {SAIC}
         AND EXISTS (SELECT 1 FROM batch_item WHERE job_id=j.id AND approved=1)
         AND NOT EXISTS (SELECT 1 FROM networking_job WHERE job_id=j.id AND state='held')
         AND NOT EXISTS (SELECT 1 FROM posting_check WHERE job_id=j.id AND state IN ('pending','unknown','closed'))
         AND NOT EXISTS (SELECT 1 FROM setting WHERE key='application_drain' AND json_extract(value,'$.enabled'))""",
         (jid,)).fetchone()
-    if not job:return 'Answer saved. Application batch unchanged.'
+    if not job:return 'ineligible'
     profile=c.execute("SELECT value FROM setting WHERE key='profile'").fetchone()
     if compensation.band(dict(job),json.loads(profile[0]) if profile else {})=='below_minimum':
-        return 'Answer saved. Pay is below your current minimum.'
+        return 'below_minimum'
     batch=c.execute(OPEN).fetchone()
     bid=batch['id'] if batch else _open_batch(c,'applying')
     c.execute("""INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)
                  ON CONFLICT(batch_id,job_id) DO NOTHING""",(bid,jid))
     if batch and batch['state']!='applying':
-        return 'Answer saved. This role will continue when the current session starts applying.'
+        return 'waiting'
     if c.execute("SELECT 1 FROM setting WHERE key='preferences' AND json_extract(value,'$.paused')").fetchone():
-        return 'Answer saved. The application will continue when you resume the batch.'
-    return 'Answer saved. Application queued to continue.'
+        return 'paused'
+    return 'queued'
+
+
+def resume_answer(c,jid):
+    return {
+        'ineligible':'Answer saved. Application batch unchanged.',
+        'below_minimum':'Answer saved. Pay is below your current minimum.',
+        'waiting':'Answer saved. This role will continue when the current session starts applying.',
+        'paused':'Answer saved. The application will continue when you resume the batch.',
+        'queued':'Answer saved. Application queued to continue.',
+    }[resume_approved(c,jid)]
 
 
 def _selection(body):
@@ -238,6 +248,8 @@ def action(store, name, body):
                     raise ValueError('Only previously approved, ready jobs can resume')
                 if c.execute("SELECT 1 FROM networking_job WHERE job_id=? AND state='held'",(jid,)).fetchone():
                     raise ValueError('Release the networking or referral hold before resuming this application')
+                if c.execute("SELECT 1 FROM networking_job WHERE job_id=? AND state IN ('blocked','pending','searching')",(jid,)).fetchone():
+                    raise ValueError('Retry contact research or choose Apply without networking first.')
                 if c.execute("SELECT 1 FROM batch_item WHERE batch_id=? AND job_id=?",(bid,jid)).fetchone():
                     raise ValueError('This application is already in the current batch')
                 c.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)",(bid,jid))

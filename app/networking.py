@@ -233,30 +233,54 @@ def add_person(store,data,job_id=None):
         if job_id:c.execute('INSERT OR IGNORE INTO job_person(job_id,person_id,reason) VALUES(?,?,?)',(job_id,pid,str(data.get('reason',''))[:1500]))
     return pid,not bool(old)
 
-def release(store,job_id):
+def _contact_decision(c,job_id,expected_state):
+    from . import sessions
+    from .workflow import GROUP_SQL
+    row=c.execute(f"""SELECT n.state,{GROUP_SQL} stage FROM job j
+                     JOIN networking_job n ON n.job_id=j.id WHERE j.id=?""",(job_id,)).fetchone()
+    if expected_state is not None and (not row or row['state']!=expected_state):
+        raise ValueError('Contact research changed. Refresh before continuing.')
+    if not row or not sessions.enabled(c) or row['stage']!='finding_contacts':
+        return None
+    result=sessions.resume_approved(c,job_id)
+    if result in ('below_minimum','ineligible'):
+        raise ValueError('This application is no longer eligible to continue. Review it before retrying.')
+    return result
+
+
+def release(store,job_id,*,expected_state=None):
     job=store.job(job_id)
     if saic_review.belongs(job):raise ValueError('SAIC uses manual applications only.')
     if referral_label(store,job) and not referral_score_ready(store,job):raise ValueError('This role must meet the referral fit-score threshold before release')
     if not eligible(job) and not (referral_label(store,job) and job['submission_state']=='none' and not job['archived'] and job['status'] in ('saved','discovered','review')):raise ValueError('This job is not eligible to continue')
     ensure(store,job_id)
     label=referral_label(store,job)
-    if label:store.set('referral_release:'+job_id,label)
-    store.execute("UPDATE networking_job SET state='released',released_at=?,updated_at=?,reason='You chose to continue the application' WHERE job_id=?",(now(),now(),job_id))
-    store.execute("UPDATE research_run SET state='cancelled' WHERE job_id=? AND state IN ('queued','waiting')",(job_id,))
-    store.execute("UPDATE task SET state='done',resolved_at=? WHERE job_id=? AND kind='networking' AND state='open'",(now(),job_id))
+    with store.connect(True) as c:
+        outcome=_contact_decision(c,job_id,expected_state)
+        if label:c.execute("INSERT OR REPLACE INTO setting VALUES(?,?)",('referral_release:'+job_id,dump(label)))
+        stamp=now()
+        c.execute("UPDATE networking_job SET state='released',released_at=?,updated_at=?,reason='You chose to continue the application' WHERE job_id=?",(stamp,stamp,job_id))
+        c.execute("UPDATE research_run SET state='cancelled' WHERE job_id=? AND state IN ('queued','waiting')",(job_id,))
+        c.execute("UPDATE task SET state='done',resolved_at=? WHERE job_id=? AND kind='networking' AND state='open'",(stamp,job_id))
     store.event('networking_release','You released the networking hold',job_id)
-    if eligible(job):store.enqueue('apply',job_id)
+    if eligible(job) and not outcome:store.enqueue('apply',job_id)
+    return outcome
 
-def retry(store,job_id):
+
+def retry(store,job_id,*,expected_state=None):
     job=store.job(job_id)
     if not eligible(job):raise ValueError('This job is not eligible for research')
-    if store.one("SELECT id FROM research_run WHERE job_id=? AND state='running'",(job_id,)):raise ValueError('Research is already running')
     if not qualifies_for_hold(store,job):raise ValueError('Contact research requires a completed qualifying networking score')
     ensure(store,job_id)
-    store.execute("UPDATE research_run SET state='cancelled',error='Replaced by your new search' WHERE job_id=? AND state IN ('queued','waiting')",(job_id,))
-    store.execute("UPDATE networking_job SET state='pending',reason='',updated_at=? WHERE job_id=?",(now(),job_id))
-    stamp=now()
-    store.execute("INSERT INTO research_run(id,run_key,job_id,state,available_at,created_at,updated_at) VALUES(?,?,?,'queued',?,?,?)",(uid(),'retry:'+job_id+':'+uid(),job_id,stamp,stamp,stamp))
+    with store.connect(True) as c:
+        if c.execute("SELECT id FROM research_run WHERE job_id=? AND state='running'",(job_id,)).fetchone():raise ValueError('Research is already running')
+        outcome=_contact_decision(c,job_id,expected_state)
+        stamp=now()
+        c.execute("UPDATE networking_job SET state='pending',reason='',updated_at=? WHERE job_id=? AND state<>'held'",(stamp,job_id))
+        if not c.execute("SELECT 1 FROM research_run WHERE job_id=? AND state='queued' AND attempts=0",(job_id,)).fetchone():
+            c.execute("UPDATE research_run SET state='cancelled',error='Replaced by your new search' WHERE job_id=? AND state IN ('queued','waiting')",(job_id,))
+            c.execute("INSERT INTO research_run(id,run_key,job_id,state,available_at,created_at,updated_at) VALUES(?,?,?,'queued',?,?,?)",(uid(),'retry:'+job_id+':'+uid(),job_id,stamp,stamp,stamp))
+    return outcome
 
 def qualifies_for_hold(store,job):
     if referral_label(store,job):return False

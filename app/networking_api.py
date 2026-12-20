@@ -89,10 +89,16 @@ def install(app,store,worker,ai,session):
     @app.post('/api/research/manual')
     async def manual():await worker.research.manual();return {'url':'/api/research/viewer/'}
     @app.post('/api/jobs/{jid}/networking/{action}')
-    async def job_action(jid:str,action:str):
-        if action=='release':n.release(store,jid)
-        elif action=='retry':n.retry(store,jid)
+    async def job_action(jid:str,action:str,body:dict|None=None):
+        expected=(body or {}).get('expected_state')
+        if action=='release':result=n.release(store,jid,expected_state=expected)
+        elif action=='retry':result=n.retry(store,jid,expected_state=expected)
         else:raise ValueError('Unknown networking action')
+        if result:
+            message='Application queued to continue.' if action=='release' else 'Contact research queued.'
+            if result=='paused':message+=' Resume the paused batch on Today to continue.'
+            if result=='waiting':message+=' This will run when the current session starts applying.'
+            return {'ok':True,'message':message}
         return {'ok':True}
     @app.get('/api/research/viewer/{path:path}')
     async def viewer(path:str):
