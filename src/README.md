@@ -70,6 +70,9 @@ Copy and Open email leave the record unchanged. Mark contacted and Mark
 follow-up sent record the edited text for the selected channel.
 
 Job contacts and Past job contacts keep their own routes and email controls.
-A shared contact links back to Networking and shows the conversation history.
+Both tabs share stage labels and transition options in `Networking.tsx`.
+A shared contact shows the same history and links back to Networking to edit
+notes. The overview totals count people. Outreach results explains the overlap
+between replies and calls.
 Test with `node tests/proactive-browser.mjs` and `node tests/networking-browser.mjs`
 against an isolated frontend build. Both suites use disposable fixture records.

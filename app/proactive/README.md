@@ -34,10 +34,18 @@ means the search ran out of supported matches or reached its research limit.
 ## Progress and reminders
 
 [Conversation events](conversations.py) store the method and actual text
-when the user marks a message sent. Weekly progress counts initial outreach
-and follow-ups recorded in Networking since Monday at midnight Eastern.
-The goal of 100 is informational. Outcome rates use distinct people over
-all sessions. Suggestions never rewrite targeting settings.
+when the user marks a message sent. Both People tabs use the same person,
+notes and history. The latest manual event distinguishes a completed call
+from a scheduled one and a skipped contact from a ready one. Legacy job
+statuses and existing history stay intact.
+
+Ready counts people currently awaiting first contact. The other totals count
+distinct people across Networking sessions, including progress recorded in
+Job contacts for the same person. Contacted includes everyone who reached
+outreach or later. Replied includes replies, calls and referrals or opportunities.
+Conversations counts people with a scheduled or completed call. One person can
+reach several milestones and counts once per milestone. A follow-up adds no
+new person. The API retains historical weekly send totals without a quota.
 
 The reminder interval comes from the existing networking settings. A
 contact gets one follow-up reminder. Mark a LinkedIn reply manually.

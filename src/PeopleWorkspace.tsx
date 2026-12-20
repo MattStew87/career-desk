@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,ArrowUpRight,UserRound,Copy,RefreshCw,LoaderCircle,X,ChevronDown} from 'lucide-react';
 
-import {Networking,History} from './Networking';
+import {Networking,History,stages,stageOptions} from './Networking';
 
-const labels:Record<string,string>={to_contact:'To contact',contacted:'Contacted',replied:'Replied',conversation:'Conversation',referral:'Referral',closed:'Closed'};
+const labels:Record<string,string>=stages;
 
 function OutreachDraft({person,jobId,api,act}:any){
  const [text,setText]=useState(person.drafts?.[jobId]||''),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -104,7 +104,7 @@ function JobContacts({state,api,act,openJob,route}:any){
   {detailError&&<div className="panel person-detail" role="alert">{detailError} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button> <a href={'#'+base}>Back to contacts</a></div>}
   {selected&&<section ref={detail} tabIndex={-1} className="panel person-detail" aria-label={'Contact: '+selected.name}>
    <div className="person-heading"><div><h2>{selected.name}</h2><p>{[selected.role,selected.company].filter(Boolean).join(' · ')}</p></div><a className="icon" href={'#'+base} aria-label="Close contact"><X size={18}/></a></div>
-   <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><label className={"conversation-stage "+selected.status}><span className="sr-only">Conversation status</span><span className="stage-dot" aria-hidden="true"/><select aria-label="Conversation status" value={selected.status} disabled={busy} onChange={e=>change(()=>api('/people/'+selected.id,'PATCH',{status:e.target.value}))}>{Object.entries(labels).map(([k,v])=><option key={k} value={k} disabled={selected.proactive&&selected.status!=='to_contact'&&k==='to_contact'}>{v}</option>)}</select><ChevronDown className="stage-chevron" size={14} aria-hidden="true"/></label></div>
+   <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><label className={"conversation-stage "+selected.status}><span className="sr-only">Conversation status</span><span className="stage-dot" aria-hidden="true"/><select aria-label="Conversation status" value={selected.status} disabled={busy} onChange={e=>change(()=>api('/people/'+selected.id,'PATCH',{status:e.target.value}))}>{stageOptions(selected.status)}</select><ChevronDown className="stage-chevron" size={14} aria-hidden="true"/></label></div>
    {selected.email_contact?.state==='found'?<WorkEmail email={selected.email_contact}/>:
     group==='jobs'&&selected.status!=='closed'&&selected.email_contact?.state!=='opt_out'&&
     <section className="person-email" aria-label="Work email lookup">
@@ -115,8 +115,9 @@ function JobContacts({state,api,act,openJob,route}:any){
     </section>}
    {group==='jobs'&&selected.jobs.length>1&&<label>Writing about<select aria-label="Draft for job" value={draftJob||''} onChange={e=>{setLink(e.target.value)}}>{selected.jobs.map((j:any)=><option key={j.id} value={j.id}>{j.company} · {j.title}</option>)}</select></label>}
    {selected.proactive&&<p className="helper">Shared with <a href={'#people/networking/'+selected.id}>Networking</a>. Check previous outreach before messaging.</p>}
+   {selected.notes&&<details><summary>Personal notes</summary><p>{selected.notes}</p></details>}
    {selected.history?.length>0&&<History entries={selected.history}/>}
-   {draftJob&&!(selected.proactive&&selected.status!=='to_contact')&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
+   {draftJob&&selected.status!=='skipped'&&!(selected.proactive&&selected.status!=='ready')&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
    {selected.jobs.length>0&&<section className="person-linked-jobs" aria-label="Linked jobs"><h3>Linked applications</h3>{selected.jobs.map((j:any)=><div key={j.id}><button className="text-button" onClick={()=>openJob?.(j.id)}>{j.company} · {j.title}<ArrowUpRight size={14}/></button>{j.referral&&<p className="referral-note">Referral recorded: {j.referral}</p>}</div>)}</section>}
 
    {(reason||selected.angle||school)&&<details className="person-angle">

@@ -142,6 +142,13 @@ async def test_profile_drafts_history_and_job_share_one_identity(client,engine):
     assert client.get(url).json()['jobs'][0]['id']==jid
     assert client.patch('/api/people/'+pid,json={'status':'replied'}).status_code==200
     assert client.get(url).json()['status']=='replied'
+    for path,stage in [(url,'scheduled'),('/api/people/'+pid,'completed'),(url,'opportunity')]:
+        assert client.patch(path,json={'status':stage}).status_code==200
+        job = client.get('/api/people/'+pid).json()
+        other = client.get(url).json()
+        assert job['status']==other['status']==stage
+        assert job['history']==other['history'] and job['notes']==other['notes']=='Ask about ingestion'
+        assert [r['status'] for r in client.get('/api/people').json()]==[stage]
     assert client.patch(url,json={'status':'followed_up'}).status_code==400
     assert client.post(url+'/regenerate').status_code==400
     assert s.one('SELECT state FROM networking_job')['state']=='held'

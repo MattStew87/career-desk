@@ -2,16 +2,10 @@
 .network .people-head {margin-bottom:var(--gap)}
 .network .panel,.net-list {background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);margin:0;box-shadow:var(--shadow-panel)}
 .network .net-overview {flex:none;padding:0}
-.net-summary,.net-progress,.net-week>div,.net-actions,.net-pages,.net-meta,.net-email,.net-filters,.net-profile header,.net-history small {
+.net-summary,.net-progress,.net-actions,.net-pages,.net-meta,.net-email,.net-filters,.net-profile header,.net-history small {
  display:flex;align-items:center;gap:10px;flex-wrap:wrap
 }
 .net-summary {justify-content:space-between;padding:17px 20px;gap:16px}
-.net-week {flex:1;max-width:255px;min-width:174px}
-.net-week>div {justify-content:space-between;color:var(--muted);font-size:.84rem}
-.net-week strong {color:var(--ink);font-size:.94rem}
-.net-week progress {display:block;appearance:none;border:0;border-radius:5px;overflow:hidden;width:100%;height:7px;margin-top:9px;accent-color:var(--blue);background:var(--surface-inset)}
-.net-week progress::-webkit-progress-bar {background:var(--surface-inset)}
-.net-week progress::-webkit-progress-value {background:var(--blue);border-radius:5px}
 .net-summary dl {display:flex;gap:18px;justify-content:space-evenly;text-align:center;flex:1;margin:0}
 .net-summary dl div {display:flex;flex-direction:column-reverse;gap:1px}
 .net-summary dt,.net-progress,.net-pages,.net-actions small,.net-profile small,.net-history small {font-size:.79rem;color:var(--muted);line-height:1.5}
@@ -116,7 +110,6 @@
 @media(max-width:600px){
  .people-workspace .people-head .people-tabs {width:100%;display:flex;gap:4px;justify-content:space-between;margin:0;padding:0}
  .people-workspace .people-head .people-tabs button {padding:9px 3px;font-size:clamp(11px,3.25vw,13px);flex:auto;white-space:nowrap}
- .net-week {max-width:none;min-width:150px}
  .net-summary dl {gap:6px}
  .net-summary dt {font-size:.71rem}
  .net-filters button.subtle {padding:9px 10px}
@@ -126,7 +119,6 @@
  .net-editor .net-actions:not(:first-child){display:grid;grid-template-columns:1fr 1fr;gap:10px}
  .net-editor .net-actions .muted {grid-column:1;grid-row:2;justify-self:start;margin:0!important}
  .net-editor .net-actions button.primary {grid-column:2;grid-row:2;min-width:0}
- .net-week {min-width:100%}
  .net-summary .net-actions {width:100%;order:4;flex-direction:row-reverse}
  .net-summary .net-actions button.primary {flex:1}
 }

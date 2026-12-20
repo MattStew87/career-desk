@@ -136,7 +136,12 @@ try{
  await page.setViewportSize({width:1440,height:1000});
  await contactPanel.evaluate(el=>{el.scrollTop=0});
  await contactPanel.getByText('Research sources',{exact:true}).click();
- await page.getByLabel('Conversation status',{exact:true}).last().selectOption('referral');
+ const stage=page.getByLabel('Conversation status',{exact:true}).last();
+ await expect(stage).toHaveValue('ready');
+ for(const value of ['skipped','ready','scheduled','completed','opportunity']){
+  await stage.selectOption(value);
+  await expect(stage).toHaveValue(value);
+ }
  await expect(page.getByText('Notes & referral',{exact:true})).toHaveCount(0);
  await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+15 minutes next week\?/);
  await page.getByRole('button',{name:'Example Company · AI Engineer',exact:true}).click();
@@ -152,7 +157,7 @@ try{
  await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+15 minutes next week\?/);
  await page.reload();
  await expect(page.getByRole('region',{name:'Contact: Ada Example'})).toBeVisible();
- await expect(page.getByLabel('Conversation status',{exact:true})).toHaveValue('referral');
+ await expect(page.getByLabel('Conversation status',{exact:true})).toHaveValue('opportunity');
  await expect(page.getByLabel('Message draft')).toHaveValue(/Hi Ada,[\s\S]+15 minutes next week\?/);
  await page.screenshot({path:path.join(directory,'contact-desktop.png'),fullPage:true});
  await page.setViewportSize({width:390,height:844});

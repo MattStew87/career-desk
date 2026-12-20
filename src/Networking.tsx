@@ -3,7 +3,7 @@ import {ArrowUpRight,BarChart3,Check,ChevronLeft,ChevronRight,Copy,Mail,Pause,Pl
 
 type API=(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<any>;
 const methods={email:'Email',direct:'LinkedIn message',connect:'Connection request',premium:'LinkedIn Premium'};
-const stages={ready:'Ready',contacted:'Contacted',replied:'Replied',scheduled:'Scheduled',completed:'Completed',opportunity:'Opportunity',closed:'Closed',skipped:'Skipped'};
+export const stages={ready:'Ready',contacted:'Contacted',replied:'Replied',scheduled:'Call scheduled',completed:'Call completed',opportunity:'Referral or opportunity',closed:'Closed',skipped:'Skipped'};
 type Method=keyof typeof methods;
 type Stage=keyof typeof stages;
 type Entry={status:Stage|'followed_up',method:Method,message:string,subject:string,created_at:number};
@@ -12,7 +12,7 @@ type Drafts={initial:string,followup:string,subject:string,linkedin:string,notes
 type Person=Row&Drafts&{url:string,why:string,linkedin_method:Method|'',email_contact:null|{address:string,source_url:string,quote:string},
  sources:{url:string,quote:string}[],jobs:{id:string,title:string,company:string}[],history:Entry[],updated_at:number};
 type Session={id:string,goal:number,state:'running'|'paused'|'finished',created_at:number,discovered:number,graded:number,confirmed:number,prepared:number,failed:number,reason:string};
-type Stats={weekly:number,ready:number,contacted:number,replied:number,conversations:number,completed:number,opportunities:number,response_rate:number,
+type Stats={ready:number,contacted:number,replied:number,conversations:number,completed:number,opportunities:number,response_rate:number,
  breakdown:Record<string,{label:string,total:number,replied:number}[]>,recommendation:string};
 type Directory={items:Row[],total:number,due:number,session:Session|null,sessions:Session[],replenish:number,categories:string[],affiliations:string[],analytics:Stats};
 const stamp=(n:number)=>new Date(n*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
@@ -21,6 +21,17 @@ const choices=(labels:Record<string,string>)=>Object.entries(labels).map(([k,v])
 const defaults={search:'',affiliation:'',category:'',method:'',status:'',session:'',sort:'score',offset:0};
 const size=50;
 const go=(id?:string)=>{location.hash=id?'people/networking/'+id:'people'};
+
+export function stageOptions(current:Stage){
+ return Object.entries(stages).filter(([stage])=>{
+  if(stage===current)return true;
+  if(current==='skipped')return stage==='ready';
+  if(stage==='ready')return false;
+  if(stage==='skipped')return current==='ready';
+  if(stage==='contacted')return current==='ready';
+  return true;
+ }).map(([key,label])=><option key={key} value={key}>{label}</option>)
+}
 
 export function History({entries}:{entries:Entry[]}){
  return <details className="net-history"><summary>Conversation history · {entries.length}</summary>
@@ -36,6 +47,7 @@ function Results({data}:{data:Stats}){
  const [group,setGroup]=useState('affiliation');
  return <div className="modal-body net-results">
   <p>All time · {Math.round(data.response_rate)}% response rate</p>
+  <p>Ready shows people awaiting first outreach. The other totals count people across all sessions. A reply counts once, and a scheduled or completed call also counts as a conversation.</p>
   <dl>{[['Conversations arranged',data.conversations],['Completed',data.completed],['Referrals or opportunities',data.opportunities]].map(([k,n])=>
    <div key={k}><dt>{k}</dt><dd>{n}</dd></div>)}</dl>
   <label>Compare response rates by<select value={group} onChange={e=>setGroup(e.target.value)}>
@@ -52,8 +64,6 @@ function Overview({data,busy,action,results}:{data:Directory,busy:boolean,action
  const active=s&&s.state!=='finished',paused=s?.state==='paused';
  return <section className="panel net-overview" aria-label="Networking overview">
   <div className="net-summary">
-   <div className="net-week"><div>Weekly outreach <strong>{a.weekly} / 100</strong></div>
-    <progress value={Math.min(a.weekly,100)} max="100" aria-label="Weekly messages sent"/></div>
    <dl>{[['Ready',a.ready],['Contacted',a.contacted],['Replied',a.replied],['Conversations',a.conversations]].map(([label,n])=>
     <div key={label}><dt>{label}</dt><dd>{n}</dd></div>)}</dl>
    <div className="net-actions">
@@ -311,9 +321,9 @@ function Profile({person:p,openJob,write,next,reload}:{person:Person,openJob:(id
   <div className="net-meta">
    <a href={p.url} target="_blank" rel="noreferrer">{linked?'Open LinkedIn':'View profile'} <ArrowUpRight size={14}/></a>
    <Badges person={p}/>
-   {ready||p.status==='skipped'||p.status==='closed'?<span className={'net-status '+p.status}>{stages[p.status]}</span>:
+   {ready?<span className={'net-status '+p.status}>{stages[p.status]}</span>:
     <select aria-label="Update conversation" disabled={busy} value={p.status} onChange={e=>save(e.target.value)}>
-     {Object.entries(stages).filter(([k])=>!['ready','skipped'].includes(k)&&(k!=='contacted'||p.status===k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>}
+     {stageOptions(p.status)}</select>}
   </div>
   <p className="net-why"><strong>Why reach out</strong> {p.why}</p>
   {p.method==='email'&&p.email_contact?.address&&<div className="net-email"><strong>{p.email_contact.address}</strong>

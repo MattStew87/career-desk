@@ -8,7 +8,15 @@ from zoneinfo import ZoneInfo
 
 from ..store import now
 
-SCHEMA = """
+STAGE_SQL = """CASE p.status
+      WHEN 'to_contact' THEN CASE WHEN e.status='skipped' THEN 'skipped' ELSE 'ready' END
+      WHEN 'conversation' THEN CASE WHEN e.status='completed' THEN 'completed' ELSE 'scheduled' END
+      WHEN 'referral' THEN 'opportunity'
+      ELSE p.status END"""
+LAST_EVENT_JOIN = """LEFT JOIN network_event e ON e.id=(SELECT id FROM network_event
+      WHERE person_id=p.id AND channel!='gmail' ORDER BY id DESC LIMIT 1)"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS network_event(
  id INTEGER PRIMARY KEY, person_id TEXT NOT NULL REFERENCES person(id),
  channel TEXT NOT NULL, status TEXT NOT NULL, method TEXT NOT NULL DEFAULT '',
@@ -25,19 +33,14 @@ CREATE INDEX IF NOT EXISTS network_week ON network_event(created_at)
 
 CREATE VIEW IF NOT EXISTS network_status AS
  SELECT p.id AS person_id,k.replaced_by,
-    CASE p.status
-      WHEN 'to_contact' THEN CASE WHEN e.status='skipped' THEN 'skipped' ELSE 'ready' END
-      WHEN 'conversation' THEN CASE WHEN e.status='completed' THEN 'completed' ELSE 'scheduled' END
-      WHEN 'referral' THEN 'opportunity'
-      ELSE p.status END AS status,
+    {STAGE_SQL} AS status,
     CASE WHEN p.status='contacted' AND e.status='contacted' AND e.channel='networking'
          THEN e.created_at+86400*coalesce((SELECT json_extract(value,'$.reminder_days')
               FROM setting WHERE key='networking_settings'),7) END AS due_at,
     (SELECT max(created_at) FROM network_event
       WHERE person_id=p.id AND status IN ('contacted','followed_up')) AS last_contact_at
  FROM network_pick k JOIN person p ON p.id=k.person_id
- LEFT JOIN network_event e ON e.id=(SELECT id FROM network_event
-      WHERE person_id=p.id AND channel!='gmail' ORDER BY id DESC LIMIT 1);
+ {LAST_EVENT_JOIN};
 """
 
 JOB_STAGE = {'ready':'to_contact', 'contacted':'contacted', 'replied':'replied',
@@ -48,19 +51,25 @@ METHODS = {'email', 'direct', 'connect', 'premium'}
 
 
 def record(db, pid, status, method='', message='', subject='', *, channel='networking'):
-    """Caller owns the write transaction. Job contacts share progress, never the weekly goal."""
+    """Caller owns the write transaction. Both tabs update the same person and history."""
     if not all(isinstance(v,str) and len(v)<=10000 for v in (status,method,message,subject)):
         raise ValueError('Use text of up to 10,000 characters.')
-    person = db.execute("SELECT status FROM person WHERE id=?", (pid,)).fetchone()
-    pick = db.execute("""SELECT k.*,s.status,s.due_at FROM network_pick k
-                         JOIN network_status s USING(person_id) WHERE k.person_id=?""", (pid,)).fetchone()
-    if not person or (channel == 'networking' and not pick):
-        raise ValueError('Choose an existing contact.')
-    current = pick['status'] if pick else NETWORK_STAGE.get(person['status'],person['status'])
+    pick = None
     if channel == 'job':
+        person = db.execute(f"""SELECT p.status, {STAGE_SQL} AS stage FROM person p
+                               {LAST_EVENT_JOIN} WHERE p.id=?""", (pid,)).fetchone()
+        if not person:
+            raise ValueError('Choose an existing contact.')
         if status == person['status']:
             return
         status = NETWORK_STAGE.get(status,status)
+        current = person['stage']
+    else:
+        pick = db.execute("""SELECT k.*,s.status,s.due_at FROM network_pick k
+                             JOIN network_status s USING(person_id) WHERE k.person_id=?""", (pid,)).fetchone()
+        if not pick:
+            raise ValueError('Choose an existing contact.')
+        current = pick['status']
     if status == current:
         return
     if status not in JOB_STAGE and status != 'skipped':
@@ -157,7 +166,9 @@ def analytics(store):
         (monday.timestamp(),(monday+timedelta(days=7)).timestamp(),now()))
     rows = store.rows("""WITH outcomes AS (
           SELECT person_id,
-            max(CASE WHEN channel='networking' AND status='contacted' THEN method END) method,
+            coalesce(max(CASE WHEN status='contacted' THEN nullif(method,'') END),
+                     CASE WHEN max(status IN ('contacted','replied','scheduled','completed','opportunity'))
+                          THEN 'Unspecified' END) method,
             max(status IN ('replied','scheduled','completed','opportunity')) replied,
             max(status IN ('scheduled','completed')) conversations,
             max(status='completed') completed, max(status='opportunity') opportunities

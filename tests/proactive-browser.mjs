@@ -126,7 +126,9 @@ try{
  await capture('profile');
  await button('Mark contacted').click();
  await expect(initial).toHaveValue(/Hi Sam/);
- await expect(page.getByText('1 / 100',{exact:true})).toBeVisible();
+ await expect(page.getByRole('progressbar',{name:'Weekly messages sent'})).toHaveCount(0);
+ const metric=label=>page.locator('.net-summary dl div').filter({hasText:label}).locator('dd');
+ await expect(metric('Contacted')).toHaveText('2');
  await button('Skip').click();
  await expect(initial).toHaveValue(/Hi Lee/);
  await expect(page.getByRole('button',{name:/Replenish skipped/})).toBeVisible();
@@ -140,7 +142,10 @@ try{
  await expect(rows).toHaveCount(1);
  await rows.first().click();
  await button('Mark follow-up sent').click();
- await expect(page.getByText('2 / 100',{exact:true})).toBeVisible();
+ await expect(button('Mark follow-up sent')).toHaveCount(0);
+ await expect(metric('Contacted')).toHaveText('2');
+ await expect(metric('Replied')).toHaveText('1');
+ await expect(metric('Conversations')).toHaveText('0');
  await page.getByLabel('Conversation filter').selectOption('ready');
  await expect(rows).toHaveCount(49);
  await button('Outreach results').click();

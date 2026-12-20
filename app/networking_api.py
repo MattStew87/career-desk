@@ -16,6 +16,7 @@ def install(app,store,worker,ai,session):
     async def people(group:str='jobs',q:str='',job_id:str=''):
         if group not in ('jobs','history'):raise ValueError('Unknown people group')
         rows=n.people(store,group,job_id=job_id or None,compact=True)
+        for p in rows:p['status']=p.pop('stage')
         return [p for p in rows if q.lower() in (p['name']+' '+p['role']+' '+p['company']).lower()]
     @app.post('/api/people')
     async def add(body:dict):
@@ -33,7 +34,8 @@ def install(app,store,worker,ai,session):
         with store.read_snapshot():
             contact=person(pid,conversation=True)
             saved=json.loads(contact.pop('saved'))
-            return {**contact,'drafts':outreach.drafts(contact,saved),'proactive':bool(contact['proactive']),
+            stage=contact.pop('stage')
+            return {**contact,'status':stage,'drafts':outreach.drafts(contact,saved),'proactive':bool(contact['proactive']),
                     'history':conversations.history(store,pid)}
     @app.post('/api/people/{pid}/email')
     @app.post('/api/people/{pid}/hunter',include_in_schema=False)
@@ -46,7 +48,7 @@ def install(app,store,worker,ai,session):
     async def update(pid:str,body:dict):
         person(pid)
         if set(body)-{'status','notes'}:raise ValueError('Unsupported contact change')
-        if 'status' in body and body['status'] not in n.STATUSES:raise ValueError('Unknown conversation status')
+        if body.get('status')=='followed_up':raise ValueError('Record a follow-up in Networking')
         if 'notes' in body and (not isinstance(body['notes'],str) or len(body['notes'])>10000):raise ValueError('Notes must be 10,000 characters or fewer')
         with store.connect(True) as db:
             if 'status' in body:conversations.record(db,pid,body['status'],channel='job')

@@ -86,7 +86,11 @@ def test_job_and_networking_share_status_without_releasing_a_hold(store):
     mark(store,'contacted',channel='job')
     mark(store,'contacted')
     assert stage(store)['status']=='contacted' and stage(store)['due_at'] is None
-    assert conv.analytics(store)['weekly']==0
+    stats=conv.analytics(store)
+    assert stats['weekly']==0 and stats['contacted']==1 and stats['replied']==0
+    mark(store,'replied',channel='job')
+    stats=conv.analytics(store)
+    assert stats['replied']==1 and stats['conversations']==0
     mark(store,'conversation',channel='job')
     assert stage(store)['status']=='scheduled'
     mark(store,'completed')
@@ -94,7 +98,9 @@ def test_job_and_networking_share_status_without_releasing_a_hold(store):
     with pytest.raises(ValueError): mark(store,'to_contact',channel='job')
     with pytest.raises(ValueError): mark(store,'contacted')
     assert store.one("SELECT state FROM networking_job")['state']=='held'
-    assert len(conv.history(store,'p'))==4
+    assert len(conv.history(store,'p'))==5
+    stats=conv.analytics(store)
+    assert stats['contacted']==stats['replied']==stats['conversations']==stats['completed']==1
 
 
 @pytest.mark.asyncio

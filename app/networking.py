@@ -15,7 +15,6 @@ class NetworkingSettings(BaseModel):
     reminder_days: int=Field(7,ge=1,le=60)
     sign_in_alerts: bool=True
 
-STATUSES={'to_contact','contacted','replied','conversation','referral','closed'}
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS research_listing(url TEXT PRIMARY KEY,title TEXT NOT NULL,source TEXT NOT NULL,external_url TEXT NOT NULL DEFAULT '',job_id TEXT REFERENCES job(id),state TEXT NOT NULL DEFAULT 'needs_external_link',checked_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS person(id TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL DEFAULT '',company TEXT NOT NULL DEFAULT '',url TEXT NOT NULL UNIQUE,reason TEXT NOT NULL DEFAULT '',angle TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'to_contact',notes TEXT NOT NULL DEFAULT '',sources TEXT NOT NULL DEFAULT '[]',draft TEXT NOT NULL DEFAULT '',created_at REAL NOT NULL,updated_at REAL NOT NULL);
@@ -157,7 +156,12 @@ def people(store,group=None,job_id=None,*,person_id=None,compact=False,conversat
     if conversation and person_id:
         fields+=""",EXISTS(SELECT 1 FROM network_pick k WHERE k.person_id=p.id) proactive,
                     (SELECT json_group_object(context_key,text) FROM outreach_draft d WHERE d.person_id=p.id) saved"""
-    sql='SELECT '+fields+' FROM person p'+(' LEFT JOIN contact_email ce ON ce.person_id=p.id' if not compact else '')
+    join=''
+    if compact or conversation:
+        from .proactive.conversations import STAGE_SQL,LAST_EVENT_JOIN
+        fields+=f', {STAGE_SQL} AS stage'
+        join=LAST_EVENT_JOIN
+    sql='SELECT '+fields+' FROM person p '+join+(' LEFT JOIN contact_email ce ON ce.person_id=p.id' if not compact else '')
     args=[]
     if job_id:sql+=' JOIN job_person l ON l.person_id=p.id WHERE l.job_id=?';args=[job_id]
     elif group=='jobs':
