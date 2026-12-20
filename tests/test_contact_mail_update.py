@@ -34,6 +34,56 @@ def test_generic_receipt_links_unique_recent_submission_without_repeating(store,
     assert store.job(jid)['submission_state']=='confirmed'
     assert len(store.rows("SELECT * FROM event WHERE kind='email_receipt'"))==1
 
+@pytest.mark.parametrize('subject,body',[
+    ('🎵 Thanks for applying to Supabase, Candidate','Thank you for your interest in the Data Engineer, Operations role at Supabase. We’ve received your application.'),
+    ('Thanks again for applying to Supabase!', 'Thanks for applying to Supabase!'),
+    ('Thank you for your Supabase application!', 'We’re reviewing your application.'),
+    ('Thanks for your interest in Supabase!', 'We received your application for the Data Engineer, Operations position.'),
+])
+def test_trusted_receipt_variants_relink_processed_mail_once(store,subject,body):
+    jid=submitted(store,'Data Engineer, Operations')
+    store.update_job(jid,status='rejected')
+    receipt(store,processed=1)
+    store.execute('UPDATE message SET subject=?,body=?,details=?',(subject,body,'{"confidence":0.98}'))
+    classify_known_mail(store)
+    classify_known_mail(store,message_id='receipt')
+    row=store.one('SELECT * FROM message')
+    assert row['job_id']==jid and json.loads(row['details'])['confidence']==.98
+    assert store.job(jid)['status']=='rejected'
+    assert len(store.rows("SELECT 1 FROM event WHERE kind='email_receipt'"))==1
+
+
+@pytest.mark.parametrize('body',[
+    'Thank you for applying to the Cloud Support Engineer position at Supabase.',
+    'Thank you for taking the time to apply to our Cloud Support Engineer opening at Supabase!',
+])
+def test_receipt_uses_exact_body_title_between_close_submissions(store,body):
+    intended=submitted(store,'Cloud Support Engineer',age=55)
+    shorter=submitted(store,'Support Engineer',age=5)
+    receipt(store)
+    store.execute("UPDATE message SET body=?",(body,))
+    classify_known_mail(store)
+    assert store.one('SELECT job_id FROM message')['job_id']==intended
+    assert store.job(shorter)['submission_state']=='pending'
+
+
+@pytest.mark.parametrize('subject,body',[
+    ('Thanks for applying to Supabase!', 'Thank you for applying to the Senior Engineer position at Supabase.'),
+    ('Thanks for applying to Supabase!', 'Your application for the Engineer position at Another Company.'),
+    ('Thanks for applying to Supabase!', 'We received your application but will not be moving forward.'),
+    ('Thanks for your interest in Supabase!', 'Please apply today.'),
+    ('Thanks for applying to Supabase, Inc.', 'We received your application.'),
+    ('Thanks for applying to Supabase!', 'Your application for the Engineer position at Supabase. Your application for the Designer position at Supabase.'),
+])
+def test_conflicting_or_insufficient_body_does_not_confirm(store,subject,body):
+    jid=submitted(store)
+    receipt(store)
+    store.execute('UPDATE message SET subject=?,body=?',(subject,body))
+    classify_known_mail(store)
+    assert store.one('SELECT job_id FROM message')['job_id'] is None
+    assert store.job(jid)['submission_state']=='pending'
+
+
 @pytest.mark.parametrize('case',['two_jobs','old_attempt','no_attempt','wrong_sender'])
 def test_generic_receipt_never_guesses_association(store,case):
     jid=submitted(store,age=3600 if case=='old_attempt' else 2)
