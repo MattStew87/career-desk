@@ -6,12 +6,29 @@ search. Stale actions fail. The normal authenticated session and CSRF controls a
 
 | Action | Result |
 | --- | --- |
-| start | Enqueue one scan plus connected browser research. Freeze up to 40 after imports and scoring settle. |
-| approve | Accept a nonempty subset of the frozen ids in `jobs`. Expose those jobs to the normal pipeline. |
+| start | Check the previous shortlist in the write transaction. Enqueue one scan plus connected browser research. Freeze up to 40 after imports and scoring settle. |
+| approve | Accept a nonempty subset of the frozen ids in `jobs`. Show how many unchecked roles will move to Skipped. Only the approved jobs can run. |
 | pause, resume | Stop or restart the active phase. No change to daily budgets or holds. |
-| finish | End a batch when workers are clear. No submissions from remaining jobs. |
+| finish | End the run when workers are clear. Review requires explicit Skip all confirmation (`skip_all: true`). |
 | continue | Resume a previously approved job by `job_id`. |
 | approve_review | Accept flags for one `job_id` or up to 40 distinct `jobs`. The list sends `reviewed`, a map from job ID to the version shown. |
+
+## When the next 40 unlock
+
+One search owns up to 40 ranked picks. Each pick keeps its original
+`batch_item.position`. [Shortlist progress](shortlist.py) finds the most
+recent search, including empty searches, and reads those picks using the
+same stages as Applications. The next search unlocks once processing has
+stopped and every pick is in **Networking Hold, Unconfirmed, Applied,
+Rejected or Skipped**. A released hold or a failed receipt can change the
+stage again before the next search. Blocked contact research needs a
+decision. It does not count as a hold.
+
+Worker runs can finish or resume one role at a time. Today uses the last
+run ID for commands and the original search date, counts and roles for
+progress. Retrying, ending a run and crossing midnight do not remove open
+picks. Only approved jobs in the active run may execute. Unrelated past
+jobs and candidates outside the shortlist stay out of the count.
 
 ## After the last answer
 
@@ -42,7 +59,7 @@ eligible roles by fit plus a freshness bonus that declines from five points
 to zero over fourteen days. Break ties by track, experience level, work
 arrangement and stable id. Keep eligibility and referral thresholds on raw fit.
 
-Unselected candidates stay hidden. A shortlisted job never competes twice.
+Unchecked shortlist picks move to Skipped. Previously archived unchecked picks count as skipped without changing history. A shortlisted job never competes twice.
 Overflow candidates may return on a fresh sighting. A retired record keeps its
 answers, evidence and document links. A fresh attempt receives the canonical
 ATS key and the original first-seen date. The old key remains in retired_job.
@@ -51,8 +68,7 @@ Use `POST /api/jobs/{id}/reported` only for a manual outcome. Pending reports
 stay unconfirmed. A confirmed report requires independent evidence. The
 existing reconciliation endpoint handles a later receipt.
 
-Today builds the finished recap from the latest approved roles and their current
-workflow stages. It previews two actions. All roles puts outstanding actions
+Today builds the recap from the whole requested shortlist. It previews two actions. All roles puts outstanding actions
 first, four per page. Unconfirmed submissions stay in the receipt summary.
 Only a confirmed submission state counts toward the confirmed total. Opening a
 row goes to the existing application details without resuming the application.

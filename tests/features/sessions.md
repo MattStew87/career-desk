@@ -3,7 +3,8 @@
 Run `.venv/bin/python -m pytest tests/test_daily_sessions.py tests/test_parallel_applications.py`
 and `node tests/daily-browser.mjs`. Verify desktop and phone captures. Pause and
 resume, deselect a role and approve the rest. Two different employers can
-overlap. No unchecked job runs. Next 40 excludes prior picks. Restart blocks
+overlap. Unchecked picks move to Skipped and never run. Verify Skip all requires
+explicit confirmation. Next 40 excludes prior picks. Restart blocks
 new reservations. Confirm that limits and referral holds persist.
 
 ## After the last answer
@@ -11,7 +12,9 @@ new reservations. Confirm that limits and referral holds persist.
 In the daily browser fixture, finish a batch with one real question. Open
 that role from the recap and click Answer and continue. Verify the real
 worker runs the simulated employer form once more for that role alone.
-The resulting batch must finish, pause and show the updated role on reload.
+When this run finishes, the full original list must remain on Today after
+reload. Check that the answered role changed and that the other blockers
+still prevent a search.
 No extra Resume click or new search should be necessary.
 
 In the session tests exercise the direct and preview paths. A pending
@@ -32,8 +35,12 @@ including its checkbox, and omits explanations. Open a role and expand its
 short requirement flags to read the original evidence.
 
 Check the timestamp on Today and progress counts during active work.
-When a batch finishes, check that the attention count includes every role
-needing an answer, form review, decision, networking follow-up or resumption.
+After processing stops, compare Today and Applications. Every original pick
+outside Networking Hold, Unconfirmed, Applied, Rejected and Skipped must
+keep Next 40 disabled. Contact research with a failed lookup must read
+Research blocked. Test the server lock after midnight, a continuation, a
+stale request and a released hold. Clear the last blocker and start another
+search. Prior unrelated roles and overflow must stay outside the count.
 Show the first two directly. Click an action and confirm the right application
 opens. Report a manual submission, verify the awaiting count and confirm a
 receipt. Check that the role drops from attention and the confirmed count rises.
@@ -44,7 +51,7 @@ fixture also checks a batch with no outstanding actions, a single direct result
 and an empty search. Check both widths.
 
 A submission attempt counts once per approved role from the start of the
-latest batch. An earlier batch, duplicate attempt or a click stopped before
+original shortlist run, including continuations. An earlier batch, duplicate attempt or a click stopped before
 sending must not inflate it. Only verified receipts count as confirmed.
 Distinguish a form rejection from a submission stopped before sending.
 

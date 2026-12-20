@@ -4,6 +4,7 @@ import {Check, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Clock, List, 
 import './daily.css';
 
 type Item = PublishedPay & {
+  blocks_next:boolean; research_blocked:boolean;
   pay_band?:string; attempted:number; submission_state:string;
   last_submission:'submitting'|'submission_prevented'|'submission_rejected'|null;
   id:string; title:string; company:string; location:string; score:number; bonus:number;
@@ -11,31 +12,32 @@ type Item = PublishedPay & {
 };
 type Batch = {
   id:string|null; state:'idle'|'searching'|'review'|'applying'|'finished'; items:Item[];
-  today:boolean; started:number; reason:string; failures:number; sources?:{checked:number;errors:number};
+  can_start:boolean; today:boolean; started:number; reason:string; failures:number; sources?:{checked:number;errors:number};
   searched:number; graded:number; shortlisted:number; selected:number; attempted:number; confirmed:number; blocked:number;
 };
 type Props = {
   batch:Batch; paused:boolean; busy:boolean; openJob:(id:string)=>void;
-  run:(name:string,ids?:string[])=>void;
+  run:(name:string,options?:{jobs?:string[];skip_all?:true})=>void;
 };
 
 const shortDate=(stamp:number)=>new Date(stamp*1000).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/New_York'});
 export const easternTime=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York',timeZoneName:'short'});
-const labels:Record<string,string>={skipped:'Skipped',applied:'Applied',applying:'Applying',rejected:'Rejected',withdrawn:'Withdrawn',scoring:'Scoring',unscored:'Unscored',needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',networking_hold:'Networking',review:'Review',ready:'Ready',finding_contacts:'Finding contacts'};
+const labels:Record<string,string>={skipped:'Skipped',applied:'Applied',applying:'Applying',rejected:'Rejected',withdrawn:'Withdrawn',scoring:'Scoring',unscored:'Unscored',needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',networking_hold:'Networking hold',review:'Review',ready:'Ready',finding_contacts:'Contact research'};
+const stageLabel=(j:Item)=>j.research_blocked?'Research blocked':labels[j.stage]??j.stage;
 
 export function DailySession({batch:b,paused,busy,openJob,run}:Props){
   const [removed,setRemoved]=useState<string[]>([]);
   const review=b.state==='review', searching=b.state==='searching',active=searching||b.state==='applying';
   const selected=b.items?.filter(j=>!removed.includes(j.id)).map(j=>j.id)??[];
+  const locked=b.state==='finished'&&b.blocked>0;
   const title=active&&paused?(b.reason||'Session paused'):({
     idle:'Find up to 40 matches',searching:'Finding your strongest matches',review:'Review your shortlist',
-    applying:'Processing your applications',finished:b.reason
+    applying:'Processing your applications',finished:locked?'Batch in progress':b.reason
   })[b.state];
   const finished=b.state==='finished';
   const [page,setPage]=useState<number|null>(null);
   const allRoles=finished&&page!==null;
-  const closed=(j:Item)=>['skipped','applied','rejected','withdrawn'].includes(j.stage);
-  const results=b.items.filter(j=>!closed(j));
+  const results=b.items.filter(j=>j.blocks_next);
 
   const numbers=searching||review?
     [['Boards checked',b.sources?.checked],['Candidates',b.searched],['Graded',b.graded],['Shortlisted',b.shortlisted]]:
@@ -44,9 +46,10 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
     <div className="daily-head">
       {b.state==='idle'&&<span className="daily-scan"><ScanSearch size={32} aria-hidden/></span>}
       <div className="daily-intro">
-        {b.id&&<small className="overline">{finished?'Last batch':'Current batch'} · {easternTime.format(b.started*1000)}</small>}
+        {b.id&&<small className="overline">{finished&&!locked?'Last batch':'Current batch'} · {easternTime.format(b.started*1000)}</small>}
         <h2 aria-live="polite">{allRoles?'Batch roles':title}</h2>
         {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
+        {locked&&!allRoles&&<p>Resolve or skip the remaining roles to unlock the next 40.</p>}
         {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
         {review&&<p>{b.graded} of {b.searched} roles graded across {b.sources?.checked??0} {b.sources?.checked===1?'board':'boards'}. Flagged roles need separate approval.</p>}
         {b.state==='applying'&&<p>Only approved roles can run. You can answer questions while other roles continue.</p>}
@@ -55,11 +58,13 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
         {active&&<button className="subtle" disabled={busy} onClick={()=>run(paused?'resume':'pause')}>
           {paused?<Play size={15}/>:<Pause size={15}/>}{paused?'Resume':'Pause'}</button>}
         {(review||(active&&paused))&&<button disabled={busy} className="text-button" onClick={()=>{
-          if(window.confirm('End this batch? Your history and unfinished applications will be saved.'))run('finish')
-        }}>End batch</button>}
+          if(review){
+            if(window.confirm('Skip all '+b.items.length+' shortlisted roles? They will move to Skipped.'))run('finish',{skip_all:true})
+          }else if(window.confirm('End this run? Unfinished roles will still block the next search.'))run('finish')
+        }}>{review?'Skip all':'End run'}</button>}
         {allRoles?<button className="text-button" onClick={()=>setPage(null)}><ChevronLeft size={15} aria-hidden/>Back to recap</button>:
-          !active&&!review&&<button className="primary" disabled={busy} onClick={()=>run('start')}>
-          {b.today?<Search size={16}/>:<Play size={16}/>}{b.today?'Next 40':'Start session'}</button>}
+          !active&&!review&&<button className="primary" disabled={busy||!b.can_start} onClick={()=>run('start')}>
+          {b.today||locked?<><Search size={16}/>Next 40</>:<><Play size={16}/>Start session</>}</button>}
       </div>
     </div>
     {active&&<dl className="daily-counts">{numbers.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n??0}</dd></div>)}</dl>}
@@ -68,7 +73,7 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
       <div className="daily-actions">
         <strong aria-live="polite">{selected.length} of {b.items.length} selected</strong>
         <button className="text-button" onClick={()=>setRemoved(selected.length?b.items.map(j=>j.id):[])}>{selected.length?'Clear selection':'Select all'}</button>
-        <button className="primary" disabled={busy||!selected.length} onClick={()=>run('approve',selected)}><Check size={16}/>Approve {selected.length} &amp; start</button></div>
+        <button className="primary" disabled={busy||!selected.length} onClick={()=>run('approve',{jobs:selected})}><Check size={16}/>Approve {selected.length} &amp; {selected.length<b.items.length?'skip '+(b.items.length-selected.length):'start'}</button></div>
       <ol className="daily-list">{b.items.map(j=><li key={j.id}>
         <input type="checkbox" aria-label={'Include '+j.company+' '+j.title} checked={selected.includes(j.id)}
           onChange={e=>setRemoved(e.target.checked?removed.filter(id=>id!==j.id):[...removed,j.id])}/>
@@ -120,30 +125,30 @@ function BatchRole({role,openJob}:{role:Item;openJob:Props['openJob']}){
       <strong>{role.title}</strong>
       <small>{role.company}{outcome&&<> · {outcome}</>}</small>
     </span>
-    <span className={'badge '+role.stage}>{labels[role.stage]??role.stage}</span>
+    <span className={'badge '+role.stage}>{stageLabel(role)}</span>
     <ChevronRight size={16} aria-hidden/>
   </button>
 }
 
 
 const actions:Record<string,string>={
-  needs_input:'Answer',agent_issue:'Review form',review:'Review',networking_hold:'View contacts',
+  needs_input:'Answer',agent_issue:'Review form',review:'Review',finding_contacts:'Contact research',
   ready:'View role'
 };
 const icons:Record<string,typeof Check>={
   needs_input:CircleHelp,agent_issue:CircleAlert,applied:Check,unconfirmed:Clock,
-  networking_hold:Users
+  networking_hold:Users,finding_contacts:Users
 };
 const pageSize=4;
 
 function Recap({batch,openJob,page,setPage}:Pick<Props,'batch'|'openJob'>&{page:number|null;setPage:(page:number)=>void}){
   const {items,confirmed}=batch;
   const single=items.length===1;
-  const attention=items.filter(j=>actions[j.stage]);
+  const attention=items.filter(j=>j.blocks_next);
   const pending=items.filter(j=>j.stage==='unconfirmed').length;
   const start=(page??0)*pageSize;
   const roles=single?items:page===null?attention.slice(0,2):
-    [...attention,...items.filter(j=>!actions[j.stage])].slice(start,start+pageSize);
+    [...attention,...items.filter(j=>!j.blocks_next)].slice(start,start+pageSize);
   const end=start+roles.length;
   return <div className="batch-recap">
     {page===null&&<div className="batch-attention" aria-live="polite">
@@ -155,7 +160,7 @@ function Recap({batch,openJob,page,setPage}:Pick<Props,'batch'|'openJob'>&{page:
       return <button key={j.id} className="batch-row" data-stage={j.stage} onClick={()=>openJob(j.id)}>
         <span className="batch-icon"><Icon size={18} aria-hidden/></span>
         <span className="batch-identity"><strong>{j.title}</strong><small>{j.company}{note&&' · '+note}</small></span>
-        <span className="batch-tag">{(page===null&&actions[j.stage])||labels[j.stage]||j.stage}</span>
+        <span className="batch-tag">{(page===null&&j.blocks_next&&!j.research_blocked&&actions[j.stage])||stageLabel(j)}</span>
         <ChevronRight size={16} aria-hidden/>
       </button>
     })}

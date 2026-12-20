@@ -73,7 +73,13 @@ try{
  await button('Approve 2 & start').click();
  await expect(page.getByText('Selected applications started')).toBeVisible();
  const batch=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()).then(s=>s.batch));
- expect(batch.items.map(j=>j.company).sort()).toEqual(['Example 1','Example 2']);
+ expect(batch.items.map(j=>j.company).sort()).toEqual(['Example 0','Example 1','Example 2']);
+ expect(batch.items.filter(j=>j.stage==='review').map(j=>j.company)).toEqual(['Example 0']);
+ const running=items=>page.evaluate(async items=>{
+   const jobs=await Promise.all(items.map(j=>fetch('/api/jobs/'+j.id).then(r=>r.json())));
+   return jobs.filter(j=>j.in_batch).map(j=>j.company).sort();
+ },items);
+ expect(await running(batch.items)).toEqual(['Example 1','Example 2']);
  await expect(page.getByRole('checkbox')).toHaveCount(1);
  await page.getByRole('checkbox',{name:'Select AI Engineer at Example 0'}).check();
  await button('Approve & add 1').click();
@@ -81,6 +87,7 @@ try{
  const extended=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()).then(s=>s.batch));
  expect(extended.id).toBe(batch.id);
  expect(extended.selected).toBe(3);
+ expect(await running(extended.items)).toEqual(['Example 0','Example 1','Example 2']);
  expect(errors).toEqual([]);
  console.log('Review selection passed',directory);
 }finally{await browser?.close();server.kill('SIGTERM')}

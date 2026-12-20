@@ -90,7 +90,7 @@
 .batch-row{--tone:var(--muted);line-height:1.45;text-align:left;width:100%;padding:13px 0}
 .batch-row:hover,.batch-row:focus-visible{background:var(--surface-inset);color:var(--blue)}
 .batch-row[data-stage="agent_issue"]{--tone:var(--red-ink)}
-.batch-row:is([data-stage="needs_input"],[data-stage="review"]){--tone:var(--amber-ink)}
+.batch-row:is([data-stage="needs_input"],[data-stage="review"],[data-stage="finding_contacts"]){--tone:var(--amber-ink)}
 .batch-row[data-stage="applied"]{--tone:var(--green-ink)}
 .batch-row[data-stage="networking_hold"]{--tone:var(--purple-ink)}
 .batch-row[data-stage="unconfirmed"]{--tone:var(--blue)}

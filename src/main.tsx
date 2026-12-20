@@ -176,7 +176,7 @@ function Today({state,act,busy,openJob}:any){
   return <div className="overview">
     <h2 className="today-heading">{state.batch?.items?'Today':'Your search at a glance'}</h2>
     {state.batch?.items&&<DailySession key={state.batch.id??'start'} batch={state.batch} paused={state.preferences.paused} busy={busy} openJob={openJob}
-      run={(name,ids)=>act(()=>api('/batches/'+name,'POST',{id:state.batch.id,jobs:ids}), '')}/>}
+      run={(name,options)=>act(()=>api('/batches/'+name,'POST',{id:state.batch.id,...options}), '')}/>}
     <RunningNow worker={state.worker} online={online}/>
     <section className="panel overview-panel today-usage"><div className="section-title"><h3>Today’s usage</h3><a className="button subtle" href="#settings/usage">Full usage <ArrowUpRight size={15}/></a></div>{c&&<dl className="overview-usage">{[['Grading',c.evaluations,c.evaluation_limit],['Application attempts',c.submissions,c.submission_limit],['Confirmed applications',c.confirmed,0]].map(([label,count,limit]:any)=><div key={label}><dt>{label}</dt><dd>{count||0}{limit===0?<span aria-label="out of unlimited"> / ∞</span>:limit>0?<span> / {limit}</span>:''}</dd></div>)}</dl>}<p className="helper">Attempts may still be awaiting confirmation. Daily totals reset at midnight Eastern.</p></section>
   </div>
