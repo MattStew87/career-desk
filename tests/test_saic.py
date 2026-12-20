@@ -46,13 +46,19 @@ async def test_saic_public_feed_paginates_and_preserves_requirements(monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('bad',['repeated','empty','malformed','truncated_detail','missing_detail'])
+@pytest.mark.parametrize('bad',['repeated','empty','malformed','truncated_detail','missing_detail',
+                                'changed_total','duplicate_detail','overrun'])
 async def test_saic_does_not_report_partial_feed_as_success(monkeypatch,bad):
     async def request(endpoint,**params):
         if endpoint.endswith('Details'):
+            assert bad not in ('changed_total','overrun')
+            if bad=='duplicate_detail':return {'items':[row(1),row(1)]}
             return {'items':[] if bad=='missing_detail' else [row(1)],'hasMore':bad=='truncated_detail'}
         if bad=='malformed':return {'items':[]}
         offset=int(params['finder'].split('offset=')[1].split(',')[0])
+        if bad=='changed_total':
+            return {'items':[{'Offset':offset,'TotalJobsCount':3-offset,'requisitionList':[{'Id':str(offset+1)}]}]}
+        if bad=='overrun':return {'items':[{'Offset':0,'TotalJobsCount':0,'requisitionList':[{'Id':'1'}]}]}
         return {'items':[{'Offset':offset,'TotalJobsCount':2 if bad in ('empty','repeated') else 1,
                          'requisitionList':[] if bad=='empty' else [{'Id':'1'}]}]}
     monkeypatch.setattr(saic,'request',request)
@@ -65,6 +71,65 @@ def test_saic_routes_are_scoped_to_verified_employer():
     assert not saic.is_board('https://other.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/jobs')
     assert saic.job_number(saic.BOARD+'/job/123/apply')=='123'
     assert saic.job_number(saic.BOARD+'/job/123/injected') is None
+    slug='https://jobs.saic.com/jobs/87654321-software-engineer'
+    assert saic.is_posting(slug) and not saic.is_posting('https://other.example/jobs/87654321')
+    assert saic.requisition({'url':slug}) is None
+    assert saic.requisition({'url':slug,'description':'Job ID: 1234567'})=='1234567'
+    assert saic.requisition({'title':'Engineer (Req # T1234567)'})=='T1234567'
+    assert saic.requisition({'external_key':saic.key('1234567')})=='1234567'
+    assert saic.requisition({'apply_url':saic.BOARD+'/job/1234567/apply?source=test'})=='1234567'
+
+
+def test_saic_qualifications_only_is_a_real_posting_but_metadata_alone_is_not():
+    data = {**row(1), 'ExternalDescriptionStr': None, 'ExternalResponsibilitiesStr': None,
+            'ExternalPostedStartDate': '2026-05-01T10:00:00+00:00'}
+    job = saic.posting(data)
+    assert job['posted_at'] == data['ExternalPostedStartDate']
+    assert 'Two years' in job['description'] and 'Minimum Clearance Required: Secret' in job['description']
+    data['ExternalQualificationsStr'] = '<p> </p>'
+    with pytest.raises(ValueError, match='incomplete posting'):
+        saic.posting(data)
+
+
+@pytest.mark.asyncio
+async def test_saic_retries_only_the_missing_requisition_once(monkeypatch):
+    calls = []
+    async def request(endpoint, **params):
+        calls.append(params['finder'])
+        return {'items':[row(len(calls))]}
+    monkeypatch.setattr(saic, 'request', request)
+    jobs = await saic.details(['1', '2'])
+    assert [saic.requisition(job) for job in jobs] == ['1', '2']
+    assert calls == ['ById;Id=1 or 2,siteNumber=CX', 'ById;Id=2,siteNumber=CX']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('status', 'attempts'), [(503, 2), (403, 1), (429, 1)])
+async def test_saic_request_retry_budget(monkeypatch, status, attempts):
+    calls = []
+    async def fetch(url, **kwargs):
+        calls.append(url)
+        httpx.Response(status, request=httpx.Request('GET', url)).raise_for_status()
+    monkeypatch.setattr(saic, 'fetch', fetch)
+    with pytest.raises(httpx.HTTPStatusError):
+        await saic.fetch_jobs()
+    assert len(calls) == attempts
+
+
+@pytest.mark.asyncio
+async def test_saic_failed_wave_stops_remaining_requests(monkeypatch):
+    calls = []
+    async def request(endpoint, **params):
+        return {'items':[{'Offset':0, 'TotalJobsCount':200,
+                          'requisitionList':[{'Id':i} for i in range(200)]}]}
+    async def details(numbers):
+        calls.append(numbers[0])
+        raise ValueError('missing posting')
+    monkeypatch.setattr(saic, 'request', request)
+    monkeypatch.setattr(saic, 'details', details)
+    with pytest.raises(ValueError, match='missing posting'):
+        await saic.fetch_jobs()
+    assert calls == ['0', '40', '80', '120']
 
 
 @pytest.mark.parametrize('requirements',[
