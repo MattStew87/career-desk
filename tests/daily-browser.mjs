@@ -50,6 +50,16 @@ async def apply(jid):
         s.event('fixture_resumed','Answered role ran again',jid)
     s.task('browser','Agent needs attention','Unable to continue',jid,details={'question':''})
 app.state.browser.run=apply
+@app.post('/fixture/issue')
+def issue():
+    jid,_=s.upsert_job(dict(company='Example receipt',title='Engineer',status='needs_you'))
+    s.task('browser','Application was not sent','A previous attempt failed.',jid,details={'question':''})
+    return jid
+
+@app.post('/fixture/receipt/{jid}')
+def receipt(jid:str):
+    s.update_job(jid,status='applied',submission_state='confirmed',applied_at=now())
+    s.event('email_receipt','Fixture receipt',jid)
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
 let output='',browser;
@@ -257,7 +267,7 @@ try{
  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  await expect(page.getByText('Awaiting confirmation',{exact:true})).toBeVisible();
  await expect(proof).toHaveAttribute('href',replacement);
- await expect(button('Replace screenshot')).toHaveCount(0);
+ await expect(button('Replace screenshot')).toBeVisible();
  await expect(verified).toHaveCount(0);
  await expect(button('I submitted this myself')).toHaveCount(0);
  await expect(question).toBeHidden();
@@ -347,7 +357,7 @@ try{
  await button('I submitted this myself').click();
  await expect(page.locator('dialog .badge').first()).toHaveText('Applied');
  await expect(proof).toHaveAttribute('href',pasted);
- await expect(button('Replace screenshot')).toHaveCount(0);
+ await expect(button('Replace screenshot')).toBeVisible();
  await page.keyboard.press('Escape');
  await button('Back to recap').click();
  await expect(card).toContainText('2 confirmed');
@@ -377,6 +387,34 @@ try{
  await expect(card).toContainText('1 needs your attention');
  await expect(card.locator('.batch-footer')).toHaveCount(0);
  await check('single-role');
+ // A receipt can arrive while both the image and the form answers are unsaved.
+ const receiptId=await (await page.request.post(url+'/fixture/issue')).json();
+ batch={...one,items:[{...one.items[0],id:receiptId}]};
+ await page.reload();
+ await rows.first().click();
+ await button('Record answer').click();
+ await question.fill('Preferred schedule?');
+ await used.fill('Mornings');
+ await choosePhoto('Add screenshot');
+ expect((await page.request.post(url+'/fixture/receipt/'+receiptId)).ok()).toBe(true);
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await expect(page.locator('dialog .badge').first()).toHaveText('Applied');
+ await expect(page.getByText('Application was not sent')).toHaveCount(0);
+ await expect(button('I submitted this myself')).toHaveCount(0);
+ await expect(used).toHaveValue('Mornings');
+ await expect(used).toBeVisible();
+ await expect(question).toHaveValue('Preferred schedule?');
+ await savePhoto.click();
+ await expect(proof).toBeVisible();
+ await button('Save answer').click();
+ await expect(disclosure).toContainText('1');
+ await page.keyboard.press('Escape');
+ await rows.first().click();
+ await expect(proof).toBeVisible();
+ await disclosure.click();
+ await expect(recorded.getByText('Mornings')).toBeVisible();
+ await capture('applied-evidence');
+ await page.keyboard.press('Escape');
  const stages=['needs_input','agent_issue','unconfirmed','applied','networking_hold','review','finding_contacts','ready','skipped'];
  batch={...state.batch,blocked:5,today:false,confirmed:1,selected:stages.length,items:stages.map((stage,i)=>({
    ...one.items[0],stage,id:String(i),title:'Engineer '+i,company:'Employer '+i,last_submission:null,

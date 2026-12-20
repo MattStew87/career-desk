@@ -34,6 +34,36 @@ def test_generic_receipt_links_unique_recent_submission_without_repeating(store,
     assert store.job(jid)['submission_state']=='confirmed'
     assert len(store.rows("SELECT * FROM event WHERE kind='email_receipt'"))==1
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('route',['known','classified','low_confidence'])
+async def test_receipt_resolves_only_the_confirmed_applications_blockers(store,route):
+    from app.mail import classify_pending
+    jid=submitted(store)
+    receipt(store)
+    if route!='known':
+        store.update_job(jid,status='needs_you',submission_state='none')
+        store.execute("UPDATE message SET subject='Application to Supabase'")
+    issue=store.task('browser','Application was not sent','Prior attempt failed',jid)
+    if route=='known':store.task('submission_uncertain','No receipt','Waiting',jid)
+    followup=store.task('followup','Check in','Next week',jid)
+    other=store.task('browser','Another application','Another blocker',submitted(store,'Other',age=900))
+    ai=SimpleNamespace(decide=AsyncMock(return_value={'category':'receipt','job_id':jid,
+        'summary':'Employer receipt','confidence':.6 if route=='low_confidence' else .99,
+        'action':'Review message','deadline':None,'job_links':[]}))
+    await classify_pending(store,ai)
+    assert ai.decide.await_count==int(route!='known')
+    assert store.one("SELECT state FROM task WHERE id=?",(followup,))['state']=='open'
+    assert store.one("SELECT state FROM task WHERE id=?",(other,))['state']=='open'
+    if route=='low_confidence':
+        assert store.job(jid)['status']=='needs_you'
+        assert store.one("SELECT state FROM task WHERE id=?",(issue,))['state']=='open'
+        return
+    assert store.job(jid)['status']=='applied' and store.job(jid)['submission_state']=='confirmed'
+    assert not store.one("SELECT 1 FROM task WHERE job_id=? AND kind IN ('browser','submission_uncertain') AND state='open'",(jid,))
+    assert store.one("SELECT body FROM task WHERE id=? AND resolved_at IS NOT NULL",(issue,))['body']=='Prior attempt failed'
+    assert not store.one("SELECT 1 FROM run WHERE kind='apply'")
+
 @pytest.mark.parametrize('subject,body',[
     ('🎵 Thanks for applying to Supabase, Candidate','Thank you for your interest in the Data Engineer, Operations role at Supabase. We’ve received your application.'),
     ('Thanks again for applying to Supabase!', 'Thanks for applying to Supabase!'),
@@ -141,12 +171,13 @@ def test_manual_receipt_matching_keeps_evidence_and_ambiguity_guards(store,case)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('category,status',[('interview','interview'),('rejection','rejected')])
+@pytest.mark.parametrize('category,status',[('interview','interview'),('assessment','assessment'),('rejection','rejected')])
 async def test_manual_applications_follow_normal_thread_and_status_tracking(store,category,status):
     from app.mail import classify_pending
     jid,_=store.upsert_job({'company':'Supabase','title':'AI Engineer','status':'applied',
         'submission_state':'manual','applied_at':now()})
     receipt(store);classify_known_mail(store)
+    issue=store.task('browser','Application was not sent','Prior attempt failed',jid)
     store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('followup','thread',
         'Recruiter <recruiting@supabase.com>','An update on your application','Our next update.',
         now(),None,None,'{}',0))
@@ -157,6 +188,7 @@ async def test_manual_applications_follow_normal_thread_and_status_tracking(stor
             'action':'Review the update','deadline':None,'confidence':.99,'job_links':[]}
     await classify_pending(store,SimpleNamespace(decide=decide))
     assert store.job(jid)['status']==status
+    assert store.one("SELECT state FROM task WHERE id=?",(issue,))['state']=='done'
     assert store.one("SELECT job_id FROM message WHERE id='followup'")['job_id']==jid
 
 @pytest.mark.asyncio

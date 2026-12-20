@@ -52,7 +52,8 @@ def test_preserve_and_confirm_screenshot(client,issue):
     assert s.job(jid)['submission_state']=='confirmed_manual'
     assert client.get(url).json()['progress']['manual_screen']['path']==current
     assert json.loads(s.one("SELECT details FROM event WHERE kind='reconciled'")['details'])['screenshot']==current
-    assert upload(client,url,photo(),current).status_code==400
+    assert upload(client,url,photo(),current).is_success
+    assert json.loads(s.one("SELECT details FROM event WHERE kind='reconciled'")['details'])['screenshot']==current
 
 
 def test_screenshot_is_optional_evidence(client,issue):
@@ -61,7 +62,23 @@ def test_screenshot_is_optional_evidence(client,issue):
     assert client.post(url+'/reported',json={'outcome':'pending'}).is_success
     current=client.get(url).json()['progress']['manual_screen']['path']
     assert current and s.job(jid)['submission_state']=='pending'
-    assert upload(client,url,photo(),current).status_code==400
+    assert upload(client,url,photo(),current).is_success
+    assert s.job(jid)['submission_state']=='pending'
+
+
+def test_receipt_before_manual_report_keeps_evidence_editable(client,issue):
+    s,jid,url=issue
+    s.update_job(jid,status='applied',submission_state='confirmed')
+    assert not client.get(url).json()['reported_manually']
+    assert upload(client,url,photo()).is_success
+    assert not upload(client,url,photo()).is_success
+    used={'question':'Preferred hours?','answer':'Mornings'}
+    assert client.post(url+'/record-answer',json=used).is_success
+    assert not client.post(url+'/reported',json={'outcome':'pending'}).is_success
+    detail=client.get(url).json()
+    assert detail['progress']['manual_screen'] and detail['answers'][used['question']]['value']=='Mornings'
+    assert (detail['status'],detail['submission_state'])==('applied','confirmed')
+    assert not s.rows("SELECT * FROM run WHERE kind='apply'")
 
 
 def test_reject_unsafe_uploads_and_changed_applications(client,issue):
