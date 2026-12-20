@@ -43,6 +43,11 @@ async def apply(jid):
     active.remove(jid)
     s.update_job(jid,status='needs_you',answers={'Experience':{'value':'Sample answer'},'Location':{'value':'Boston'},'Start date':{'value':'Flexible'}})
     s.set('last_screen:'+jid,{'path':'evidence/sample.png','at':now()})
+    if s.job(jid)['company']=='Example 4':
+        if not s.get('question_resolution:'+jid):
+            s.task('browser','Question','Answer needed',jid,details={'question':'Can you attend a weekly demo?'})
+            return
+        s.event('fixture_resumed','Answered role ran again',jid)
     s.task('browser','Agent needs attention','Unable to continue',jid,details={'question':''})
 app.state.browser.run=apply
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
@@ -100,7 +105,7 @@ try{
  expect(state.batch.items.length).toBe(4);
  await button('All 4 roles').press('Enter');
  await expect(rows).toHaveCount(4);
- await expect(rows.locator('.batch-tag')).toHaveText(Array(4).fill('Agent issue'));
+ await expect(rows.locator('.batch-tag')).toHaveText(['Agent issue','Agent issue','Agent issue','Needs answer']);
  await check('batch-roles');
  await button('Back to recap').press('Enter');
  await expect(rows).toHaveCount(2);
@@ -255,6 +260,22 @@ try{
  await expect(card.locator('.daily-counts')).toHaveCount(0);
  const totals=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()).then(s=>s.batch));
  expect(totals).toMatchObject({selected:4,attempted:2,confirmed:1,blocked:3});
+ // The earlier batch is finished. Only the role just answered may restart.
+ await button('All 4 roles').click();
+ await rows.filter({hasText:'Example 4'}).click();
+ await page.getByPlaceholder(/Write naturally/).fill('Yes');
+ await button('Answer and continue').click();
+ await expect(page.getByPlaceholder(/Write naturally/)).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await expect.poll(()=>page.evaluate(async()=>{
+   const current=await fetch('/api/state?scope=today').then(r=>r.json());
+   return [current.batch.state,current.batch.items.map(i=>i.company),
+     current.activity.filter(e=>e.kind==='fixture_resumed').length,current.preferences.paused];
+ }),{timeout:20000}).toEqual(['finished',['Example 4'],1,true]);
+ await page.reload();
+ await expect(rows).toHaveCount(1);
+ await expect(rows.first()).toContainText('Example 4');
+ await expect(rows.first()).toContainText('Review form');
  await button('Next 40').click();
  await expect(card).toContainText('No qualifying roles found',{timeout:20000});
  const one={...state.batch,selected:1,blocked:1,items:[{...state.batch.items[0],stage:'agent_issue',last_submission:'submission_prevented'}]};

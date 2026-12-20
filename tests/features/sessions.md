@@ -6,6 +6,21 @@ resume, deselect a role and approve the rest. Two different employers can
 overlap. No unchecked job runs. Next 40 excludes prior picks. Restart blocks
 new reservations. Confirm that limits and referral holds persist.
 
+## After the last answer
+
+In the daily browser fixture, finish a batch with one real question. Open
+that role from the recap and click Answer and continue. Verify the real
+worker runs the simulated employer form once more for that role alone.
+The resulting batch must finish, pause and show the updated role on reload.
+No extra Resume click or new search should be necessary.
+
+In the session tests exercise the direct and preview paths. A pending
+preview, an unanswered question, a hold or missing approval cannot trigger
+a submission. Check batch membership before and after a pause. Confirm
+that related roles require explicit sharing and each retains its own gates.
+
+## Review and results
+
 For Applications → Review, run `.venv/bin/python -m pytest tests/test_review_selection.py`
 and `node tests/review-browser.mjs`. Check that filtering clears selection,
 that only the checked roles advance together and that another role can join

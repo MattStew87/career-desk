@@ -13,6 +13,21 @@ search. Stale actions fail. The normal authenticated session and CSRF controls a
 | continue | Resume a previously approved job by `job_id`. |
 | approve_review | Accept flags for one `job_id` or up to 40 distinct `jobs`. The list sends `reviewed`, a map from job ID to the version shown. |
 
+## After the last answer
+
+Answer and continue (or Approve and continue for a rewrite) resumes a
+previously approved role after its last question clears. Saving a draft
+does not resume it. Each additional role selected for a shared answer
+must independently qualify.
+
+An answered role joins an applying batch or starts a continuation after
+the prior batch finishes. An explicit pause stays in effect. During a
+search, earlier approvals stay separate from the new shortlist. The
+scheduler still checks limits, eligibility, submission history and holds.
+The continuation never starts a new search or sweeps unrelated Ready roles.
+
+## Review
+
 Applications → Review shows eligible roles from earlier approvals. Selections
 clear on a page, filter, sort or batch change. Validation and approval run
 in one transaction. If a selected job changed, none of the selection starts.

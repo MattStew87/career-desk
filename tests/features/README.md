@@ -6,7 +6,7 @@
 | Job preferences → ranking, salary and Review flags | [Role filters](../../app/roles.py) | [Ranking](matching.md) |
 | Applications → SAIC Review, manual reporting and independent daily scan | [SAIC](../../app/README.md#saic-review) | [Schedule and workflow](applications.md#saic-review) |
 | Applications → filters, pagination, selection and adding to a running batch | [Application list](../../src/main.tsx) | [Navigation](applications.md) and [Review](sessions.md) |
-| Applications → Needs answer, preview, approval and Saved answers | [Workflow](../../app/workflow.py) | [Answers](applications.md) |
+| Applications → Needs answer, preview, approval and Saved answers | [Workflow](../../app/workflow.py) | [Answers](applications.md) and [automatic continuation](sessions.md#after-the-last-answer) |
 | Applications → Applying, Agent issue, recorded answers, evidence and Unconfirmed | [Manual controls](../../src/ManualApplication.tsx) | [Submission and receipts](applications.md) |
 | People → shared statuses, Past contacts and follow-up reminders | [Conversation history](../../app/proactive/conversations.py) | [Both contact tabs](people.md#shared-statuses) |
 | People → Networking, sessions, free lookup, drafts and replies | [Networking sessions](../../app/proactive/README.md) | [Proactive networking](people.md#proactive-networking) |
