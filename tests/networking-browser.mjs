@@ -184,6 +184,7 @@ try{
  const resume=page.getByRole('button',{name:'Resume this application',exact:true});
  const release=page.getByRole('button',{name:'Release networking hold',exact:true});
  await expect(release).toBeVisible();
+ await expect(page.getByRole('button',{name:'Find another contact'})).toHaveCount(0);
  await expect(resume).toHaveCount(0);
  await release.click();
  await expect(page.getByRole('heading',{name:'Networking hold released'})).toBeVisible();

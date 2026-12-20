@@ -281,7 +281,7 @@ class Research:
             blocked=isinstance(e,ResearchUnavailable) and any(x in msg.lower() for x in ('sign-in','verification','unavailable','restriction'))
             state='waiting' if blocked else 'failed' if isinstance(e,ResearchUnavailable) else 'queued' if run['attempts']<2 else 'failed'
             self.store.execute('UPDATE research_run SET state=?,error=?,available_at=?,updated_at=? WHERE id=?',(state,msg,now()+60*(run['attempts']+1),now(),run['id']))
-            if job:self.store.execute("UPDATE networking_job SET state='blocked',reason=?,updated_at=? WHERE job_id=? AND state<>'released'",(msg,now(),job['id']))
+            if job:self.store.execute("UPDATE networking_job SET state='blocked',reason=?,updated_at=? WHERE job_id=? AND state NOT IN ('released','held')",(msg,now(),job['id']))
         finally:
             self.store.execute('UPDATE research_run SET seconds=seconds+? WHERE id=?',(max(0,now()-started),run['id']))
     async def discover(self,read,connected):

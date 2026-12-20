@@ -240,7 +240,11 @@ def _contact_decision(c,job_id,expected_state):
                      JOIN networking_job n ON n.job_id=j.id WHERE j.id=?""",(job_id,)).fetchone()
     if expected_state is not None and (not row or row['state']!=expected_state):
         raise ValueError('Contact research changed. Refresh before continuing.')
-    if not row or not sessions.enabled(c) or row['stage']!='finding_contacts':
+    if not row or not sessions.enabled(c):
+        return None
+    if row['stage']!='finding_contacts':
+        if row['state'] in ('pending','searching','blocked') or row['stage']=='needs_input':
+            raise ValueError('The application changed. Refresh it before continuing.')
         return None
     result=sessions.resume_approved(c,job_id)
     if result in ('below_minimum','ineligible'):
@@ -275,6 +279,10 @@ def retry(store,job_id,*,expected_state=None):
     with store.connect(True) as c:
         if c.execute("SELECT id FROM research_run WHERE job_id=? AND state='running'",(job_id,)).fetchone():raise ValueError('Research is already running')
         outcome=_contact_decision(c,job_id,expected_state)
+        if not outcome:
+            from . import sessions
+            if sessions.enabled(c) and not sessions.member(c,job_id):
+                raise ValueError('Additional contact searches require an active application.')
         stamp=now()
         c.execute("UPDATE networking_job SET state='pending',reason='',updated_at=? WHERE job_id=? AND state<>'held'",(stamp,job_id))
         if not c.execute("SELECT 1 FROM research_run WHERE job_id=? AND state='queued' AND attempts=0",(job_id,)).fetchone():
@@ -320,6 +328,7 @@ def complete(store,run,contacts):
         if type(priority) is int and 1<=priority<=5:
             if job:store.execute('UPDATE job_person SET priority=?,reason=? WHERE job_id=? AND person_id=?',(priority,contact.get('reason','')[:1500],job['id'],pid))
     if job:
+        if row['state']=='held' and not contacts:return count
         held=bool(contacts) or bool(store.one("SELECT 1 FROM job_person l JOIN person p ON p.id=l.person_id WHERE l.job_id=? AND p.status<>'closed' LIMIT 1",(job['id'],)))
         store.execute('UPDATE networking_job SET state=?,held_at=?,reason=?,updated_at=? WHERE job_id=?',('held' if held else 'no_contact',now() if held else None,'Suitable contacts found' if held else 'Search completed; no suitable contact found',now(),job['id']))
         if held:

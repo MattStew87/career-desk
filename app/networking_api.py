@@ -91,6 +91,8 @@ def install(app,store,worker,ai,session):
     @app.post('/api/jobs/{jid}/networking/{action}')
     async def job_action(jid:str,action:str,body:dict|None=None):
         expected=(body or {}).get('expected_state')
+        if store.get('daily_sessions') and not isinstance(expected,str):
+            raise ValueError('Refresh this application before making a contact decision.')
         if action=='release':result=n.release(store,jid,expected_state=expected)
         elif action=='retry':result=n.retry(store,jid,expected_state=expected)
         else:raise ValueError('Unknown networking action')

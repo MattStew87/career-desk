@@ -90,7 +90,7 @@ export function JobNetworking({job,api,act,onClose}:any){
     <button className={research&&canRetry?'subtle':'primary'} onClick={()=>change('release',research?'Contact research skipped':'Networking hold released')}>
      {r.state==='held'?(job.daily?'Release networking hold':'Continue application'):'Apply without networking'}
     </button>}
-   {active&&data.can_research&&!research&&
+   {active&&data.can_research&&!research&&(!job.daily||job.in_batch)&&
     <button className="subtle" onClick={()=>change('retry','Contact research queued')}>Find another contact</button>}
   </div>
  </section>
