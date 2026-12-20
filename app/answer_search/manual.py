@@ -20,11 +20,14 @@ def reported(store, jid):
 
 
 def eligible(c, jid):
-    row = c.execute(f"""SELECT j.answers, {GROUP_SQL} AS stage, {REPORTED} AS manual
+    """Attachments and answer edits remain available when a receipt arrives first."""
+    row = c.execute(f"""SELECT j.answers, j.submission_state, {GROUP_SQL} AS stage, {REPORTED} AS manual
         FROM job j WHERE j.id=? AND j.archived=0 AND NOT EXISTS
         (SELECT 1 FROM run WHERE job_id=j.id AND kind='apply' AND state IN ('queued','running'))""", (jid,)).fetchone()
-    if not row or not (row['stage']=='agent_issue' or row['manual'] and row['stage'] in ('unconfirmed','applied')):
-        raise ValueError('Open an agent issue or a manually submitted application.')
+    if not row or not (row['stage']=='applied'
+                       or row['stage']=='agent_issue' and row['submission_state']=='none'
+                       or row['stage']=='unconfirmed' and row['manual'] and row['submission_state']=='pending'):
+        raise ValueError('This application is no longer available for edits. Refresh and try again.')
     return json.loads(row['answers'])
 
 

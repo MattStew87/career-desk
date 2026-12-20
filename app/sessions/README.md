@@ -79,7 +79,10 @@ Use `POST /api/jobs/{id}/reported` only for a manual outcome. Pending reports
 stay unconfirmed. A confirmed report requires independent evidence. The
 existing reconciliation endpoint handles a later receipt.
 
-Only an open Agent Issue accepts a [manual screenshot](screenshots.py).
+Agent Issue, manually reported Unconfirmed and Applied accept a
+[manual screenshot](screenshots.py) and answers for that role. A receipt
+can move a role directly from Agent Issue to Applied while the user edits.
+The editor stays open and the controls for reporting a submission disappear.
 Uploading saves private evidence without submitting a form or changing the
 stage. Each replacement adds a new file and event. The original agent capture
 stays separate. The report can cite the latest saved image when the user

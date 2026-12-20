@@ -32,7 +32,7 @@
 }
 .modal .attempt-line a{color:var(--blue);background:var(--info-bg);border-color:#c9dcff}
 .modal .attempt-line a:hover{border-color:var(--blue);text-decoration:none}
-.manual-steps .completion-row{padding-top:17px}
+.manual-steps .manual-guide+.completion-row{padding-top:17px}
 .manual-steps .completion-row+.completion-row,.receipt-evidence{margin-top:17px;border-top:1px solid var(--line);padding-top:17px}
 .completion-row p,.receipt-evidence p,.portal-heading p{color:var(--muted)}
 .modal .receipt-status{background:var(--amber-bg);border-color:var(--amber-line)}

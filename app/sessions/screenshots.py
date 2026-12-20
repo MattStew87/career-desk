@@ -1,10 +1,11 @@
-"""Private, append-only screenshots supplied while resolving an Agent Issue."""
+"""Private, append-only application evidence, independent of reporting a submission."""
 import io
 import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from ..answer_search.manual import eligible
 from ..store import dump, now, uid
 
 MAX_BYTES=10*1024*1024
@@ -53,7 +54,7 @@ def save(store,jid,data,previous):
             image.save(output,format='PNG',compress_level=2)
             output.flush()
             with store.connect(True) as c:
-                check_stage(c,jid,'agent_issue')
+                eligible(c,jid)
                 check_current(c,jid,previous)
                 c.execute('INSERT INTO event VALUES(?,?,?,?,?,?)',
                           (uid(),jid,'manual_screenshot','Manual screenshot saved',

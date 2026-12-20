@@ -422,6 +422,28 @@ def match_receipt(store,msg):
     return job['id'],method
 
 
+def _apply_mail_outcome(store,job_id,category,received_at):
+    """Resolve the old form blocker in the same transaction as the employer update."""
+    stamp=now()
+    with store.connect(True) as c:
+        if category=='receipt':
+            c.execute("""UPDATE job SET status='applied',submission_state='confirmed',
+                         applied_at=coalesce(applied_at,?),updated_at=? WHERE id=?
+                         AND status NOT IN ('interview','assessment','offer','rejected','withdrawn')""",
+                      (received_at,stamp,job_id))
+        elif category=='rejection':
+            if not c.execute("UPDATE job SET status='rejected',updated_at=? WHERE id=? AND status!='offer'",
+                             (stamp,job_id)).rowcount:return False
+        else:
+            if not c.execute("""UPDATE job SET status=?,updated_at=? WHERE id=?
+                                AND status NOT IN ('offer','withdrawn','rejected')""",
+                             (category,stamp,job_id)).rowcount:return False
+        c.execute("""UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=?
+                     AND state='open' AND (kind='browser' OR (kind='submission_uncertain' AND ?='receipt'))""",
+                  (stamp,stamp,job_id,category))
+    return True
+
+
 def classify_known_mail(store, *, message_id=None):
     """Recognize receipts without guessing between multiple same-company applications."""
     normalize=lambda text:re.sub(r'[^a-z0-9]+',' ',text.casefold()).strip()
@@ -449,14 +471,11 @@ def classify_known_mail(store, *, message_id=None):
                     store.execute("UPDATE message SET processed=1,category='receipt' WHERE id=? AND job_id IS NULL",(msg['id'],))
                 continue
             job=store.job(jid)
-            supplemental=method=='confirmed_employer_title_and_time'
-            if not supplemental and job['status'] not in ('interview','assessment','offer','rejected','withdrawn'):
-                store.update_job(job['id'],status='applied',submission_state='confirmed',applied_at=job['applied_at'] or msg['received_at'])
+            if method!='confirmed_employer_title_and_time':
+                _apply_mail_outcome(store,jid,'receipt',msg['received_at'])
             details=json.loads(msg['details']);details.update(category='receipt',job_id=job['id'],summary='Application receipt for '+job['company']+' · '+job['title'],action='No action required.',matched_by=method)
             store.execute("UPDATE message SET processed=1,category='receipt',job_id=?,details=? WHERE id=?",(job['id'],dump(details),msg['id']))
             store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE dedup_key=? AND kind='receipt' AND state='open'",(now(),now(),'email:'+msg['id']))
-            if not supplemental:
-                store.execute("UPDATE task SET state='done',resolved_at=? WHERE job_id=? AND state='open' AND kind IN ('submission_uncertain','browser')",(now(),job['id']))
             store.event('email_receipt','Application receipt received: '+msg['subject'],job['id'],{'message_id':msg['id']})
         else:continue
         store.execute("UPDATE task SET state='done',resolved_at=? WHERE dedup_key=? AND state='open'",(now(),'mail_unclassified:'+msg['id']))
@@ -494,16 +513,10 @@ async def classify_pending(store,ai):
                 if url in msg['body'] and not wellfound.host(url): store.enqueue('import',payload={'url':url,'message_id':msg['id']})
             complete();continue
         if category in ('rejection','receipt') and job_id and result['confidence']>=.9:
-            job=store.job(job_id)
-            if category=='rejection' and job['status']=='offer':
+            if not _apply_mail_outcome(store,job_id,category,msg['received_at']):
                 store.task('email_conflict','Review a conflicting recruiter update',result['summary'],job_id,key='email:'+msg['id'],details={'message_id':msg['id']},priority=1)
                 complete();continue
-            if category=='rejection': store.update_job(job_id,status='rejected')
-            elif job['status'] not in ('interview','assessment','offer','rejected','withdrawn'):
-                store.update_job(job_id,status='applied',submission_state='confirmed',applied_at=job['applied_at'] or msg['received_at'])
             store.event('email_'+category,result['summary'],job_id,{'message_id':msg['id']})
-            if category=='receipt':
-                store.execute("UPDATE task SET state='done',resolved_at=? WHERE job_id=? AND kind='submission_uncertain' AND state='open'",(now(),job_id))
             complete();continue
         due=None
         if result['deadline']:
@@ -511,8 +524,8 @@ async def classify_pending(store,ai):
                 dt=datetime.fromisoformat(result['deadline'].replace('Z','+00:00'))
                 if dt.tzinfo: due=dt.timestamp()
             except ValueError: pass
-        if category in ('interview','assessment') and job_id and result['confidence']>=.9 and store.job(job_id)['status'] not in ('offer','withdrawn','rejected'):
-            store.update_job(job_id,status=category)
+        if category in ('interview','assessment') and job_id and result['confidence']>=.9:
+            _apply_mail_outcome(store,job_id,category,msg['received_at'])
         store.task(category,result['action'] or 'Review a recruiter message',result['summary'],job_id,key='email:'+msg['id'],due=due,details={'message_id':msg['id'],'sender':msg['sender'],'subject':msg['subject']},priority=1 if category in ('interview','assessment') else 2)
         store.event('email',result['summary'],job_id,{'message_id':msg['id']})
         complete()

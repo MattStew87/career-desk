@@ -652,8 +652,20 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
   const issue=job?.workflow_group==='agent_issue';
   const saicReview=job?.workflow_group==='saic_review';
   const awaiting=job?.workflow_group==='unconfirmed'&&job.submission_state==='pending';
-  const manual=job?.daily&&(issue||job.reported_manually&&['unconfirmed','applied'].includes(job.workflow_group));
+  const manual=job?.daily&&!job.archived&&(issue||job.workflow_group==='applied'||awaiting&&job.reported_manually);
   const finishing=manual&&issue&&job.submission_state==='none';
+  async function reportSubmission(screenshot?:string){
+    const body=screenshot?{outcome:'received',screenshot}:{outcome:'pending'};
+    await act(async()=>{
+      try{return await api('/jobs/'+id+'/reported','POST',body)}
+      catch(error){
+        const current=await api('/jobs/'+id);
+        if(current.workflow_group==='applied'&&current.submission_state==='confirmed')
+          return {message:'Receipt already confirmed. You can still save screenshots and answers.'};
+        throw error;
+      }
+    },screenshot?'Application confirmed':'Submission recorded. Watching for a receipt.');
+  }
   const attempts=job&&(job.recovery?.attempts>0||screen||manualScreen||issue||job.workflow_group==='unconfirmed')&&
     <div className="attempt-line"><span><Activity size={15} aria-hidden/>{job.recovery?.attempts||0} agent {job.recovery?.attempts===1?'attempt':'attempts'}</span>
         {manualScreen&&<a href={'/api/'+manualScreen} target="_blank" rel="noreferrer"><ImageIcon size={15}/>Your screenshot</a>}
@@ -687,14 +699,11 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
       </div>}
     </div>
     <div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
-    {tab==='details'&&finishing&&
+    {tab==='details'&&manual&&
       <ManualOutcome reason={job.tasks.find((t:Row)=>t.kind==='browser')?.body} clicked={job.progress?.submit_clicks>0}
         formUrl={job.apply_url||job.url} screenshot={manualScreen}
         upload={async body=>!!await act(()=>api('/jobs/'+id+'/screenshot','POST',body),'Screenshot saved')}
-        report={async screenshot=>{
-          if(screenshot)await act(()=>api('/jobs/'+id+'/reported','POST',{outcome:'received',screenshot}),'Application confirmed')
-          else await action('reported',{outcome:'pending'})
-        }}/>}
+        report={finishing?reportSubmission:undefined}/>}
     {tab==='details'&&awaiting&&<section className="receipt-status">
       <div className="completion-row">
         <span className="completion-icon"><Inbox size={19}/></span>
@@ -712,7 +721,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
     {tab==='details'&&!saicReview&&<JobNetworking job={job} api={api} act={act} onClose={onClose}/>}
     {tab==='details'&&job.workflow_group==='review'&&<ReviewFlags job={job}/>}
 
-    {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{!saicReview&&job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{!saicReview&&job.tasks?.filter((t:Row)=>t.kind==='browser'&&!(issue&&manual)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={act} reload={load}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section" open={saicReview}><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&(!saicReview||Object.keys(job.answers).length>0)&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
+    {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{!saicReview&&job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{!saicReview&&job.tasks?.filter((t:Row)=>t.kind==='browser'&&!manual&&!['applied','rejected','withdrawn','skipped'].includes(job.workflow_group)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={act} reload={load}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section" open={saicReview}><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&(!saicReview||Object.keys(job.answers).length>0)&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
     {tab==='messages'&&(job.messages.length?<div className="messages">{job.messages.map((m:Row)=><button className="message" key={m.id} onClick={()=>openMessage(m.id)}><div><strong>{m.subject}</strong><span>{m.sender}</span></div><small>{date(m.received_at)}</small></button>)}</div>:<Empty title="No messages linked yet">Gmail replies will appear here when they can be matched to this application.</Empty>)}
     </div></>}</Modal>{editing&&<JobForm initial={job} onClose={()=>setEditing(false)} onSave={async (data:Row)=>{const r=await act(()=>api('/jobs/'+id,'PUT',data),'Application updated');if(r)setEditing(false)}}/>}</Feedback.Provider>
 }

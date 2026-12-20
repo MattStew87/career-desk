@@ -60,6 +60,8 @@ def issue():
 def receipt(jid:str):
     s.update_job(jid,status='applied',submission_state='confirmed',applied_at=now())
     s.event('email_receipt','Fixture receipt',jid)
+for _ in range(2):
+    app.router.routes.insert(0,app.router.routes.pop())  # Before the static mount.
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 `,directory,String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
 let output='',browser;
@@ -388,7 +390,9 @@ try{
  await expect(card.locator('.batch-footer')).toHaveCount(0);
  await check('single-role');
  // A receipt can arrive while both the image and the form answers are unsaved.
- const receiptId=await (await page.request.post(url+'/fixture/issue')).json();
+ const fixtureIssue=await page.request.post(url+'/fixture/issue');
+ expect(fixtureIssue.ok()).toBe(true);
+ const receiptId=await fixtureIssue.json();
  batch={...one,items:[{...one.items[0],id:receiptId}]};
  await page.reload();
  await rows.first().click();
@@ -414,6 +418,19 @@ try{
  await disclosure.click();
  await expect(recorded.getByText('Mornings')).toBeVisible();
  await capture('applied-evidence');
+ await page.keyboard.press('Escape');
+ // The receipt can also beat a report click while an older detail response is on screen.
+ await page.route('**/api/jobs/'+receiptId,async route=>{
+   const response=await route.fetch();
+   const data=await response.json();
+   await route.fulfill({response,json:{...data,status:'needs_you',workflow_group:'agent_issue',submission_state:'none'}});
+ },{times:1});
+ await rows.first().click();
+ await button('I submitted this myself').click();
+ await expect(page.locator('dialog .badge').first()).toHaveText('Applied');
+ await expect(page.getByText(/Receipt already confirmed/)).toBeVisible();
+ await expect(button('I submitted this myself')).toHaveCount(0);
+ expect(errors.splice(0)).toEqual([url+'/api/jobs/'+receiptId+'/reported 400']);
  await page.keyboard.press('Escape');
  const stages=['needs_input','agent_issue','unconfirmed','applied','networking_hold','review','finding_contacts','ready','skipped'];
  batch={...state.batch,blocked:5,today:false,confirmed:1,selected:stages.length,items:stages.map((stage,i)=>({

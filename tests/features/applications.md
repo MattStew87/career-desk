@@ -35,7 +35,14 @@ Run `.venv/bin/python -m pytest -q tests/test_manual_screenshot.py` and
 - Replace the image after checking the confirmation box. The box must reset.
   A stale tab cannot replace or confirm the newer version.
 - Report without confirmation. Verify Unconfirmed still displays both images
-  and has no upload controls. Check the desktop and phone captures.
+  and allows replacement without changing submission status.
+- Start recording an answer and choose an image. Simulate a receipt before
+  reporting. Applied must retain both drafts and hide the obsolete warning
+  and report button. Save both edits and reopen the role on desktop and phone.
+- Run `.venv/bin/python -m pytest -q tests/test_contact_mail_update.py`.
+  Direct and classified receipts should resolve only the matching application's
+  blockers. Preserve follow-ups and other jobs. Low-confidence matches must
+  leave the original warning open.
 - Paste an image on another issue. Confirm receipt explicitly and report the
   submission. Expect Applied, a matching screenshot reference, and one new
   confirmation on Today. Verify that no employer submission was initiated.

@@ -40,7 +40,10 @@ configured application provider.
 calling the same evidence check used for blocked questions. A draft is a
 suggestion. **Save to application** records the exact wording on that role.
 Editing checks the prior value. Neither action changes the global answer bank
-or queues a run. Only Agent Issues and applications reported manually can use it.
+or queues a run. Agent Issues, manually reported Unconfirmed roles and Applied
+roles share this editor. A receipt arriving before the manual report still
+allows recording the answers used. The same eligibility check protects
+screenshot uploads against archived roles and active application runs.
 
 ## Verification
 

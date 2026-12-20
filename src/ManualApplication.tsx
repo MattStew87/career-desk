@@ -3,7 +3,7 @@ import {Check, CheckCircle2, ChevronDown, Copy, ExternalLink, ImagePlus, Inbox, 
 import './completion.css';
 
 export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',upload}:{
-  reason?:string; clicked:boolean; report:(path?:string)=>Promise<void>;formUrl?:string;
+  reason?:string; clicked:boolean; report?:(path?:string)=>Promise<void>;formUrl?:string;
   screenshot?:string; upload:(data:FormData)=>Promise<boolean>;
 }){
   const [busy,setBusy]=useState(false);
@@ -42,7 +42,8 @@ export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',uploa
     setBusy(true);
     try{if(await upload(data))setDraft(undefined)}finally{setBusy(false)}
   }
-  return <section className="manual-steps" aria-label="Finish this application">
+  return <section className="manual-steps" aria-label={report?'Finish this application':'Application evidence'}>
+    {report&&<>
     <div className="manual-guide">
       <strong>Finish on the employer’s site</strong>
       <p>{clicked?'A previous attempt reached Submit. Check for a receipt before trying again.':'Use the answers below to complete the form, then report your submission here.'}</p>
@@ -53,6 +54,7 @@ export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',uploa
       <div><strong>Employer application</strong></div>
       {formUrl&&<a className="button primary" target="_blank" rel="noreferrer" href={formUrl}>Open form <ExternalLink size={15}/></a>}
     </div>
+    </>}
     <div className="completion-row proof-row">
       {preview
         ? <a className="proof-zoom" href={preview} target="_blank" rel="noreferrer" aria-label="View full screenshot">
@@ -71,7 +73,7 @@ export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',uploa
         <button className="primary" disabled={busy} onClick={save}>{busy?'Saving…':'Save screenshot'}</button>
       </span>:<button className="subtle" disabled={busy} onClick={()=>picker.current?.click()}>{screenshot?'Replace screenshot':'Add screenshot'}</button>}
     </div>
-    <div className="completion-row">
+    {report&&<div className="completion-row">
       <span className="completion-icon"><Inbox size={19}/></span>
       <div><strong>Track a manual submission</strong><p>{confirms?'Moves to Applied with your screenshot as evidence.':'Moves to Unconfirmed while Career Desk watches for a receipt.'}</p>
         {screenshot&&!draft&&<label className="proof-confirm">
@@ -83,7 +85,7 @@ export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',uploa
         setBusy(true);
         try{await report(confirms?screenshot:undefined)}finally{setBusy(false)}
       }}><CheckCircle2 size={16}/>I submitted this myself</button>
-    </div>
+    </div>}
   </section>
 }
 
@@ -104,7 +106,8 @@ type Props={
 };
 
 export function ApplicationAnswers({answers,request,reload,submitted}:Props){
-  const [mode,setMode]=useState<'draft'|'record'>('draft');
+  const [mode,setMode]=useState<'draft'|'record'>(submitted?'record':'draft');
+  const initiallyOpen=useRef(!submitted);
   const [question,setQuestion]=useState(''),[answer,setAnswer]=useState(''),[note,setNote]=useState('');
   const [draft,setDraft]=useState<{answer:string;source:string;recorded?:boolean}|null>(null);
   const [editing,setEditing]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -157,7 +160,7 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
     {rows.length?list:<p>No answers recorded yet.</p>}
   </details>;
   return <section className="form-help">
-    <details ref={composer} className="answer-workspace" open={!submitted}>
+    <details ref={composer} className="answer-workspace" open={initiallyOpen.current}>
       <summary>Form answers</summary>
       <div className="answer-editor">
         <div className="question-mode" role="group" aria-label="Answer mode">
