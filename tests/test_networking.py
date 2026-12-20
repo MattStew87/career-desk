@@ -309,8 +309,8 @@ async def test_job_discovery_includes_city_exceptions_without_general_people_sea
 def test_access_restriction_is_not_a_signout(store):
  research=Research(store,None,Telegram(store))
  research.record_check({'mode':'research','connections':[{'site':'indeed','state':'verification_needed','reason':'Access restricted'}]})
- payload=store.one('SELECT payload FROM delivery')['payload']
- assert 'needs verification' in payload and 'needs sign-in' not in payload
+ assert not store.one('SELECT payload FROM delivery')
+ assert store.one('SELECT state FROM research_connection')['state']=='verification_needed'
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('text,menu,expected',[
@@ -377,10 +377,42 @@ async def test_cooldown_prevents_repeat_requests_for_same_site(tmp_path,monkeypa
  page=Mock(goto=AsyncMock(return_value=SimpleNamespace(status=429,headers={'retry-after':'1800'})),
      wait_for_timeout=AsyncMock(),locator=lambda _:SimpleNamespace(inner_text=AsyncMock(return_value='')),close=AsyncMock())
  browser.context=SimpleNamespace(new_page=AsyncMock(return_value=page))
- browser.auth_blocked=set()
+ browser.auth_blocked={}
  monkeypatch.setattr(access,'public_url',AsyncMock())
  for _ in range(2):
   assert (await browser.check('indeed'))['state']=='rate_limited'
  page.goto.assert_awaited_once()
  assert (await browser.check('linkedin'))['state']=='rate_limited'
  assert page.goto.await_count==2
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('pages,expected',[
+    (['Loading…'],'unavailable'),
+    (['Sign in\nPassword','My network\nMessaging'],'connected'),
+    (['Sign in\nPassword']*2,'sign_in_needed'),
+])
+async def test_only_verified_login_prompts_request_reconnection(tmp_path,pages,expected):
+ from app.research_access import GuardedBrowser,SITES
+ browser=GuardedBrowser(tmp_path,{})
+ browser.read=AsyncMock(side_effect=[{'url':SITES['linkedin'],'status':200,'text':text} for text in pages])
+ assert (await browser.verified_check('linkedin'))['state']==expected
+ assert browser.read.await_count==len(pages)
+
+
+@pytest.mark.asyncio
+async def test_background_connection_refresh_never_resumes_a_paused_session(store):
+ result={'mode':'research','connections':[{'site':'indeed','state':'connected','reason':''}]}
+ client=SimpleNamespace(call=AsyncMock(return_value=result))
+ monitor=Research(store,None,Telegram(store),client)
+ store.set('research_browser_mode','manual')
+ await monitor.check(monitor=True)
+ client.call.assert_not_called()
+ store.set('research_browser_mode','research')
+ rid=store.enqueue('import',payload={'url':'https://www.indeed.com/viewjob?jk=1234567890123456'})
+ store.finish(rid,'waiting','Research access: Authentication required')
+ await monitor.check(monitor=True)
+ await monitor.check(monitor=True)
+ client.call.assert_awaited_once_with('check',resume=False)
+ assert store.one('SELECT state FROM research_connection')['state']=='connected'
+ assert store.one('SELECT state FROM run WHERE id=?',(rid,))['state']=='waiting'
+ assert store.get('preferences')['paused']

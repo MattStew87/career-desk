@@ -78,15 +78,19 @@ class GuardedBrowser:
         self.profile,self.env,self.headless=profile,env,headless;self.pw=None;self.context=None;self.lock=asyncio.Lock()
     async def start(self):
         from playwright.async_api import async_playwright
-        self.auth_blocked=set()
+        self.auth_blocked={}
         self.pw=await async_playwright().start()
         self.context=await self.pw.chromium.launch_persistent_context(str(self.profile),executable_path='/usr/bin/google-chrome',headless=self.headless,chromium_sandbox=True,env=self.env,service_workers='block',accept_downloads=False,viewport={'width':1440,'height':900},args=['--disable-dev-shm-usage','--disable-gpu','--password-store=basic','--disable-session-crashed-bubble','--window-size=1440,1000'])
         async def route(r):
             try:
                 req=r.request
                 if not allowed_request(req.url,req.method,req.resource_type):
-                    if req.is_navigation_request() and re.search(r'/(?:login|auth|checkpoint|uas/login|signin)',urlsplit(req.url).path):
-                        self.auth_blocked.add(req.frame.page)
+                    if req.is_navigation_request() and req.frame==req.frame.page.main_frame and board_host(req.url):
+                        path=urlsplit(req.url).path.rstrip('/')
+                        if path in ('/login','/uas/login','/authwall','/account/login','/signin'):
+                            self.auth_blocked[req.frame.page]='Authentication required by account page'
+                        elif path.startswith(('/auth','/checkpoint')):
+                            self.auth_blocked[req.frame.page]='Sign-in or verification is needed'
                     return await r.abort()
                 await public_url(req.url)
                 await r.continue_()
@@ -139,11 +143,18 @@ class GuardedBrowser:
                     ).count()>0
                 return {'url':page.url,'title':await page.title(),'text':text,'links':links,'status':status,'job_data':job_data}
             except Exception:
-                if page in self.auth_blocked:raise ResearchUnavailable('Sign-in or verification is needed') from None
+                if page in self.auth_blocked:raise ResearchUnavailable(self.auth_blocked[page]) from None
                 raise
             finally:
-                self.auth_blocked.discard(page)
+                self.auth_blocked.pop(page,None)
                 await page.close()
+    async def verified_check(self,site):
+        result=await self.check(site)
+        if result['state']=='sign_in_needed':
+            # Confirm on a fresh page before prompting. Never retry restrictions here.
+            return await self.check(site)
+        return result
+
     async def check(self,site):
         try:
             data=await self.read(SITES[site]);t=data['text'].lower()
@@ -162,7 +173,11 @@ class GuardedBrowser:
                     return {'site':site,'state':'unavailable','reason':'Indeed login status could not be verified'}
                 return {'site':site,'state':'connected','reason':''}
             connected='messaging' in t and 'network' in t
-            return {'site':site,'state':'connected' if connected else 'sign_in_needed','reason':'' if connected else 'Could not verify the signed-in account'}
+            if connected and data.get('status')==200:
+                return {'site':site,'state':'connected','reason':''}
+            if not connected and re.search(r'(?m)^\s*sign in\s*$',t) and 'password' in t:
+                return {'site':site,'state':'sign_in_needed','reason':'LinkedIn shows its sign-in form'}
+            return {'site':site,'state':'unavailable','reason':'Could not verify the signed-in account'}
         except ResearchUnavailable as e:
             msg=str(e)
             state=connection_state(msg)

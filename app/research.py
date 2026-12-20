@@ -24,14 +24,16 @@ class Research:
             self.task.cancel()
             try:await self.task
             except asyncio.CancelledError:pass
-    async def check(self,resume=False):
+    async def check(self,resume=False,*,monitor=False):
         async with self.lock:
+            if monitor and (self.store.get('research_browser_mode')!='research' or now()-self.store.get('research_checked_at',0)<900):
+                return
             try:result=await self.client.call('check',resume=resume)
             except ResearchUnavailable as e:
                 self.store.set('research_checked_at',now())
                 self.store.set('research_error',str(e));return {'mode':'unavailable','connections':[]}
-            return self.record_check(result,resume)
-    def record_check(self,result,resume=False):
+            return self.record_check(result,resume,monitor=monitor)
+    def record_check(self,result,resume=False,*,monitor=False):
         recovered=set()
         self.store.set('research_browser_mode',result['mode'])
         self.store.set('research_checked_at',now())
@@ -42,13 +44,11 @@ class Research:
             incident=(old or {}).get('incident') or uid()
             if state=='connected':incident=None
             self.store.execute('INSERT INTO research_connection(site,state,reason,incident,last_checked,last_success) VALUES(?,?,?,?,?,?) ON CONFLICT(site) DO UPDATE SET state=excluded.state,reason=excluded.reason,incident=excluded.incident,last_checked=excluded.last_checked,last_success=coalesce(excluded.last_success,research_connection.last_success)',(site,state,item['reason'],incident,now(),now() if state=='connected' else None))
-            if state in ('sign_in_needed','verification_needed') and n.settings(self.store).sign_in_alerts:
-                message=(' needs verification or is restricting access. This does not confirm a sign-out.' if state=='verification_needed'
-                         else ' needs sign-in. Open Career Desk → Open browser, sign in, then select I’m signed back in. Affected research and applications will be checked together.')
-                self.telegram.queue_research('research-auth:'+site+':'+incident,site.title()+message)
-            if state=='connected':
+            if state=='sign_in_needed' and n.settings(self.store).sign_in_alerts:
+                self.telegram.queue_research('research-auth:'+site+':'+incident,site.title()+' needs sign-in. Open Career Desk → Open browser, sign in, then select I’m signed back in.')
+            else:
                 self.store.execute("UPDATE delivery SET state='suppressed' WHERE state='queued' AND dedup_key LIKE ?",('research-auth:'+site+':%',))
-        if (resume or recovered) and any(x['state']=='connected' for x in result.get('connections',[])):
+        if not monitor and (resume or recovered) and any(x['state']=='connected' for x in result.get('connections',[])):
             self.store.execute("""UPDATE research_run SET state='queued',available_at=?
                 WHERE state='waiting' AND (NOT EXISTS(SELECT 1 FROM setting WHERE key='daily_sessions')
                 OR run_key IN (SELECT 'jobs:'||id FROM daily_batch WHERE state='searching')
@@ -81,7 +81,8 @@ class Research:
     def schedule(self):
         if self.store.get('application_drain',{}).get('enabled'):return
         s=n.settings(self.store);stamp=now()
-        for row in self.store.rows("SELECT n.job_id,n.held_at FROM networking_job n JOIN job j ON j.id=n.job_id WHERE n.state='held' AND n.held_at<? AND j.archived=0 AND j.submission_state='none'",(stamp-s.reminder_days*86400,)):
+        from .saic_review import SQL
+        for row in self.store.rows(f"SELECT n.job_id,n.held_at FROM networking_job n JOIN job j ON j.id=n.job_id WHERE NOT {SQL} AND n.state='held' AND n.held_at<? AND j.archived=0 AND j.submission_state='none'",(stamp-s.reminder_days*86400,)):
             key='networking-reminder:'+row['job_id']+':'+str(row['held_at'])
             if self.store.one('SELECT id FROM task WHERE dedup_key=?',(key,)):continue
             self.store.task('networking','Referral hold needs a check-in','Record your conversation progress or choose Continue application. This hold never expires automatically.',row['job_id'],key='networking-reminder:'+row['job_id']+':'+str(row['held_at']),priority=2)
@@ -93,11 +94,14 @@ class Research:
             try:
                 if not self.store.get('networking_installed',False):await asyncio.sleep(5);continue
                 self.schedule()
-                if self.store.get('daily_sessions') and self.store.get('preferences',{}).get('paused',True):
+                paused=self.store.get('daily_sessions') and self.store.get('preferences',{}).get('paused',True)
+                if self.store.get('research_browser_mode')=='research':
+                    restricted=self.store.one("SELECT 1 FROM research_connection WHERE state<>'connected'")
+                    if now()-self.store.get('research_checked_at',0)>(900 if restricted else 3600):
+                        await self.check(monitor=bool(paused))
+                if paused:
                     await asyncio.sleep(3)
                     continue
-                restricted=self.store.one("SELECT 1 FROM research_connection WHERE state IN ('access_denied','rate_limited','unavailable','verification_needed')")
-                if now()-self.store.get('research_checked_at',0)>(900 if restricted else 3600):await self.check()
                 run=self.next_run()
                 if run:
                     async with self.lock:await self.perform(run)
@@ -114,6 +118,10 @@ class Research:
                 r=dict(raw)
                 if not r['job_id'] and not r['run_key'].startswith('jobs:'):
                     c.execute("UPDATE research_run SET state='cancelled',error='Standalone networking retired' WHERE id=?",(r['id'],));continue
+                from .saic_review import protected
+                if r['job_id'] and protected(c,r['job_id']):
+                    c.execute("UPDATE research_run SET state='cancelled',error='Manual SAIC review' WHERE id=?",(r['id'],))
+                    continue
                 if paused:continue
                 from .sessions import enabled, member, OPEN
                 if enabled(c):
@@ -298,7 +306,11 @@ class Research:
                 blocked.add(site)
                 failures.append(site+': '+str(exc)[:130])
                 state=connection_state(str(exc))
-                if state!='unavailable' or str(exc).startswith('Site unavailable'):
+                if state=='sign_in_needed':
+                    # A search page can require extra access. Verify the account separately.
+                    state='unavailable'
+                    self.store.set('research_checked_at',0)
+                if state!='unavailable' or str(exc).startswith('Authentication required') or str(exc).startswith('Site unavailable'):
                     self.store.execute('UPDATE research_connection SET state=?,reason=?,last_checked=? WHERE site=?',
                         (state,str(exc)[:150],now(),site))
                 return None

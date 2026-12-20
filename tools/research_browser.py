@@ -220,7 +220,7 @@ def create_app():
                     if mode['name'] != 'research' and not body.get('resume'):
                         return {'mode': mode['name'], 'connections': []}
                     await change_mode('research')
-                    result = [await mode['guard'].check(site) for site in ('linkedin', 'indeed')]
+                    result = [await mode['guard'].verified_check(site) for site in ('linkedin', 'indeed')]
                     return {'mode': mode['name'], 'connections': result}
                 if action == 'application_state' and mode['guard']:
                     from app.quick_apply import application_scope, scoped_state

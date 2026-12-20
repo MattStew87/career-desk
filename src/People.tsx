@@ -8,7 +8,7 @@ export function ResearchAccess({state,api,act,always=false}:Props&{always?:boole
    if(data.error||!c?.last_checked||Date.now()/1000-c.last_checked>3900)return 'not verified';
    return c.state==='unavailable'?'not verified':c.state.replaceAll('_',' ');
  };
- const issues=['linkedin','indeed'].filter(site=>status(connections.find((c:any)=>c.site===site))!=='connected');
+ const issues=['linkedin','indeed'].filter(site=>status(connections.find((c:any)=>c.site===site))==='sign in needed');
  const manual=data.browser_mode==='manual';
  async function open(){
    const tab=window.open('about:blank','career-research');
@@ -34,7 +34,7 @@ export function ResearchAccess({state,api,act,always=false}:Props&{always?:boole
      },'Sign-in check completed');
    }finally{setBusy(false)}
  }
- if(!always&&!issues.length&&!data.error&&!manual)return null;
+ if(!always&&!issues.length&&!manual)return null;
  return <section className={always?'settings-card account-access':'access-strip'} aria-label="Research account access">
    <div>
      {always&&<h2>LinkedIn and Indeed</h2>}
