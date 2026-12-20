@@ -8,6 +8,23 @@ receipt or confirmation can move it to Applied. Test receipts arriving before
 the report, including two roles at the same employer. Ambiguous receipts stay
 unlinked. Drafts and recorded answers must never start an application.
 
+## Blocked forms
+
+Run `.venv/bin/python -m pytest -q tests/test_repairs.py tests/test_application.py`.
+Use local fixtures with intercepted requests. Never submit a real application.
+
+- A verification prompt with only recognized verification or analytics traffic
+  goes to Agent issue. Check the saved screenshot, reason and request log.
+- Check a rejected field with analytics traffic. An invalid field alone
+  cannot rule out delivery if an application request also left the browser.
+- Simulate an employer POST during the final screenshot, a missing response
+  and an unexpected GET from the form. Keep possible sends in Unconfirmed
+  with retries blocked. An incoming email receipt takes precedence.
+- Make a receipt appear on the final page check. Verify it again before
+  marking Applied. If it disappears, retain the hold and saved evidence.
+- Keep historical attempts intact. A missing email or an incomplete record
+  cannot establish that the form failed.
+
 ## Screenshot evidence
 
 Run `.venv/bin/python -m pytest -q tests/test_manual_screenshot.py` and
@@ -90,9 +107,10 @@ chat nor insertion should post an answer, advance a job or modify a résumé.
   after preview, including at phone width.
 - Applying hides receipt controls. In Unconfirmed, enter fewer than ten
   trimmed characters and check the countdown. Double-click Confirmed received
-  with valid evidence on mobile. Expect one write and Applied. On desktop use
-  Confirmed failed on another role and verify Review. Never treat silence as
-  proof of failure.
+  with valid evidence on mobile. Expect one write and Applied. Skip must be
+  absent in both states. On desktop use Confirmed failed on another role,
+  verify Review, then Skip it. Confirmed failure of a manual SAIC submission
+  goes straight to Skipped.
 
 ## SAIC Review
 

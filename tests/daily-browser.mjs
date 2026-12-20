@@ -279,6 +279,8 @@ try{
  await expect(question).toBeVisible();
  await page.getByText('Form answers',{exact:true}).click();
  await page.getByText('Record outcome',{exact:true}).click();
+ const skipRole=page.getByRole('dialog').getByRole('button',{name:'Skip',exact:true});
+ await expect(skipRole).toHaveCount(0);
  const evidence=page.getByLabel('What confirms the outcome?');
  await evidence.fill('Receipt');
  await expect(button('Confirmed received')).toBeDisabled();
@@ -292,6 +294,7 @@ try{
  page.on('request',r=>{if(r.url().endsWith('/reconcile'))outcomes.push(r.postDataJSON().outcome)});
  await reply.dblclick();
  await expect(page.locator('dialog .badge')).toHaveText('Applied');
+ await expect(skipRole).toHaveCount(0);
  expect(outcomes).toEqual(['received']);
  await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
@@ -304,6 +307,7 @@ try{
  await page.setViewportSize({width:1440,height:900});
  await button('Confirmed failed').click();
  await expect(page.locator('dialog .badge')).toHaveText('Review');
+ await expect(skipRole).toBeEnabled();
  expect(outcomes).toEqual(['received','not_received']);
  await expect(button('Check now')).toHaveCount(0);
  await page.keyboard.press('Escape');
@@ -347,15 +351,18 @@ try{
  await page.keyboard.press('Escape');
  await button('Back to recap').click();
  await expect(card).toContainText('2 confirmed');
+ const skippedFrom=[];
  for(let left=2;left>0;left--){
    await expect(button('Next 40')).toBeDisabled();
    await rows.first().click();
    const dialog=page.getByRole('dialog');
-   await dialog.getByRole('button',{name:'Skip',exact:true}).click();
+   skippedFrom.push(await dialog.locator('.badge').first().innerText());
+   await skipRole.click();
    await expect(dialog.locator('.badge').first()).toHaveText('Skipped');
    await page.keyboard.press('Escape');
    await expect(rows).toHaveCount(Math.min(2,left-1));
  }
+ expect(skippedFrom).toContain('Review');
  await expect(card).toContainText('Batch complete');
  await expect(button('Next 40')).toBeEnabled();
  await button('Next 40').click();

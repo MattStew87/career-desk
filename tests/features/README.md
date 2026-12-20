@@ -9,6 +9,7 @@
 | Applications → Ask a question, Draft answer and Use draft | [Question chat](../../app/clarification.py) | [Drafts](applications.md#question-chat) |
 | Applications → Needs answer, preview, approval and Saved answers | [Workflow](../../app/workflow.py) | [Answers](applications.md) and [automatic continuation](sessions.md#after-the-last-answer) |
 | Applications → Applying, Agent issue, recorded answers, evidence and Unconfirmed | [Manual controls](../../src/ManualApplication.tsx) | [Submission and receipts](applications.md) |
+| Submit → Agent issue or Unconfirmed | [Browser evidence](../../app/browser.py) and [classification](../../app/recovery.py) | [Blocked forms](applications.md#blocked-forms) |
 | Agent issue → add or replace a screenshot and report a manual submission | [Private screenshots](../../app/sessions/screenshots.py) | [Screenshot evidence](applications.md#screenshot-evidence) |
 | People → shared statuses, Past contacts and follow-up reminders | [Conversation history](../../app/proactive/conversations.py) | [Both contact tabs](people.md#shared-statuses) |
 | People → Networking, half-screen controls, sessions, free lookup, drafts and replies | [Networking sessions](../../app/proactive/README.md) | [Proactive networking](people.md#proactive-networking) |

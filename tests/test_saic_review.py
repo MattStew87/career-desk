@@ -95,6 +95,18 @@ async def test_paused_clock_full_screen_history_cache_and_failure(client,monkeyp
     assert not s.one("SELECT 1 FROM run WHERE kind='apply'")
 
 
+def test_failed_manual_submission_skips_saic_without_a_retry(client):
+    s=client.app.state.store
+    board(s)
+    jid,_=s.upsert_job(post(101))
+    s.update_job(jid,status='uncertain',submission_state='pending')
+    assert client.post(f'/api/jobs/{jid}/skip').status_code==400
+    evidence={'outcome':'not_received','evidence':'The employer explicitly rejected the submission.'}
+    assert client.post(f'/api/jobs/{jid}/reconcile',json=evidence).is_success
+    assert client.get(f'/api/jobs/{jid}').json()['workflow_group']=='skipped'
+    assert not s.one("SELECT 1 FROM run WHERE kind='apply'")
+
+
 @pytest.mark.asyncio
 async def test_no_partial_publication_on_grading_failure(store,monkeypatch):
     board(store)

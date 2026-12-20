@@ -85,6 +85,7 @@ def confirmation_step(evidence):
             and urlsplit(r.get('url','')).path in ('/i/v0/e/','/s/') for r in writes))
 
 def challenge_only_writes(evidence,*,include_verification=False):
+    if evidence.get('possible_receipt') or evidence.get('unclassified_get'):return False
     writes=evidence.get('write_requests')
     def challenge(request):
         url=urlsplit(request.get('url',''))
@@ -120,6 +121,7 @@ def live_submission_block(evidence,before):
             or evidence.get('observation_error') or evidence.get('unreadable_validation_frames')
             or not isinstance(writes,list) or not isinstance(responses,list)
             or type(count) is not int or count<len(writes) or len(responses)>len(writes)
+            or evidence.get('unclassified_get') or (count and not writes)
             or any(r.get('method')!='POST' or not r.get('url','').startswith('https://') for r in writes)):
         return None
     urls={r['url'] for r in writes}
@@ -170,7 +172,7 @@ def recover_verification_blocks(store):
     return resolved
 
 def unfinished_click(evidence):
-    if evidence.get('error'):return None
+    if evidence.get('error') or evidence.get('possible_receipt') or evidence.get('unclassified_get'):return None
     if evidence.get('network_request_count')==0 and not evidence.get('responses'):
         return 'The submit click generated no network requests, and no later completion or receipt exists after checking Gmail.'
     # A visible challenge alone is ambiguous. This known ATS pattern also
@@ -247,6 +249,7 @@ def restart_reason(store,jid):
     latest=store.one("SELECT max(created_at) stamp FROM event WHERE job_id=? AND kind='submitting'",(jid,))
     if latest['stamp'] and event['created_at']<latest['stamp']: return None
     evidence=json.loads(event['details'])
+    if evidence.get('possible_receipt') or evidence.get('unclassified_get'):return None
     rejected=rejected_submission(evidence)
     invalid=validation_rejected(evidence)
     unfinished=unfinished_click(evidence)
