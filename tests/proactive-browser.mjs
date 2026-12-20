@@ -74,6 +74,20 @@ try{
  await expect(rows).toHaveCount(50);
  await expect(rows.first()).toContainText('Ada Example');
  await capture('people');
+ const summary=page.locator('.net-summary');
+ for(const width of [768,900,960,640,540,390,1440]){
+  await page.setViewportSize({width,height:900});
+  const stats=await summary.locator('dl').boundingBox(),actions=await summary.locator('.net-actions').boundingBox();
+  if(width===768)await capture('half-screen');
+  if((await summary.boundingBox()).width>495){
+   expect(Math.abs(stats.y+stats.height/2-actions.y-actions.height/2)).toBeLessThan(2);
+   expect(actions.x).toBeGreaterThan(stats.x+stats.width);
+  }else{
+   expect(actions.y).toBeGreaterThan(stats.y+stats.height);
+   expect(Math.abs(stats.width-actions.width)).toBeLessThan(2);
+  }
+  expect(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ }
  const range=page.locator('.net-pages > span');
  await expect(range).toHaveText('1–50 of 52');
  expect((await range.boundingBox()).x).toBeLessThan((await button('Previous page').boundingBox()).x);

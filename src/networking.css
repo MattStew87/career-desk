@@ -1,7 +1,7 @@
 .network {--gap:14px;font-variant-numeric:tabular-nums}
 .network .people-head {margin-bottom:var(--gap)}
 .network .panel,.net-list {background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);margin:0;box-shadow:var(--shadow-panel)}
-.network .net-overview {flex:none;padding:0}
+.network .net-overview {flex:none;padding:0;container-type:inline-size}
 .net-summary,.net-progress,.net-actions,.net-pages,.net-meta,.net-email,.net-filters,.net-profile header,.net-history small {
  display:flex;align-items:center;gap:10px;flex-wrap:wrap
 }
@@ -95,8 +95,6 @@
  .network.viewing-person :is(.net-overview,.net-filters,.net-list) {display:none}
  .network .net-layout {grid-template-columns:minmax(0,1fr)}
  .network .net-profile {overflow:visible;padding:14px;scroll-margin-top:70px}
- .net-summary dl {flex-basis:100%;order:3;justify-content:space-between}
- .net-summary dl div {flex:1}
  .net-filters {display:grid;grid-template-columns:1fr 1fr auto}
  .net-filters .net-search {grid-column:1/-1}
  .net-filters select {width:100%;padding:6px;font-size:.8rem}
@@ -121,8 +119,12 @@
  .net-editor .net-actions:not(:first-child){display:grid;grid-template-columns:1fr 1fr;gap:10px}
  .net-editor .net-actions .muted {grid-column:1;grid-row:2;justify-self:start;margin:0!important}
  .net-editor .net-actions button.primary {grid-column:2;grid-row:2;min-width:0}
- .net-summary .net-actions {width:100%;order:4;flex-direction:row-reverse}
- .net-summary .net-actions button.primary {flex:1}
+}
+@container (max-width:495px){
+ .net-summary dl {flex-basis:100%;justify-content:space-between}
+ .net-summary dl div {flex:1}
+ .net-summary .net-actions {width:100%}
+ .net-summary .net-actions button:last-child {flex:1;justify-content:center}
 }
 .network select,.net-results select {appearance:auto;cursor:pointer}
 .net-editor>select {width:auto}

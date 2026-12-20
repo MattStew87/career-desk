@@ -95,6 +95,12 @@ holds. Neither may create a batch. Only a separate Resume starts work.
 
 ## Proactive networking
 
+In `tests/proactive-browser.mjs`, check Find 50 people and Find another 50
+at half-screen widths with and without the sidebar. Both actions stay
+centered beside the four counts while space permits. On smaller cards they
+share a row below the counts. Verify the whole card fits without scrolling.
+
+
 Run `.venv/bin/python -m pytest -q tests/test_proactive*.py tests/test_performance.py`.
 Use a disposable store with a connected synthetic key and instrument the
 Hunter transport to fail on any call. Check both the public search and
