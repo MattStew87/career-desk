@@ -69,7 +69,17 @@ try{
  await page.getByLabel('Dashboard password').fill('fixture-passphrase');
  await page.getByLabel('Confirm password').fill('fixture-passphrase');
  await button('Create workspace').click();
+ await page.setViewportSize({width:768,height:900});
+ await page.route('**/api/networking?*',async route=>{
+  const response=await route.fetch();
+  await route.fulfill({response,json:{...await response.json(),session:null}});
+ },{times:1});
  await page.getByRole('link',{name:'People',exact:true}).click();
+ await expect(button('Find 50 people')).toBeVisible();
+ await capture('first-search');
+ await page.setViewportSize({width:1440,height:980});
+ await page.reload();
+ await expect(button('Find another 50')).toBeVisible();
  const rows=page.locator('.net-row');
  await expect(rows).toHaveCount(50);
  await expect(rows.first()).toContainText('Ada Example');
