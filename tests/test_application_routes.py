@@ -7,6 +7,7 @@ import pytest
 from app import browser
 from app.discovery import PostingReviewRequired
 from test_core import store
+from test_application import application_site
 
 
 @pytest.mark.asyncio
@@ -46,3 +47,24 @@ async def test_child_frames_share_a_time_limit_and_keep_main_validation(store, m
     result = await asyncio.wait_for(runner.observe('job'), .5)
     assert result['text'] == 'Apply' and result['validation_errors'] == ['Missing field']
     children[-1].frame_element.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_navigation_cannot_become_an_application(store, application_site, monkeypatch):
+    url, handler = application_site
+    def limited(self):
+        self.send_response(429)
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        self.wfile.write(b'<form><input name="email"><button>Submit</button></form>')
+    monkeypatch.setattr(handler, 'do_GET', limited)
+    jid, _ = store.upsert_job({'title':'Data Engineer', 'company':'Example', 'url':url})
+    runner = browser.BrowserRunner(store, None, None, allow_local=True)
+    try:
+        with pytest.raises(PostingReviewRequired, match='rate limit'):
+            await runner.session(jid)
+        assert jid not in runner.sessions
+        assert not store.one('SELECT 1 FROM browser_session WHERE job_id=?',(jid,))
+        assert not handler.submissions
+    finally:
+        await runner.close()
