@@ -246,3 +246,32 @@ async def test_targeted_label_repair_preserves_inbox_and_unrelated_mail(store):
  assert await gmail.organize(message_ids=['otp'])==1
  assert gmail.request.call_args.kwargs['json']=={'ids':['otp'],'addLabelIds':['codes'],'removeLabelIds':['followups']}
  assert json.loads(store.one("SELECT details FROM message WHERE id='unrelated'")['details'])['gmail_label']=='Follow-ups'
+
+
+@pytest.mark.parametrize('case',['recent','unconfirmed','lookalike','missing_title','duplicate'])
+def test_direct_employer_receipt_only_attaches_to_an_already_confirmed_exact_role(store,case):
+    title='Data Engineer, Integrations'
+    jid=submitted(store,title)
+    if case!='unconfirmed':
+        store.update_job(jid,status='applied',submission_state='confirmed',applied_at=now())
+    if case=='duplicate':
+        other,_=store.upsert_job({'company':'Supabase','title':title,'url':'https://example.org/also',
+                                  'status':'applied','submission_state':'confirmed','applied_at':now()})
+        store.event('submitting','Submission started',other)
+    domain='supabase.com.attacker.test' if case=='lookalike' else 'supabase.com'
+    receipt(store,sender='recruiting@'+domain)
+    if case!='missing_title':
+        store.execute("UPDATE message SET body=?",('Thanks for submitting your application for the '+title+' role!',))
+    classify_known_mail(store)
+    assert store.one('SELECT job_id FROM message')['job_id']==(jid if case=='recent' else None)
+    if case=='unconfirmed':assert store.job(jid)['submission_state']=='pending'
+
+
+def test_shared_gmail_thread_cannot_identify_a_single_application(store):
+    from app.knowledge import mail_jobs
+    for i in range(2):
+        jid=submitted(store,'Role '+str(i))
+        store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',
+                      (str(i),'shared','Example','Receipt','',now(),jid,'receipt','{}',1))
+    msg={'sender':'Example','subject':'Thanks for applying to Supabase','body':'Hello','thread_id':'shared'}
+    assert mail_jobs(store,msg)[1] is None
