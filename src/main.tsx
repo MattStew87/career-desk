@@ -657,7 +657,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
   const attempts=job&&(job.recovery?.attempts>0||screen||manualScreen||issue||job.workflow_group==='unconfirmed')&&
     <div className="attempt-line"><span><Activity size={15} aria-hidden/>{job.recovery?.attempts||0} agent {job.recovery?.attempts===1?'attempt':'attempts'}</span>
         {manualScreen&&<a href={'/api/'+manualScreen} target="_blank" rel="noreferrer"><ImageIcon size={15}/>Your screenshot</a>}
-        {screen&&<a href={'/api/evidence/'+screen.split('/').pop()} target="_blank" rel="noreferrer"><ImageIcon size={15}/>{job.progress.receipt_image?'Confirmation screenshot':'Last screenshot'}</a>}
+        {screen&&<a href={'/api/evidence/'+screen.split('/').pop()} target="_blank" rel="noreferrer"><ImageIcon size={15}/>{job.progress.receipt_image?'Confirmation screenshot':manualScreen?'Agent screenshot':'Last screenshot'}</a>}
       </div>;
   const active=job&&['ready','applying','needs_input','agent_issue','unconfirmed'].includes(job.workflow_group);
   return <Feedback.Provider value={{error:failure,notice,clear:()=>setFailure('')}}><Modal title={job?.company||'Application'} onClose={onClose} wide>

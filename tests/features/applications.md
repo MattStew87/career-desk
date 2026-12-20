@@ -8,6 +8,23 @@ receipt or confirmation can move it to Applied. Test receipts arriving before
 the report, including two roles at the same employer. Ambiguous receipts stay
 unlinked. Drafts and recorded answers must never start an application.
 
+## Screenshot evidence
+
+Run `.venv/bin/python -m pytest -q tests/test_manual_screenshot.py` and
+`node tests/daily-browser.mjs` against the isolated build. Use synthetic images.
+
+- In Agent issue, choose a screenshot, cancel, then choose it again. Interrupt
+  the upload and retry. Reopen the role and check the image and original link.
+- Replace the image after checking the confirmation box. The box must reset.
+  A stale tab cannot replace or confirm the newer version.
+- Report without confirmation. Verify Unconfirmed still displays both images
+  and has no upload controls. Check the desktop and phone captures.
+- Paste an image on another issue. Confirm receipt explicitly and report the
+  submission. Expect Applied, a matching screenshot reference, and one new
+  confirmation on Today. Verify that no employer submission was initiated.
+
+## Application navigation
+
 Use `node tests/pagination-browser.mjs` for page changes, delayed filters,
 contact history and saved limits. At desktop and phone widths verify the
 page and range align left, Next aligns right and the controls stay visible

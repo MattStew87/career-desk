@@ -79,6 +79,13 @@ Use `POST /api/jobs/{id}/reported` only for a manual outcome. Pending reports
 stay unconfirmed. A confirmed report requires independent evidence. The
 existing reconciliation endpoint handles a later receipt.
 
+Only an open Agent Issue accepts a [manual screenshot](screenshots.py).
+Uploading saves private evidence without submitting a form or changing the
+stage. Each replacement adds a new file and event. The original agent capture
+stays separate. The report can cite the latest saved image when the user
+explicitly confirms the employer received the application. An unchecked
+report stays Unconfirmed. See [verification](../../tests/features/applications.md#screenshot-evidence).
+
 Today builds the recap from the whole requested shortlist. It previews two actions. All roles puts outstanding actions
 first, four per page. Unconfirmed submissions stay in the receipt summary.
 Only a confirmed submission state counts toward the confirmed total. Opening a

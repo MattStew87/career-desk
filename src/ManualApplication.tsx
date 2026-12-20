@@ -12,10 +12,12 @@ export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',uploa
   const [error,setError]=useState('');
   const [confirmed,setConfirmed]=useState('');
   const confirms=!!screenshot&&confirmed===screenshot;
+  const preview=draft?.url||(screenshot&&'/api/'+screenshot);
   function choose(file?:File){
     if(!file||busy)return;
     setConfirmed('');
     if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024){
+      setDraft(undefined);
       setError('Choose a PNG, JPEG or WebP up to 10 MB.');
       return;
     }
@@ -52,12 +54,14 @@ export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',uploa
       {formUrl&&<a className="button primary" target="_blank" rel="noreferrer" href={formUrl}>Open form <ExternalLink size={15}/></a>}
     </div>
     <div className="completion-row proof-row">
-      {draft||screenshot
-        ? <img className="proof-thumb" src={draft?.url||'/api/'+screenshot} alt={draft?'Screenshot preview':'Saved screenshot'}/>
+      {preview
+        ? <a className="proof-zoom" href={preview} target="_blank" rel="noreferrer" aria-label="View full screenshot">
+            <img className="proof-thumb" src={preview} alt={draft?'Screenshot preview':'Saved screenshot'}/>
+          </a>
         : <span className="completion-icon"><ImagePlus size={19}/></span>}
       <div>
-        <strong>{draft?'Review screenshot':screenshot?'Screenshot saved':'Submission screenshot'}</strong>
-        <p>{draft?'Save only the employer’s confirmation.':screenshot?'The original agent screenshot is kept separately.':'Optional · Choose a file or paste an image here.'}</p>
+        <strong>{draft?'Review screenshot':'Submission screenshot'}</strong>
+        <p>{draft?'Open the image to check it before saving.':screenshot?'Attached. Select the image to enlarge it.':'Optional · Choose a file or paste an image.'}</p>
         {error&&<p role="alert">{error}</p>}
       </div>
       <input type="file" hidden aria-label="Submission screenshot" ref={picker}

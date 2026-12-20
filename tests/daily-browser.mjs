@@ -193,6 +193,50 @@ try{
  await expect(page.locator('.answer-draft p')).toHaveText('No, never.');
  await button('Clear').click();
  await capture('manual');
+ const proof=page.getByRole('link',{name:'Your screenshot',exact:true});
+ const verified=page.getByRole('checkbox',{name:/screenshot confirms/i});
+ const savePhoto=button('Save screenshot');
+ const sample=path.join(directory,'evidence','sample.png');
+ async function choosePhoto(label,file=sample){
+   const picker=page.waitForEvent('filechooser');
+   await button(label).click();
+   await (await picker).setFiles(file);
+   await expect(savePhoto).toBeVisible();
+ }
+ await choosePhoto('Add screenshot');
+ await expect(proof).toHaveCount(0);
+ const fullPreview=page.waitForEvent('popup');
+ await page.getByRole('link',{name:'View full screenshot'}).click();
+ const preview=await fullPreview;
+ await expect(preview.locator('img')).toHaveJSProperty('naturalWidth',12);
+ await preview.close();
+ await button('Cancel').click();
+ await expect(savePhoto).toHaveCount(0);
+ await choosePhoto('Add screenshot');
+ await page.route('**/api/jobs/*/screenshot',route=>route.abort(),{times:1});
+ await savePhoto.click();
+ await expect(page.getByRole('alert').first()).toBeVisible();
+ await expect(proof).toHaveCount(0);
+ await savePhoto.click();
+ await expect(proof).toBeVisible();
+ const originalProof=await proof.getAttribute('href');
+ await expect(verified).not.toBeChecked();
+ await verified.check();
+ const replacementFile=path.join(directory,'shortlist-1440.png');
+ await choosePhoto('Replace screenshot',replacementFile);
+ await savePhoto.click();
+ await expect(proof).not.toHaveAttribute('href',originalProof);
+ await expect(page.getByRole('img',{name:'Saved screenshot'})).toHaveJSProperty('naturalWidth',1440);
+ await expect(verified).not.toBeChecked();
+ const replacement=await proof.getAttribute('href');
+ expect((await page.request.get(url+originalProof)).ok()).toBe(true);
+ await expect(page.getByRole('link',{name:'Agent screenshot'})).toHaveAttribute('href','/api/evidence/sample.png');
+ await expect(page.locator('dialog .badge').first()).toHaveText('Agent issue');
+ await capture('manual-evidence');
+ await page.keyboard.press('Escape');
+ await rows.first().click();
+ await expect(proof).toHaveAttribute('href',replacement);
+ await expect(verified).not.toBeChecked();
  await disclosure.click();
  await expect(search).toHaveValue('');
  await expect(recorded.getByText('Platform',{exact:true})).toBeVisible();
@@ -212,6 +256,9 @@ try{
  await page.unroute('**/api/jobs/*',showApplying);
  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  await expect(page.getByText('Awaiting confirmation',{exact:true})).toBeVisible();
+ await expect(proof).toHaveAttribute('href',replacement);
+ await expect(button('Replace screenshot')).toHaveCount(0);
+ await expect(verified).toHaveCount(0);
  await expect(button('I submitted this myself')).toHaveCount(0);
  await expect(question).toBeHidden();
  expect(await page.getByText('Form answers',{exact:true}).evaluate(el=>getComputedStyle(el).listStylePosition)).toBe('inside');
@@ -266,6 +313,7 @@ try{
  // The earlier batch is finished. Only the role just answered may restart.
  await button('All 5 roles').click();
  await rows.filter({hasText:'Example 4'}).click();
+ await expect(button('Add screenshot')).toHaveCount(0);
  await page.getByPlaceholder(/Write naturally/).fill('Yes');
  await button('Answer and continue').click();
  await expect(page.getByPlaceholder(/Write naturally/)).toHaveCount(0);
@@ -280,8 +328,26 @@ try{
  await expect(button('Next 40')).toBeDisabled();
  await button('All 5 roles').click();
  await expect(rows.filter({hasText:'Example 4'})).toContainText('Agent issue');
+ await rows.filter({hasText:'Example 4'}).click();
+ await expect(proof).toHaveCount(0);
+ await button('Add screenshot').focus();
+ await page.evaluate(async()=>{
+   const blob=await (await fetch('/api/evidence/sample.png')).blob();
+   const clipboardData=new DataTransfer();
+   clipboardData.items.add(new File([blob],'paste.png',{type:'image/png'}));
+   document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+ });
+ await savePhoto.click();
+ await verified.check();
+ const pasted=await proof.getAttribute('href');
+ await button('I submitted this myself').click();
+ await expect(page.locator('dialog .badge').first()).toHaveText('Applied');
+ await expect(proof).toHaveAttribute('href',pasted);
+ await expect(button('Replace screenshot')).toHaveCount(0);
+ await page.keyboard.press('Escape');
  await button('Back to recap').click();
- for(let left=3;left>0;left--){
+ await expect(card).toContainText('2 confirmed');
+ for(let left=2;left>0;left--){
    await expect(button('Next 40')).toBeDisabled();
    await rows.first().click();
    const dialog=page.getByRole('dialog');
