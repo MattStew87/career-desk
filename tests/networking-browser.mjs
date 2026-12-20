@@ -64,7 +64,8 @@ for position,company in enumerate(['Skip Example','Retry Example','Apply Example
  blocked,_=s.upsert_job({'company':company,'title':'Engineer','status':'matched'})
  s.update_job(blocked,fit={'decision':'match','score':91,'networking':{'score':88}})
  s.execute("INSERT INTO batch_item(batch_id,job_id,approved,position) VALUES('previous',?,1,?)",(blocked,position))
- s.execute("INSERT INTO networking_job(job_id,state,fingerprint,reason,updated_at) VALUES(?,'blocked',?,'No usable evidence',?)",(blocked,n.fingerprint(s.job(blocked)),now()))
+ state='pending' if company=='Apply Example' else 'blocked'
+ s.execute("INSERT INTO networking_job(job_id,state,fingerprint,updated_at) VALUES(?,?,?,?)",(blocked,state,n.fingerprint(s.job(blocked)),now()))
 async def decide(purpose,*args,**kwargs):
  assert purpose=='networking_draft'
  return {'message':'Where do you draw the line between offering a suggestion and letting the AI take action? Could we talk about that for 15 minutes next week?', 'evidence_quote':'Leads AI integration work'}
@@ -290,6 +291,8 @@ try{
  await expect(daily).toHaveAttribute('data-phase','applying');
  await daily.getByText('Unfinished roles').click();
  await daily.getByRole('button').filter({hasText:'Apply Example'}).click();
+ await expect(resume).toHaveCount(0);
+ await expect(retry).toBeVisible();
  await detail.getByRole('button',{name:'Apply without networking'}).click();
  await expect(detail.locator('.badge').first()).toHaveText('Ready');
  await expect(resume).toHaveCount(0);
