@@ -61,6 +61,46 @@ def test_clarification_retrieves_existing_application_answers(client,monkeypatch
     assert 'Obsolete title' not in json.dumps(facts)
 
 
+@pytest.mark.parametrize('message,explicit',[
+    ('Can you give me an answer that would sound good?',False),
+    ('Give me a finalized answer based on my experience',False),
+    ('',True),
+])
+def test_draft_is_separate_from_advice_and_never_approves(client,message,explicit):
+    s=client.app.state.store
+    jid,_=s.upsert_job({'company':'Example','title':'Engineer','status':'needs_you'})
+    question='What feedback improved your code review practice? Use three sentences.'
+    s.update_job(jid,answers={'Review example':{'value':'My teammate gave feedback on our report handoff.'}})
+    tid=s.task('browser','Question','Stale advice asking for a missing example.',jid,details={
+        'question':question,'clarifications':[{'role':'user','text':'I started checking requirements earlier.'},
+        {'role':'assistant','text':'You still need an example.'}]})
+    draft='I check the requirements. A teammate gave feedback on our report handoff. I began checking earlier.'
+    ai=client.app.state.ai
+    ai.decide=AsyncMock(return_value={'draft':draft,'explanation':''})
+    path=f'/api/tasks/{tid}/clarify'
+    result=client.post(path,json={'question':question,'message':message,'draft':explicit})
+    assert result.is_success,result.text
+    item=result.json()['messages'][-1]
+    assert item=={'role':'assistant','text':'','draft':draft}
+    _,prompt,payload,schema,_=ai.decide.call_args.args
+    assert 'first person' in prompt and 'draft' in schema['required']
+    assert payload['question']==question and payload['draft_requested']==explicit
+    assert 'Stale advice' not in json.dumps(payload)
+    assert 'report handoff' in json.dumps(payload['relevant_facts'])
+    assert 'checking requirements earlier' in json.dumps(payload['conversation'])
+    ai.decide.return_value={'draft':'','explanation':'The deadline is optional.'}
+    assert client.post(path,json={'question':question,'message':'Do I need a deadline?'}).is_success
+    ai.decide.return_value={'draft':'I check requirements early.','explanation':'Confirm the deadline before adding it.'}
+    follow=client.post(path,json={'question':question,'message':'Shorten that and include a deadline.'})
+    assert follow.is_success
+    assert draft in json.dumps(ai.decide.call_args.args[2]['conversation'])
+    task=json.loads(s.one("SELECT details FROM task WHERE id=? AND state='open'",(tid,))['details'])
+    assert task['clarifications'][-1]=={'role':'assistant','draft':'I check requirements early.',
+                                      'text':'Confirm the deadline before adding it.'}
+    assert s.job(jid)['status']=='needs_you' and not s.get('question_resolution:'+jid)
+    assert not s.rows('SELECT * FROM answer') and not s.rows('SELECT * FROM run')
+
+
 def record(s,stamp,*,provider='api',purpose='application',model='gpt-6-luna',legacy=False):
     key=uid();s.execute('INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?)',(key,provider,model,purpose,10000,1000,0,None,stamp))
     if not legacy: s.execute('INSERT INTO usage_detail VALUES(?,?,?,?,?,?)',(key,5000,200,.00105 if model=='gpt-6-luna' else None,'success','{}'))

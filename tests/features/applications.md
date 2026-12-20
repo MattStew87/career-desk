@@ -39,6 +39,20 @@ it with all opted-in matching roles, and allows the usual batch checks to procee
 that an older preview cannot approve a newer rewrite. Exact choices and
 simple answers such as Yes or No skip rewriting and save on one click.
 
+## Question chat
+
+Run `.venv/bin/python -m pytest tests/test_dashboard.py` and the overview
+browser suite. Ask about the meaning of a field, then request a finished
+answer in plain language and via Draft answer. Verify the employer question,
+saved experience and the most recent draft are present for a revision.
+Exclude the old blocker text. Keep fixed choices unchanged. A late reply
+must not overwrite a newer conversation or changed question.
+
+Inspect the phone and desktop captures. Use draft transfers only the draft,
+leaving any note behind. Cancel a replacement and check the original
+wording survives. Accept one and check the text remains editable. Neither
+chat nor insertion should post an answer, advance a job or modify a résumé.
+
 ## Bottom actions and recovery
 
 - In `node tests/pagination-browser.mjs`, click Next and Previous at the

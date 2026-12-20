@@ -44,7 +44,12 @@ persistent lanes and respects pause, provider and application batch controls.
    [browser.py](browser.py) checks eligibility before actions and reserves a final
    submission separately from recording a receipt.
 4. [workflow.py](workflow.py) validates answers. [Answer search](answer_search/README.md)
-   supplies evidence. [mail.py](mail.py) handles mailbox integration.
+   supplies evidence. [Ask a question](clarification.py) uses one model
+   request to explain the field or write an editable first-person draft.
+   Keep advice separate from draft text. The conversation lives only on
+   that task. Use draft fills the editor locally. Only the regular answer
+   submission and approval flow can save a fact or resume an application.
+   [mail.py](mail.py) handles mailbox integration.
 
 The private data directory contains the database, profile, documents and evidence.
 Keep personal facts in the private answer bank. Use SQLite backup before bulk
