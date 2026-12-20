@@ -1,11 +1,45 @@
-import {useRef, useState} from 'react';
-import {Check, CheckCircle2, ChevronDown, Copy, ExternalLink, Inbox, Pencil, Sparkles} from 'lucide-react';
+import {useEffect, useRef, useState} from 'react';
+import {Check, CheckCircle2, ChevronDown, Copy, ExternalLink, ImagePlus, Inbox, Pencil, Sparkles} from 'lucide-react';
 import './completion.css';
 
-export function ManualOutcome({reason,clicked,report,formUrl}:{
-  reason?:string; clicked:boolean; report:()=>Promise<void>;formUrl?:string;
+export function ManualOutcome({reason,clicked,report,formUrl,screenshot='',upload}:{
+  reason?:string; clicked:boolean; report:(path?:string)=>Promise<void>;formUrl?:string;
+  screenshot?:string; upload:(data:FormData)=>Promise<boolean>;
 }){
   const [busy,setBusy]=useState(false);
+  const picker=useRef<HTMLInputElement>(null);
+  const [draft,setDraft]=useState<{file:File;url:string;previous:string}>();
+  const [error,setError]=useState('');
+  const [confirmed,setConfirmed]=useState('');
+  const confirms=!!screenshot&&confirmed===screenshot;
+  function choose(file?:File){
+    if(!file||busy)return;
+    setConfirmed('');
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024){
+      setError('Choose a PNG, JPEG or WebP up to 10 MB.');
+      return;
+    }
+    setError('');
+    setDraft({file,url:URL.createObjectURL(file),previous:screenshot});
+  }
+  useEffect(()=>()=>{if(draft)URL.revokeObjectURL(draft.url)},[draft]);
+  useEffect(()=>{
+    function paste(e:ClipboardEvent){
+      if(e.target instanceof HTMLElement&&e.target.closest('input,textarea,[contenteditable]'))return;
+      const file=e.clipboardData?.files[0];
+      if(file?.type.startsWith('image/')){e.preventDefault();choose(file)}
+    }
+    document.addEventListener('paste',paste);
+    return()=>document.removeEventListener('paste',paste);
+  },[screenshot,busy]);
+  async function save(){
+    if(!draft||busy)return;
+    const data=new FormData();
+    data.set('file',draft.file);
+    data.set('previous',draft.previous);
+    setBusy(true);
+    try{if(await upload(data))setDraft(undefined)}finally{setBusy(false)}
+  }
   return <section className="manual-steps" aria-label="Finish this application">
     <div className="manual-guide">
       <strong>Finish on the employer’s site</strong>
@@ -17,12 +51,33 @@ export function ManualOutcome({reason,clicked,report,formUrl}:{
       <div><strong>Employer application</strong></div>
       {formUrl&&<a className="button primary" target="_blank" rel="noreferrer" href={formUrl}>Open form <ExternalLink size={15}/></a>}
     </div>
+    <div className="completion-row proof-row">
+      {draft||screenshot
+        ? <img className="proof-thumb" src={draft?.url||'/api/'+screenshot} alt={draft?'Screenshot preview':'Saved screenshot'}/>
+        : <span className="completion-icon"><ImagePlus size={19}/></span>}
+      <div>
+        <strong>{draft?'Review screenshot':screenshot?'Screenshot saved':'Submission screenshot'}</strong>
+        <p>{draft?'Save only the employer’s confirmation.':screenshot?'The original agent screenshot is kept separately.':'Optional · Choose a file or paste an image here.'}</p>
+        {error&&<p role="alert">{error}</p>}
+      </div>
+      <input type="file" hidden aria-label="Submission screenshot" ref={picker}
+        accept="image/png,image/jpeg,image/webp" onChange={e=>{choose(e.target.files?.[0]);e.target.value=''}}/>
+      {draft?<span className="proof-actions">
+        <button className="text-button" disabled={busy} onClick={()=>{setDraft(undefined);setError('')}}>Cancel</button>
+        <button className="primary" disabled={busy} onClick={save}>{busy?'Saving…':'Save screenshot'}</button>
+      </span>:<button className="subtle" disabled={busy} onClick={()=>picker.current?.click()}>{screenshot?'Replace screenshot':'Add screenshot'}</button>}
+    </div>
     <div className="completion-row">
       <span className="completion-icon"><Inbox size={19}/></span>
-      <div><strong>Track a manual submission</strong><p>Moves to Unconfirmed while Career Desk watches for a receipt.</p></div>
-      <button className="subtle" disabled={busy} onClick={async()=>{
+      <div><strong>Track a manual submission</strong><p>{confirms?'Moves to Applied with your screenshot as evidence.':'Moves to Unconfirmed while Career Desk watches for a receipt.'}</p>
+        {screenshot&&!draft&&<label className="proof-confirm">
+          <input type="checkbox" disabled={busy} checked={confirms} onChange={e=>setConfirmed(e.target.checked?screenshot:'')}/>
+          This screenshot confirms the employer received my application
+        </label>}
+      </div>
+      <button className="subtle" disabled={busy||!!draft} onClick={async()=>{
         setBusy(true);
-        try{await report()}finally{setBusy(false)}
+        try{await report(confirms?screenshot:undefined)}finally{setBusy(false)}
       }}><CheckCircle2 size={16}/>I submitted this myself</button>
     </div>
   </section>

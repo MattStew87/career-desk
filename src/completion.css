@@ -96,3 +96,15 @@
   .employer-portals .portal-actions{grid-column:1/-1}
   .receipt-evidence .button-row{display:flex;flex-wrap:wrap}
 }
+
+.modal .attempt-line{flex-wrap:wrap}
+.proof-row input[hidden]{display:none}
+.proof-thumb{width:68px;height:48px;object-fit:contain;background:var(--surface-inset);border:1px solid var(--line);border-radius:7px}
+.proof-actions,.proof-confirm{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.proof-row p[role=alert]{color:#ac2929}
+.proof-confirm{align-items:flex-start;flex-wrap:nowrap;font-size:14px;line-height:1.4;margin-top:10px;cursor:pointer}
+.proof-confirm input[type=checkbox]{width:16px;height:16px;flex:none;margin:2px 0 0;accent-color:var(--blue)}
+@media(max-width:660px){
+  .manual-steps .proof-row>div{flex-basis:calc(100% - 84px)}
+  .manual-steps .proof-row .completion-icon{display:inline-flex}
+}

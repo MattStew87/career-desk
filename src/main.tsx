@@ -648,13 +648,15 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
   const [checking,setChecking]=useState(false);
   async function action(a:string,body?:Row){await act(()=>api('/jobs/'+id+'/'+a,'POST',body),({approve:'Application queued',evaluate:'Fit check queued',skip:'Job skipped',stop:'Application stopped',resume:'Application queued',reported:'Submission recorded. Watching for a receipt.',saic_applied:'Submission recorded. Watching for a receipt.'} as Row)[a]||'Saved')}
   const screen=job?.progress?.receipt_image||job?.progress?.last_screen?.path;
+  const manualScreen=job?.progress?.manual_screen?.path;
   const issue=job?.workflow_group==='agent_issue';
   const saicReview=job?.workflow_group==='saic_review';
   const awaiting=job?.workflow_group==='unconfirmed'&&job.submission_state==='pending';
   const manual=job?.daily&&(issue||job.reported_manually&&['unconfirmed','applied'].includes(job.workflow_group));
   const finishing=manual&&issue&&job.submission_state==='none';
-  const attempts=job&&(job.recovery?.attempts>0||screen||issue||job.workflow_group==='unconfirmed')&&
+  const attempts=job&&(job.recovery?.attempts>0||screen||manualScreen||issue||job.workflow_group==='unconfirmed')&&
     <div className="attempt-line"><span><Activity size={15} aria-hidden/>{job.recovery?.attempts||0} agent {job.recovery?.attempts===1?'attempt':'attempts'}</span>
+        {manualScreen&&<a href={'/api/'+manualScreen} target="_blank" rel="noreferrer"><ImageIcon size={15}/>Your screenshot</a>}
         {screen&&<a href={'/api/evidence/'+screen.split('/').pop()} target="_blank" rel="noreferrer"><ImageIcon size={15}/>{job.progress.receipt_image?'Confirmation screenshot':'Last screenshot'}</a>}
       </div>;
   const active=job&&['ready','applying','needs_input','agent_issue','unconfirmed'].includes(job.workflow_group);
@@ -687,7 +689,12 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
     <div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
     {tab==='details'&&finishing&&
       <ManualOutcome reason={job.tasks.find((t:Row)=>t.kind==='browser')?.body} clicked={job.progress?.submit_clicks>0}
-        formUrl={job.apply_url||job.url} report={()=>action('reported',{outcome:'pending'})}/>}
+        formUrl={job.apply_url||job.url} screenshot={manualScreen}
+        upload={async body=>!!await act(()=>api('/jobs/'+id+'/screenshot','POST',body),'Screenshot saved')}
+        report={async screenshot=>{
+          if(screenshot)await act(()=>api('/jobs/'+id+'/reported','POST',{outcome:'received',screenshot}),'Application confirmed')
+          else await action('reported',{outcome:'pending'})
+        }}/>}
     {tab==='details'&&awaiting&&<section className="receipt-status">
       <div className="completion-row">
         <span className="completion-icon"><Inbox size={19}/></span>
