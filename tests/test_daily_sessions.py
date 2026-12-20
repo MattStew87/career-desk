@@ -297,7 +297,7 @@ def test_finished_batch_requires_explicit_hold_release_before_resume(client,monk
     for _ in range(2):
         response=client.post('/api/batches/continue',json=body)
         assert not response.is_success and 'hold' in response.text
-    assert client.post(url+'/networking/release').is_success
+    assert client.post(url+'/networking/release',json={'expected_state':'held'}).is_success
     assert client.get(url).json()['can_continue']
     assert not dashboard(s)['can_start']
     assert 'Resolve or skip' in client.post('/api/batches/start',json=body).text
@@ -578,6 +578,9 @@ def test_contact_action_continues_only_requested_pick(client,monkeypatch,action,
     s,jid=research_pick(client,pending=pending)
     monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
     url=f'/api/jobs/{jid}/networking/{action}'
+    assert not client.get(f'/api/jobs/{jid}').json()['can_continue']
+    with pytest.raises(ValueError,match='Retry contact research'):
+        sessions.action(s,'continue',{'id':dashboard(s)['id'],'job_id':jid})
     body={'expected_state':'pending' if pending else 'blocked'}
     assert client.post(url,json=body).is_success
     assert dashboard(s)['state']=='applying' and not s.get('preferences')['paused']
@@ -611,9 +614,20 @@ def test_contact_decision_rejects_stale_stage_and_never_bypasses_hold(client):
     s.execute("UPDATE networking_job SET state='held' WHERE job_id=?",(jid,))
     for action in ('release','retry'):
         assert not client.post(url+'/networking/'+action,json={'expected_state':'blocked'}).is_success
-    assert client.post(url+'/networking/retry',json={'expected_state':'held'}).is_success
+        assert not client.post(url+'/networking/'+action).is_success
+    assert not client.post(url+'/networking/retry',json={'expected_state':'held'}).is_success
+    assert not s.one("SELECT 1 FROM research_run WHERE state='queued'")
     assert s.one('SELECT state FROM networking_job WHERE job_id=?',(jid,))['state']=='held'
     assert dashboard(s)['state']=='finished' and not s.claim(('apply',))
+
+
+def test_stale_contact_decision_cannot_resume_an_active_pick_with_new_question(client):
+    s,jid=research_pick(client,paused=True)
+    s.task('browser','Question','',jid,details={'question':'Which city?'})
+    for action in ('release','retry'):
+        assert not client.post(f'/api/jobs/{jid}/networking/{action}',json={'expected_state':'blocked'}).is_success
+    assert s.one('SELECT state FROM networking_job WHERE job_id=?',(jid,))['state']=='blocked'
+    assert not s.one("SELECT 1 FROM run WHERE kind='apply' AND state='queued'")
 
 
 @pytest.mark.parametrize('guard',['unapproved','drain','already_sent','question'])

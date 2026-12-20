@@ -37,6 +37,21 @@ def test_no_contact_continues_but_blocked_does_not(store):
  n.complete(store,store.one('SELECT * FROM research_run'),[])
  assert n.ensure(store,jid)
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('no_results',[False,True])
+async def test_supplementary_lookup_preserves_existing_hold(store,no_results):
+ jid=job(store);n.ensure(store,jid)
+ store.execute("UPDATE networking_job SET state='held'")
+ async def call(action,**kwargs):
+  if action=='check':return {'mode':'research','connections':[{'site':'linkedin','state':'connected','reason':''}]}
+  return {'url':kwargs['url'],'text':'No results' if no_results else 'Unavailable','links':[]}
+ research=Research(store,None,Telegram(store),SimpleNamespace(call=call))
+ await research.perform(store.one('SELECT * FROM research_run'))
+ assert store.one('SELECT state FROM research_run')['state']==('done' if no_results else 'failed')
+ assert store.one('SELECT state FROM networking_job')['state']=='held'
+ assert not store.one("SELECT 1 FROM run WHERE kind='apply'")
+
+
 def test_profile_dedup_preserves_job_links(store):
  jid=job(store);p,new=n.add_person(store,person(),job_id=jid)
  same,new=n.add_person(store,person(),job_id=jid)
