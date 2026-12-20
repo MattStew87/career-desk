@@ -73,6 +73,20 @@ A site restriction is distinct from an explicit sign-in prompt. The UI shows
 the check time and suppresses stale results during manual sign-in, browser
 errors or after 65 minutes. Test with `tests/test_networking.py`.
 
+### Wellfound alerts
+
+[The parser](wellfound.py) reads email content, including HTML links missing
+from the text alternative. [Routing](alert_import.py) records employer names
+for the ordinary company board checks. Clear alerts with usable evidence need
+no model call. For unusual wording the mail classifier can identify employer
+names that appear verbatim in visible text.
+
+Only supported direct Greenhouse, Lever and Ashby postings are queued for the
+next search. Career Desk leaves Wellfound pages and opaque email links alone.
+If neither a usable company nor a supported posting is present, the original
+message and the reason stay in mail history. No alert starts a session or
+grants application approval. [Verify the route](../tests/features/history.md#wellfound-alerts).
+
 ### Job alert import recovery
 
 An inaccessible destination or incomplete posting ends the import with its

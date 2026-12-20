@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 
 import httpx
 
+from . import wellfound, alert_import
 from .net import plain
 from .providers import BOOL, STR, STRINGS, object_schema
 from .store import dump, now, uid
@@ -49,7 +50,7 @@ def decode64(value):
     return base64.urlsafe_b64decode(value+'='*(-len(value)%4)).decode('utf-8',errors='replace')
 
 
-def body_text(payload):
+def body_text(payload,*,include_html=False):
     if payload.get('mimeType') in ('text/plain','text/html') and payload.get('body',{}).get('data'):
         text=decode64(payload['body']['data'])
         if payload['mimeType']=='text/html':
@@ -61,6 +62,9 @@ def body_text(payload):
             return plain(str(soup))
         return text
     parts=payload.get('parts',[])
+    if include_html:
+        # The plain alternative sometimes contains only a generic tracking URL.
+        return '\n'.join(dict.fromkeys(body_text(p,include_html=True) for p in parts))
     texts=[body_text(p) for p in parts if p.get('mimeType')=='text/plain']
     return '\n'.join(texts or [body_text(p) for p in parts])
 
@@ -202,7 +206,7 @@ class Gmail:
             headers={x['name'].lower():x['value'] for x in data.get('payload',{}).get('headers',[])}
             details={'message_id':headers.get('message-id',''),'reply_to':headers.get('reply-to',headers.get('from','')),'found_in_spam':'SPAM' in labels}
             stamp=int(data.get('internalDate',0))/1000
-            body=body_text(data.get('payload',{}))[:60000]
+            body=body_text(data.get('payload',{}),include_html=wellfound.sender(headers.get('from','')))[:60000]
             with self.store.connect(True) as db:
                 inserted=db.execute('INSERT OR IGNORE INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',
                     (message_id,data.get('threadId'),headers.get('from',''),headers.get('subject',''),body,stamp,None,None,dump(details),0))
@@ -329,6 +333,11 @@ def classify_known_mail(store, *, message_id=None):
         sender=parseaddr(msg['sender'])[1].split('@')[-1].lower()
         trusted=any(sender==host or sender.endswith('.'+host) for host in ('greenhouse-mail.io','ashbyhq.com','lever.co'))
         text=normalize(msg['subject']+' '+msg['body'])
+        if not verification and not msg['processed'] and wellfound.sender(msg['sender']):
+            alert=wellfound.parse(msg['subject'],msg['body'])
+            if alert and (alert.companies or alert.postings):
+                alert_import.record(store,msg,alert)
+                continue
         if verification:
             linked=msg['job_id']
             candidates=store.rows("SELECT j.id,j.company,max(e.created_at) started FROM job j JOIN event e ON e.job_id=j.id AND e.kind='submitting' WHERE e.created_at BETWEEN ? AND ? GROUP BY j.id ORDER BY started DESC",(msg['received_at']-600,msg['received_at']+5))
@@ -380,14 +389,21 @@ async def classify_pending(store,ai):
     from .knowledge import mail_jobs
     classify_known_mail(store)
     for msg in store.rows('SELECT * FROM message WHERE processed=0 ORDER BY received_at LIMIT 30'):
-        text=msg['subject']+' '+msg['body']
         if is_verification_message(msg):
             record_verification(store,msg,msg['job_id']);continue
         jobs,linked=mail_jobs(store,msg)
-        result=await ai.decide('email',MAIL_PROMPT,{'email':{'sender':msg['sender'],'subject':msg['subject'],'body':msg['body'][:10000],'received':datetime.fromtimestamp(msg['received_at'],timezone.utc).isoformat()},'jobs':jobs,'known_thread_job':linked},MAIL_SCHEMA)
+        from_wellfound=wellfound.sender(msg['sender'])
+        schema,prompt=MAIL_SCHEMA,MAIL_PROMPT
+        if from_wellfound:
+            schema=object_schema({**MAIL_SCHEMA['properties'],'alert_employers':STRINGS})
+            prompt+=' For Wellfound job alerts only, extract employer names exactly as shown next to advertised openings into alert_employers. Exclude the platform itself. Welcome messages are not alerts. Otherwise return an empty list.'
+        result=await ai.decide('email',prompt,{'email':{'sender':msg['sender'],'subject':msg['subject'],'body':msg['body'][:10000],'received':datetime.fromtimestamp(msg['received_at'],timezone.utc).isoformat()},'jobs':jobs,'known_thread_job':linked},schema)
         job_id=result['job_id']
         if job_id not in {j['id'] for j in jobs}: job_id=None
         category=result['category']
+        if category=='job_alert' and from_wellfound:
+            alert_import.record(store,msg,alert_import.from_classification(msg,result))
+            continue
         if category=='verification':
             record_verification(store,msg,job_id);continue
         details=json.loads(msg['details']);details.update(result)
@@ -398,7 +414,7 @@ async def classify_pending(store,ai):
         if category=='other': complete();continue
         if category=='job_alert':
             for url in result['job_links'][:15]:
-                if url in msg['body']: store.enqueue('import',payload={'url':url,'message_id':msg['id']})
+                if url in msg['body'] and not wellfound.host(url): store.enqueue('import',payload={'url':url,'message_id':msg['id']})
             complete();continue
         if category in ('rejection','receipt') and job_id and result['confidence']>=.9:
             job=store.job(job_id)

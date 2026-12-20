@@ -38,3 +38,13 @@ Run `.venv/bin/python -m pytest tests/test_resume_pair.py tests/test_dashboard.p
 Verify evidence from both current PDFs reaches matching and answers, shared
 passages appear once, and replacing a PDF excludes its stale citations. The
 job still receives only its selected résumé.
+
+## Wellfound alerts
+
+Run `.venv/bin/python -m pytest -q tests/test_wellfound.py tests/test_alert_inbox.py tests/test_job_alert_import.py tests/test_connections.py`.
+Use synthetic Gmail responses with separate text and HTML alternatives.
+Verify repeated messages produce a single pending import and one lead.
+With sessions paused, verify no job, research or application starts. Start
+a synthetic batch and confirm ordinary company checks and fit grading can
+pick up the lead and supported posting. Verify login, unsubscribe, directory,
+tracking, disabled board and SAIC links never enter regular imports.
