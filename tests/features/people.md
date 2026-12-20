@@ -34,16 +34,33 @@ failure should stop further calls during cooldown. Check that a session
 finishes after the contact lookup and the referral hold stays in place.
 
 In `node tests/networking-browser.mjs`, connect the fixture key at phone
-width and verify the password field clears. In People, run a single lookup.
+width and verify the password field clears. In People, retry a previous
+lookup while paused. Simulate a restricted site and a free Finder result.
 Check the inferred label, email link, absence of a fabricated source, and
 unchanged paused state. Check the second contact shows a published
 OpenEnrich address and source link. Disconnect and verify the setup control returns.
 Never enter a real API key in a test.
 
+## Shared statuses
+
+Run both People browser suites and the networking API and proactive
+conversation tests against disposable stores. Check the [eight statuses](../../app/proactive/README.md#progress-and-reminders)
+in both dropdowns and filters. Change a shared contact in one tab, reopen
+in the other and reload. Check that a reply is distinct from a meeting,
+a skipped person can return to Ready and a Closed contact appears in Past.
+At phone and desktop widths leave space between View profile and the
+history divider. Check the Networking range on the left and Next on the right.
+
+Verify the old status view upgrades on reopen without changing history.
+A dated Contacted entry creates one reminder. A follow-up mark clears
+it once across both views. Reject early or duplicate marks. Preserve job
+holds and never infer a sent date for older contacts missing one.
+
 ## Directory and connections
 
 Filter already loaded contacts by name, company, role and status. Typing
-and clearing a filter must not fetch the list again. Switch jobs and verify
+and clearing a filter within the same list must not fetch it again.
+Closed uses the Past list. Switch jobs and verify
 the new list is scoped to the selected job.
 
 Check the LinkedIn and Indeed controls in Settings → Connections and Networking.

@@ -8,7 +8,8 @@
 | Applications → filters, pagination, selection and adding to a running batch | [Application list](../../src/main.tsx) | [Navigation](applications.md) and [Review](sessions.md) |
 | Applications → Needs answer, preview, approval and Saved answers | [Workflow](../../app/workflow.py) | [Answers](applications.md) |
 | Applications → Applying, Agent issue, recorded answers, evidence and Unconfirmed | [Manual controls](../../src/ManualApplication.tsx) | [Submission and receipts](applications.md) |
-| People → Networking, sessions, free lookup, drafts, replies and shared milestones | [Networking sessions](../../app/proactive/README.md) | [Proactive networking](people.md#proactive-networking) |
+| People → shared statuses, Past contacts and follow-up reminders | [Conversation history](../../app/proactive/conversations.py) | [Both contact tabs](people.md#shared-statuses) |
+| People → Networking, sessions, free lookup, drafts and replies | [Networking sessions](../../app/proactive/README.md) | [Proactive networking](people.md#proactive-networking) |
 | People → Job contacts, research, conversation drafts, profile and referral holds | [Networking](../../app/networking.py) | [Contacts](people.md) |
 | People → LinkedIn and Indeed connection alerts | [Account checks](../../app/research.py) | [Reconnect checks](people.md#connection-checks) |
 | Connections → Hunter.io and Job contacts → work email | [Email lookup](../../app/contact_email.py), [OpenEnrich](../../app/openenrich.py) and [Hunter](../../app/hunter.py) | [Work email](people.md#work-email) |

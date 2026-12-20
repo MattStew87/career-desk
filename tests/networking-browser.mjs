@@ -13,6 +13,8 @@ from app import networking as n, hunter, contact_email, openenrich
 async def public(url):
  return {'url':url,'links':[],'text':''}
 async def local(store,person):
+ if person['name']=='Ada Example':
+  raise openenrich.SiteRestricted
  if person['name']=='Other Contact':
   return {'address':'other.contact@delta.test','source_url':'https://delta.test/team','quote':'OpenEnrich · Public'}
 contact_email.public_read=public
@@ -42,6 +44,7 @@ s.update_job(jid,fit={'decision':'match','score':90,'networking':{'score':85,'es
 n.ensure(s,jid)
 p={'name':'Ada Example','role':'AI Team Lead','company':'Example Company','url':'https://www.linkedin.com/in/ada-example','priority':1,'reason':'Leads the relevant AI team','angle':'Discuss integration work','sources':[{'url':'https://example.org/team','quote':'Leads AI integration work across the relevant product team. '*45,'checked_at':now()}]}
 n.complete(s,s.one('SELECT * FROM research_run'),[p])
+contact_email.save(s,s.one('SELECT id FROM person')['id'],None,'retry')
 other,_=s.upsert_job({'company':'Other Company','title':'Data Engineer','status':'matched'})
 s.update_job(other,fit={'decision':'match','score':90,'networking':{'score':85}})
 n.add_person(s,{'name':'Other Contact','role':'Engineer','company':'Other Company','url':'https://example.org/other','sources':[{'url':'https://example.org/other','context':'Other Contact at Other Company.'}]},job_id=other)
