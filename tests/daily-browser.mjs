@@ -31,6 +31,7 @@ discovery.fetch_source=board
 sys.path.insert(0,'tests')
 from test_workflow import fit_result
 async def score(purpose,prompt,context,schema,jid):
+    if purpose=='networking_score':return {'interest':10,'experience':10,'essential_gap':False,'reason':'No referral fit'}
     assert purpose=='match'
     return fit_result(salary_max=110000,score=95-int(context['job']['company'].split()[-1]),role_track='data',core_duty_quote='Build production data pipelines.')
 app.state.ai.decide=score
@@ -90,6 +91,23 @@ try{
  for(const label of ['Dashboard password','Confirm password'])await page.getByLabel(label,{exact:true}).fill('daily-test-password');
  await button('Create workspace').click();
  await check('idle');
+ // Expire both reads, then verify that a successful refresh clears only that warning.
+ await page.evaluate(()=>{
+   const normal=AbortSignal.timeout;
+   let remaining=2;
+   AbortSignal.timeout=function(ms){
+     if(ms===10000&&remaining>0){
+       if(!--remaining)AbortSignal.timeout=normal;
+       return AbortSignal.abort(new DOMException('Simulated delay','TimeoutError'));
+     }
+     return normal.call(this,ms);
+   };
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ const delayed=page.getByText(/Dashboard refresh delayed/);
+ await expect(delayed).toBeVisible();
+ await delayed.getByRole('button',{name:'Retry'}).click();
+ await expect(delayed).toHaveCount(0);
  await page.screenshot({path:path.join(directory,'evidence','sample.png'),clip:{x:0,y:0,width:12,height:8}});
  await button('Start session').click();
  await button('Pause').click();
@@ -102,6 +120,7 @@ try{
  await match.locator('summary').click();
  await expect(match.getByRole('link',{name:'View posting'})).toHaveAttribute('href','https://example.org/jobs/0');
  await match.locator('summary').click();
+ await expect(card).toContainText('5 board listings checked');
  await check('shortlist');
  await button('Approve 4 & skip 1').click();
  await expect(card).toHaveAttribute('data-phase','finished',{timeout:35000});
