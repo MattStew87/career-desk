@@ -164,6 +164,9 @@ def progress(store,job):
     receipt=store.one("SELECT details FROM event WHERE job_id=? AND kind='submitted' ORDER BY created_at DESC LIMIT 1",(jid,))
     result['receipt_image']=json.loads(receipt['details']).get('screenshot') if receipt else None
     result['last_screen']=store.get('last_screen:'+jid)
+    from .sessions.screenshots import latest
+    with store.snapshot_connection() as c:
+        result['manual_screen']=latest(c,jid)
     status=job['status']
     if job['submission_state'] in ('confirmed','confirmed_manual','manual'):
         result.update(summary='Application received' if job['submission_state']=='confirmed' else 'Application recorded as submitted',detail='Receipt was confirmed on the employer’s site or by email.' if job['submission_state']=='confirmed' else 'Recorded from your confirmation. Recruiter emails continue to be monitored.')

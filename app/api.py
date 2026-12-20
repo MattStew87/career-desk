@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -495,6 +495,13 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         store.update_job(jid,**values)
         if values['status']!=old['status']: store.event('status','Status changed to '+values['status'],jid)
         return {'ok':True}
+
+    @app.post('/api/jobs/{jid}/screenshot')
+    def upload_screenshot(jid:str,file:UploadFile,previous:str=Form('')):
+        from .sessions import screenshots
+        if not store.get('daily_sessions'):
+            raise ValueError('Open an Agent Issue to add a screenshot.')
+        return screenshots.save(store,jid,file.file.read(screenshots.MAX_BYTES+1),previous)
 
     @app.post('/api/jobs/{jid}/{action}')
     async def job_action(jid:str,action:str,body:dict={}):

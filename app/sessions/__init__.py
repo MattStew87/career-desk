@@ -307,19 +307,24 @@ def action(store, name, body):
 
 def report(store,jid,body,*,stage='agent_issue'):
     """Record an external submission without clicking or retrying anything."""
-    from ..workflow import GROUP_SQL
+    from . import screenshots
     evidence=str(body.get('evidence') or '').strip()
     if body.get('outcome') not in ('received','pending'):
         raise ValueError('Choose the outcome of the manual application')
     received=body['outcome']=='received'
-    if received and len(evidence)<10:
-        raise ValueError('Include the success message, receipt or portal confirmation')
+    screenshot=body.get('screenshot')
+    proof={'manual':True,'receipt':evidence}
     with store.connect(True) as c:
-        job=c.execute(f"""SELECT j.*, {GROUP_SQL} stage FROM job j WHERE j.id=? AND archived=0
-            AND submission_state='none' AND NOT EXISTS(SELECT 1 FROM run WHERE job_id=j.id
-            AND kind='apply' AND state='running')""",(jid,)).fetchone()
-        if not job or job['stage']!=stage:
-            raise ValueError('This issue changed or an application is running. Refresh before continuing.')
+        screenshots.check_stage(c,jid,stage)
+        if screenshot:
+            if not received or stage!='agent_issue':
+                raise ValueError('Only an Agent Issue can be confirmed with a screenshot.')
+            screenshots.check_current(c,jid,screenshot)
+            if not (store.root/screenshot).is_file():
+                raise ValueError('The screenshot is no longer available. Upload a new one.')
+            proof.update(screenshot=screenshot,receipt='Employer receipt confirmed by user from screenshot')
+        elif received and len(evidence)<10:
+            raise ValueError('Include the success message, receipt or portal confirmation')
         stamp=now()
         if stage=='saic_review':
             c.execute("""UPDATE task SET state='done',updated_at=?,resolved_at=? WHERE job_id=?
@@ -331,7 +336,7 @@ def report(store,jid,body,*,stage='agent_issue'):
         for event in ('submitting','reconciled' if received else 'submission_observation'):
             c.execute('INSERT INTO event VALUES(?,?,?,?,?,?)',
                       (uid(),jid,event,'Manual application confirmed' if received else 'Manual application awaiting receipt',
-                       dump({'manual':True,'receipt':evidence}),stamp))
+                       dump(proof),stamp))
     if not received:
         store.task('submission_uncertain','Waiting for a receipt','Manual submission reported. Check email or the employer portal before retrying.',jid,priority=1)
         store.watch_submission_inbox()
