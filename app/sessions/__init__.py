@@ -11,7 +11,7 @@ TZ = ZoneInfo("America/New_York")
 SIZE = 40
 OPEN = "SELECT * FROM daily_batch WHERE state!='finished'"
 MEMBERS = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='applying' AND i.approved=1 AND NOT {SAIC}"
-POOL = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='searching' AND NOT {SAIC}"
+POOL = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='searching' AND i.approved=0 AND NOT {SAIC}"
 
 
 def enabled(c):
@@ -121,6 +121,40 @@ def _finish(c, batch, reason):
     _pause(c,True)
 
 
+def _open_batch(c,state):
+    stamp=now()
+    bid=uid()
+    c.execute("INSERT INTO daily_batch(id,day,state,started,profile_version) VALUES(?,?,?,?,?)",
+              (bid,datetime.fromtimestamp(stamp,TZ).date().isoformat(),state,stamp,roles.VERSION))
+    _pause(c,False)
+    return bid
+
+
+def resume_answer(c,jid):
+    """An approved answer can continue one existing pick, never approve a new job."""
+    job=c.execute(f"""SELECT j.salary_min,j.salary_max,j.currency,j.salary_period FROM job j
+        WHERE j.id=? AND j.status='matched' AND j.archived=0 AND j.submission_state='none'
+        AND j.applied_at IS NULL AND NOT {SAIC}
+        AND EXISTS (SELECT 1 FROM batch_item WHERE job_id=j.id AND approved=1)
+        AND NOT EXISTS (SELECT 1 FROM networking_job WHERE job_id=j.id AND state='held')
+        AND NOT EXISTS (SELECT 1 FROM posting_check WHERE job_id=j.id AND state IN ('pending','unknown','closed'))
+        AND NOT EXISTS (SELECT 1 FROM setting WHERE key='application_drain' AND json_extract(value,'$.enabled'))""",
+        (jid,)).fetchone()
+    if not job:return 'Answer saved. Application batch unchanged.'
+    profile=c.execute("SELECT value FROM setting WHERE key='profile'").fetchone()
+    if compensation.band(dict(job),json.loads(profile[0]) if profile else {})=='below_minimum':
+        return 'Answer saved. Pay is below your current minimum.'
+    batch=c.execute(OPEN).fetchone()
+    bid=batch['id'] if batch else _open_batch(c,'applying')
+    c.execute("""INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)
+                 ON CONFLICT(batch_id,job_id) DO NOTHING""",(bid,jid))
+    if batch and batch['state']!='applying':
+        return 'Answer saved. This role will continue when the current session starts applying.'
+    if c.execute("SELECT 1 FROM setting WHERE key='preferences' AND json_extract(value,'$.paused')").fetchone():
+        return 'Answer saved. The application will continue when you resume the batch.'
+    return 'Answer saved. Application queued to continue.'
+
+
 def _selection(body):
     jobs=body.get('jobs')
     if (not isinstance(jobs,list) or not 1<=len(jobs)<=SIZE or
@@ -179,12 +213,9 @@ def action(store, name, body):
                 raise ValueError('Resume the paused batch on Today first')
             if store.get('application_drain',{}).get('enabled'):
                 raise ValueError('Finish the previous application batch first')
-            bid=batch['id'] if batch else uid()
-            stamp=now()
             state='searching' if name=='start' else 'applying'
-            if not batch:
-                c.execute("INSERT INTO daily_batch(id,day,state,started,profile_version) VALUES(?,?,?,?,?)",
-                          (bid,datetime.fromtimestamp(stamp,TZ).date().isoformat(),state,stamp,roles.VERSION))
+            bid=batch['id'] if batch else _open_batch(c,state)
+            stamp=now()
             if state=='searching':
                 c.execute("""INSERT INTO run(id,kind,payload,state,available_at,created_at,updated_at)
                           VALUES(?,'scan',?,'queued',?,?,?)""",(uid(),dump({'batch':bid}),stamp,stamp,stamp))
@@ -205,8 +236,6 @@ def action(store, name, body):
                 if c.execute("SELECT 1 FROM batch_item WHERE batch_id=? AND job_id=?",(bid,jid)).fetchone():
                     raise ValueError('This application is already in the current batch')
                 c.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES(?,?,1)",(bid,jid))
-            if not batch:
-                _pause(c,False)
         elif not batch:
             raise ValueError('No open batch')
         elif name=='finish':

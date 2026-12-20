@@ -43,6 +43,8 @@ def freeze(store,batch):
         if eligible:
             c.execute("UPDATE daily_batch SET state='review' WHERE id=?",(batch['id'],))
             _pause(c,True)
+        elif c.execute("SELECT 1 FROM batch_item WHERE batch_id=? AND approved=1",(batch['id'],)).fetchone():
+            c.execute("UPDATE daily_batch SET state='applying' WHERE id=?",(batch['id'],))
         else:
             _finish(c,batch,'No qualifying roles found')
 
@@ -103,10 +105,12 @@ def dashboard(store):
         return {'state':'idle','id':None,'items':[],'today':False}
     batch['today']=batch['day']==today
     bid=batch['id']
+    preparing=batch['state'] in ('searching','review')
     batch.update(store.one("""SELECT count(*) searched,
         count(json_extract(j.fit,'$.score')) graded,
         count(i.position) shortlisted,sum(i.approved) selected
-        FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?""",(bid,)))
+        FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?
+        AND (NOT ? OR i.approved=0)""",(bid,preparing)))
     batch['sources']=store.one("""SELECT count(*) checked,count(last_error) errors FROM source
         WHERE last_checked BETWEEN ? AND ? AND NOT saic_job(name,locator,'','','')""",
         (batch['started'],batch['ended'] or now()))
@@ -125,7 +129,10 @@ def dashboard(store):
     for item in items:
         item['pay_band']=compensation.band(item,profile)
         item['date']=rank(item,batch['started'])[2]
-    batch['items']=[r for r in items if r['approved'] or batch['state']=='review']
+    if preparing:
+        batch['items']=[r for r in items if r['position'] is not None]
+    else:
+        batch['items']=[r for r in items if r['approved']]
     batch['confirmed']=sum(r['submission_state'] in ('confirmed','confirmed_manual') for r in batch['items'])
     batch['attempted']=sum(r['attempted'] for r in batch['items'])
     batch['blocked']=sum(r['stage'] in ('agent_issue','needs_input','review','networking_hold','unconfirmed') for r in batch['items'])

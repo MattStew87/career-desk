@@ -198,19 +198,42 @@ async def process_saved_answer(store,ai,payload):
         store.event('answer_preparation_failed','Answer draft needs review',task['job_id'])
 
 
-def finish_answer(store,task,job):
-    # A completed or restricted batch never gains new application work.
-    batch=store.get('application_drain',{})
-    if batch.get('enabled') and (batch.get('completed_at') or job['id'] not in batch.get('job_ids',[])):
-        with store.connect(True) as c:
-            changed=c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE id=? AND state='open'",(now(),now(),task['id']))
-            if changed.rowcount!=1:raise ValueError('Question already resolved')
-            c.execute("""UPDATE job SET status='matched',updated_at=? WHERE id=? AND status='needs_you'
-                AND archived=0 AND submission_state='none' AND NOT EXISTS
+def finish_answers(store,answers,aid,value):
+    from .sessions import resume_answer
+    daily=store.get('daily_sessions')
+    drain=store.get('application_drain',{})
+    feedback={'message':'Answer saved. Application batch unchanged.'}
+    if not daily:
+        blocked=[]
+        for task,job,question in answers:
+            if drain.get('enabled') and (drain.get('completed_at') or job['id'] not in drain.get('job_ids',[])):
+                blocked.append((task,job,question))
+                continue
+            store.set('question_resolution:'+job['id'],dict(question=question,answer=value,sources=['answer:'+aid]))
+            result=queue_application(store,job['id'],answered_task=task['id'])
+            if task==answers[0][0]:feedback=result
+        if not blocked:return feedback
+        answers=blocked
+
+    with store.connect(True) as c:
+        for task,job,question in answers:
+            jid=job['id']
+            stamp=now()
+            changed=c.execute("""UPDATE task SET state='done',resolved_at=?,updated_at=?
+                WHERE id=? AND state='open' AND details=? AND EXISTS (
+                SELECT 1 FROM job WHERE id=? AND archived=0 AND submission_state='none' AND status='needs_you')""",
+                (stamp,stamp,task['id'],task['details'],jid))
+            if not changed.rowcount:
+                raise ValueError('The question changed. Refresh before answering.')
+            c.execute("INSERT OR REPLACE INTO setting VALUES (?,?)",('question_resolution:'+jid,
+                dump(dict(question=question,answer=value,sources=['answer:'+aid]))))
+            ready=c.execute("""UPDATE job SET status='matched',updated_at=? WHERE id=? AND NOT EXISTS
                 (SELECT 1 FROM task WHERE job_id=? AND state='open' AND kind IN ('browser','review','resume_review','submission_uncertain'))""",
-                (now(),job['id'],job['id']))
-        return {'message':'Answer saved. Application batch unchanged.'}
-    return queue_application(store,job['id'],answered_task=task['id'])
+                (stamp,jid,jid))
+            if ready.rowcount and daily:
+                message=resume_answer(c,jid)
+                if task==answers[0][0]:feedback={'message':message}
+    return feedback
 
 
 def answer_and_continue(store,task_id,answer,question,*,original_answer=None,related=None):
@@ -218,12 +241,7 @@ def answer_and_continue(store,task_id,answer,question,*,original_answer=None,rel
     from .answers import save_clean
     from .answer_search.groups import peers
     targets={r['id'] for r in peers(store,task_id)}.intersection(related) if related else set()
-    aid=save_clean(store,saved,value)
-    store.set('question_resolution:'+job['id'],dict(question=saved,answer=value,sources=['answer:'+aid]))
-    result=finish_answer(store,task,job)
-    from .knowledge import refresh_reviews
-    if not store.get('application_drain',{}).get('enabled'):refresh_reviews(store,saved+' '+value,exclude=job['id'])
-    store.event('answer','Answer saved',job['id'],{'question':saved,'answer':value,**({'original_answer':original_answer} if original_answer is not None else {})})
+    answers=[(task,job,saved)]
     for tid in targets:
         row=store.one("SELECT details FROM task WHERE id=? AND state='open'",(tid,))
         if not row:continue
@@ -232,7 +250,12 @@ def answer_and_continue(store,task_id,answer,question,*,original_answer=None,rel
         try:
             other_task,_,other,q,_=validate_answer(store,tid,answer,sibling['question'])
         except ValueError:continue
-        store.set('question_resolution:'+other['id'],dict(question=q,answer=value,sources=['answer:'+aid]))
-        finish_answer(store,other_task,other)
+        answers.append((other_task,other,q))
+    aid=save_clean(store,saved,value)
+    result=finish_answers(store,answers,aid,value)
+    from .knowledge import refresh_reviews
+    if not store.get('application_drain',{}).get('enabled'):refresh_reviews(store,saved+' '+value,exclude=job['id'])
+    store.event('answer','Answer saved',job['id'],{'question':saved,'answer':value,**({'original_answer':original_answer} if original_answer is not None else {})})
+    for _,other,q in answers[1:]:
         store.event('answer','Shared answer confirmed by user',other['id'],{'question':q,'answer':value})
     return {'ok':True,**result}

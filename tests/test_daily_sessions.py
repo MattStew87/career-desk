@@ -363,3 +363,90 @@ async def test_hunter_finishes_for_approved_contact_without_releasing_hold(clien
     assert dashboard(s)['state']=='finished'
     assert dashboard(s)['items'][0]['stage']=='networking_hold'
     assert not s.one("SELECT 1 FROM run WHERE kind='apply'")
+
+
+def waiting_questions(store,monkeypatch,count=1):
+    monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
+    setup(store)
+    start(store)
+    jobs=[candidate(store,i) for i in range(count)]
+    tick(store)
+    approve(store,jobs)
+    for jid in jobs:
+        store.update_job(jid,status='needs_you')
+        store.task('browser','Answer needed','',jid,details={'question':'Have you used Python?'})
+    tick(store)
+    assert dashboard(store)['state']=='finished'
+    return jobs
+
+
+def answer_question(store,jid,**kwargs):
+    from app.workflow import queue_answer
+    tid=store.one("SELECT id FROM task WHERE job_id=? AND dedup_key='browser:'||job_id AND state='open'",(jid,))['id']
+    return queue_answer(store,tid,'Yes','Have you used Python?',**kwargs)
+
+
+def test_answers_continue_only_explicitly_answered_jobs(store,monkeypatch):
+    first,second,third,other=waiting_questions(store,monkeypatch,4)
+    store.update_job(second,company=store.job(first)['company'])
+    store.update_job(other,status='matched')
+    related=store.one("SELECT id FROM task WHERE job_id=?",(second,))['id']
+    answer_question(store,first,related=[related])
+    batch=dashboard(store)
+    assert batch['state']=='applying' and {r['id'] for r in batch['items']}=={first,second}
+    assert all(store.get('question_resolution:'+jid)['answer']=='Yes' for jid in (first,second))
+    answer_question(store,third)
+    assert dashboard(store)['id']==batch['id']
+    tick(store)
+    tick(store)
+    assert sorted(r['job_id'] for r in store.rows("SELECT job_id FROM run WHERE kind='apply'"))==sorted([first,second,third])
+    assert store.claim(('apply',))['job_id'] in (first,second,third)
+
+
+@pytest.mark.parametrize('phase',['paused','searching','review','empty'])
+def test_answer_waits_for_active_phase(store,monkeypatch,phase):
+    jid,=waiting_questions(store,monkeypatch)
+    start(store)
+    if phase!='empty':
+        pick=candidate(store,7)
+    if phase in ('review','paused'):
+        tick(store)
+    if phase=='paused':
+        approve(store,[pick])
+        sessions.action(store,'pause',{'id':dashboard(store)['id']})
+    before=dashboard(store)
+    answer_question(store,jid)
+    assert dashboard(store)['state']==before['state'] and dashboard(store)['id']==before['id']
+    assert not store.claim(('apply',))
+    if phase=='paused':
+        assert store.get('preferences')['paused']
+        sessions.action(store,'resume',{'id':before['id']})
+    elif phase!='empty':
+        tick(store)
+        assert [j['id'] for j in dashboard(store)['items']]==[pick]
+        assert dashboard(store)['searched']==1
+        approve(store,[pick])
+    else:
+        tick(store)
+    tick(store)
+    assert store.one("SELECT 1 FROM run WHERE kind='apply' AND job_id=?",(jid,))
+
+
+@pytest.mark.parametrize('gate',['unapproved','hold','agent','preview','drain','closed','saic'])
+def test_answer_does_not_bypass_other_gates(store,monkeypatch,gate):
+    jid,=waiting_questions(store,monkeypatch)
+    if gate=='saic':store.update_job(jid,company='SAIC')
+    if gate=='unapproved':store.execute('UPDATE batch_item SET approved=0')
+    if gate=='hold':
+        store.execute("INSERT INTO networking_job(job_id,state,fingerprint,updated_at) VALUES(?,'held','sample',1)",(jid,))
+    if gate in ('agent','preview'):
+        store.task('browser','Wait','',jid,key='sibling',details={} if gate=='agent' else
+                   {'question':'Another question?','answer_submission':{'state':'preview'}})
+    if gate=='drain':store.set('application_drain',{'enabled':True,'completed_at':1})
+    if gate=='closed':store.execute("INSERT INTO posting_check(job_id,state) VALUES(?,'closed')",(jid,))
+    answer_question(store,jid)
+    tick(store)
+    assert dashboard(store)['state']=='finished' and store.get('preferences')['paused']
+    assert not store.claim(('apply',))
+    if gate in ('agent','preview'):
+        assert store.one("SELECT 1 FROM task WHERE dedup_key='sibling' AND state='open'")
