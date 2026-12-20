@@ -31,19 +31,53 @@ def eligible(c, jid):
     return json.loads(row['answers'])
 
 
+def pasted_question(raw):
+    """Workday can repeat the field label where the dropdown choices would be."""
+    parts=re.split(r'(?im)^[ \t]*(?:options|choices|answer choices)[ \t]*:?[ \t]*\r?$',raw,maxsplit=1)
+    label=parts[0].strip().rstrip('*').strip()
+    lines=[line.strip().rstrip('*').strip() for line in label.splitlines() if line.strip()]
+    if len(lines)==2 and lines[0]==lines[1]:
+        label=lines[0]
+    choices=[]
+    if len(parts)==2:
+        for line in parts[1].splitlines():
+            value=line.strip().removeprefix('•').strip()
+            if not value or answers.question_key(value)==answers.question_key(label):continue
+            if value.casefold() in ('select one','select an option','please select','choose an option'):continue
+            if value not in choices:choices.append(value)
+    return label,choices
+
+
+def suggestion(value,source,options):
+    if options and value not in options:
+        matches=[v for v in options if v.casefold()==value.strip().casefold()]
+        if len(matches)!=1:
+            return {'answer':'','source':'I couldn’t match the evidence to a listed choice. Check the dropdown options.'}
+        value=matches[0]
+    return {'answer':value,'source':source}
+
+
 async def handle(store, ai, job, action, body):
     jid = job['id']
-    question = str(body.get('question') or '').strip().rstrip('*').strip()
+    raw=str(body.get('question') or '').strip()
+    question,options=pasted_question(raw)
     key = answers.question_key(question)
-    if not key or len(question)>1000:
+    if not key or len(raw)>1000:
         raise ValueError('Enter one question of up to 1,000 characters.')
-    if re.search(r'\b(password|passcode|one.time code|verification code|ssn|social security number)\b', key):
+    if re.search(r'\b(password|passcode|one.time code|verification code|ssn|social security number)\b', answers.question_key(raw)):
         raise ValueError('Keep credentials, verification codes and identity numbers out of saved answers.')
     writing = action=='record-answer'
     with store.connect(writing) as c:
         current = eligible(c, jid)
-        prior = next((v['value'] for q,v in answers.display_answers(current).items()
-                      if answers.question_key(q)==key), None)
+        # Older manual records may include the entire pasted list in their key.
+        matches=[(q,v['value']) for q,v in answers.display_answers(current).items()
+                 if answers.question_key(pasted_question(q)[0])==key]
+        if len(matches)>1:
+            matches=[pair for pair in matches if answers.question_key(pair[0])==answers.question_key(raw)]
+            if len(matches)!=1:
+                raise ValueError('Multiple saved answers match. Edit the specific entry in Recorded answers.')
+            question=matches[0][0]
+        old_label,prior=matches[0] if matches else (question,None)
         if writing:
             value = str(body.get('answer') or '').strip()
             if not value or len(value)>10000:
@@ -51,6 +85,9 @@ async def handle(store, ai, job, action, body):
             if prior is not None and prior!=body.get('previous'):
                 raise ValueError('Review the existing answer before replacing it.')
             stamp = now()
+            if old_label!=question:
+                current=answers.current_answers(current)
+                current.pop(old_label,None)
             updated = answers.record(current, question, value, ['manual'], stamp)
             c.execute('UPDATE job SET answers=?,updated_at=? WHERE id=?', (dump(updated),stamp,jid))
             c.execute('INSERT INTO event VALUES(?,?,?,?,?,?)',
@@ -58,20 +95,32 @@ async def handle(store, ai, job, action, body):
                        dump({'question':question,'previous':prior}),stamp))
             return {'ok':True}
     if prior is not None:
-        return {'answer':prior,'source':'This application','recorded':True}
+        saved=suggestion(prior,'This application',options)
+        if not saved['answer']:
+            saved['source']=f'Saved answer “{prior}” doesn’t match these choices. Review before replacing.'
+        return {**saved,'recorded':True,'previous':prior}
     if 'consent' in tags(question) or re.search(r'\b(sign|signature|attest|certify)\b',key):
         return {'answer':'','source':'This decision needs your review.'}
     if compensation.PAY_QUESTION.search(question):
         value=compensation.form_answer(question,job,Profile(**store.get('profile',{})))
-        return {'answer':value or '', 'source':'Salary preference' if value else 'Check the pay question and units before answering.'}
+        return suggestion(value,'Salary preference',options) if value else {'answer':'','source':'Check the pay question and units before answering.'}
     rows = store.rows("""SELECT a.question,a.answer FROM answer a LEFT JOIN answer_review r
         ON r.answer_id=a.id WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at DESC""")
     rule = direct(question,job['company'],store.get('profile',{}),rows)
     if rule:
-        return {'answer':rule['answer'],'source':'Saved preference'}
-    facts = await asyncio.to_thread(knowledge.search,store,question,limit=14,max_chars=6500,application_answers=current)
-    context = {k:job[k] for k in ('company','title','location')}
-    result = await knowledge.supported_answer(store,ai,jid,question,dict(context,options=[]),facts) if facts['evidence'] else None
+        return suggestion(rule['answer'],'Saved preference',options)
+    query=question
+    if re.search(r'\b(education(?:al)?|degrees?|graduat(?:ed|ion)|coursework)\b',key):
+        query+=' education bachelor degree graduation'
+    if 'how much notice' in key:
+        query+=' notice period available to start'
+    facts = await asyncio.to_thread(knowledge.search,store,query,limit=14,max_chars=6500,application_answers=current)
+    if not facts['evidence']:
+        return {'answer':'','source':'No matching résumé or saved answer surfaced. Add the relevant detail to the question.'}
+    context = dict(knowledge.job_context(job,max_chars=6000),options=options)
+    result = await knowledge.supported_answer(store,ai,jid,question,context,facts,preview=True)
     if not result:
-        return {'answer':'','source':'No supported answer found. Add the missing detail below.'}
-    return {'answer':result['answer'],'source':'Suggested draft · Review before using'}
+        return {'answer':'','source':'I couldn’t verify the draft against your records. Check the question and any choices.'}
+    if not result['answerable']:
+        return {'answer':'','source':result['missing_detail']}
+    return suggestion(result['answer'],'Suggested draft · Review before using',options)

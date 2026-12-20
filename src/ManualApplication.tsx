@@ -109,7 +109,7 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
   const [mode,setMode]=useState<'draft'|'record'>(submitted?'record':'draft');
   const initiallyOpen=useRef(!submitted);
   const [question,setQuestion]=useState(''),[answer,setAnswer]=useState(''),[note,setNote]=useState('');
-  const [draft,setDraft]=useState<{answer:string;source:string;recorded?:boolean}|null>(null);
+  const [draft,setDraft]=useState<{answer:string;source:string;recorded?:boolean;previous?:string}|null>(null);
   const [editing,setEditing]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const rows=Object.entries(answers);
   const [filter,setFilter]=useState('');
@@ -131,7 +131,7 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
     setBusy(true);setError('');setNote('');
     try{
       if(recording){
-        const previous=editing??(draft?.recorded?draft.answer:undefined);
+        const previous=editing??draft?.previous;
         await request('record-answer',{question,answer,...(previous!==undefined?{previous}:{})});
         await reload?.();
         reset();setNote('Saved to this application.');
@@ -169,7 +169,7 @@ export function ApplicationAnswers({answers,request,reload,submitted}:Props){
           </button>
           <button className={recording?'active':''} aria-pressed={recording} disabled={busy} onClick={record}><Pencil size={15}/>Record answer</button>
         </div>
-        <p>{recording?'Save exactly what you used on the employer’s form.':'Preview a suggestion. Nothing is saved until you record it.'}</p>
+        <p>{recording?'Save exactly what you used on the employer’s form.':'Preview only. For dropdowns, add “Options” on a new line, then one choice per line.'}</p>
         <textarea aria-label="Application question" rows={2} placeholder="Paste a question from the form" maxLength={1000}
           disabled={busy||editing!==null} value={question} onChange={e=>{setQuestion(e.target.value);if(!recording)setAnswer('');setDraft(null);setNote('');setError('')}}/>
         {recording?<textarea ref={editor} aria-label="Answer for this application" rows={3} maxLength={10000}

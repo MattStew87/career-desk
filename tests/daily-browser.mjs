@@ -169,6 +169,10 @@ try{
  await disclosure.click();
  await expect(page.locator('.attempt-line')).toContainText('1 agent attempt');
  await expect(button('Get a draft')).toHaveAttribute('aria-pressed','true');
+ await question.fill('Have you ever worked for us?*\nOptions\nHave you ever worked for us?*\nYES\nNO');
+ await button('Draft answer').click();
+ await expect(page.locator('.answer-draft p')).toHaveText('NO');
+ await button('Clear').click();
  await question.fill('Desired annual base salary? Numbers only');
  await button('Draft answer').click();
  await expect(page.getByRole('status').filter({hasText:'110000'})).toBeVisible();

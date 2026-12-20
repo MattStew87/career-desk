@@ -38,12 +38,18 @@ configured application provider.
 
 [manual.py](manual.py) checks the current job and standing rules before
 calling the same evidence check used for blocked questions. A draft is a
-suggestion. **Save to application** records the exact wording on that role.
+suggestion. **Save answer** records the exact wording on that role.
 Editing checks the prior value. Neither action changes the global answer bank
 or queues a run. Agent Issues, manually reported Unconfirmed roles and Applied
 roles share this editor. A receipt arriving before the manual report still
 allows recording the answers used. The same eligibility check protects
 screenshot uploads against archived roles and active application runs.
+
+For a dropdown, paste the question, a line reading `Options`, then one choice
+per line. Preview and recording share the cleaned question key. Repeated labels
+and selection prompts are ignored. A preview must match a supplied choice.
+The posting explains which qualifications apply. Candidate claims still need
+cited personal evidence. When a fact is missing the preview asks for that fact.
 
 ## Verification
 

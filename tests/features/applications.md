@@ -77,6 +77,12 @@ record request fires before Save answer. Test entering a separate answer
 directly, then editing its saved value. Check both widths for visible attempt
 counts, a screenshot link, and a yellow confirmation panel.
 
+For a dropdown, paste the question again after an `Options` line, followed
+by one choice per line. Preview should match the displayed casing and leave
+the stored answers unchanged. Run `tests/test_daily_sessions.py -k manual_degree`
+with pytest to check the posting context, missing coursework, unmatched choices,
+and that saving stores the question once without the list of choices.
+
 Check for a receipt before submitting externally if an attempt reached Submit.
 I submitted this myself reports an external submission and must never send
 another one.
