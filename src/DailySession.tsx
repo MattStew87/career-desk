@@ -20,8 +20,8 @@ type Props = {
 };
 
 const shortDate=(stamp:number)=>new Date(stamp*1000).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/New_York'});
-const batchTime=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York',timeZoneName:'short'});
-const labels:Record<string,string>={skipped:'Skipped',applied:'Applied',applying:'Applying',rejected:'Rejected',withdrawn:'Withdrawn',scoring:'Scoring',unscored:'Unscored',needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',networking_saic:'Networking SAIC',networking_hold:'Networking',review:'Review',ready:'Ready',finding_contacts:'Finding contacts'};
+export const easternTime=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York',timeZoneName:'short'});
+const labels:Record<string,string>={skipped:'Skipped',applied:'Applied',applying:'Applying',rejected:'Rejected',withdrawn:'Withdrawn',scoring:'Scoring',unscored:'Unscored',needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',networking_hold:'Networking',review:'Review',ready:'Ready',finding_contacts:'Finding contacts'};
 
 export function DailySession({batch:b,paused,busy,openJob,run}:Props){
   const [removed,setRemoved]=useState<string[]>([]);
@@ -44,7 +44,7 @@ export function DailySession({batch:b,paused,busy,openJob,run}:Props){
     <div className="daily-head">
       {b.state==='idle'&&<span className="daily-scan"><ScanSearch size={32} aria-hidden/></span>}
       <div className="daily-intro">
-        {b.id&&<small className="overline">{finished?'Last batch':'Current batch'} · {batchTime.format(b.started*1000)}</small>}
+        {b.id&&<small className="overline">{finished?'Last batch':'Current batch'} · {easternTime.format(b.started*1000)}</small>}
         <h2 aria-live="polite">{allRoles?'Batch roles':title}</h2>
         {b.state==='idle'&&<p>Search your enabled sources. You’ll review the shortlist before any applications start.</p>}
         {searching&&<p>Checking enabled sources and grading new roles. No applications will start during search.</p>}
@@ -128,11 +128,11 @@ function BatchRole({role,openJob}:{role:Item;openJob:Props['openJob']}){
 
 const actions:Record<string,string>={
   needs_input:'Answer',agent_issue:'Review form',review:'Review',networking_hold:'View contacts',
-  networking_saic:'View referral',ready:'View role'
+  ready:'View role'
 };
 const icons:Record<string,typeof Check>={
   needs_input:CircleHelp,agent_issue:CircleAlert,applied:Check,unconfirmed:Clock,
-  networking_hold:Users,networking_saic:Users
+  networking_hold:Users
 };
 const pageSize=4;
 

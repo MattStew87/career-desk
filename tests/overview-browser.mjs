@@ -37,11 +37,16 @@ s.set('reader_attempt:example',{'board':'https://example.org/careers','company':
 s.set('company_board_checks',{'example co':{'state':'found','checked_at':now(),'reason':'Validated public feed'},'unknown co':{'state':'needs_adapter','checked_at':now(),'reason':'No supported public reader'}})
 s.set('employer_referrals',{'example referral':'Recorded contact referral','saic':'Existing referral'})
 s.set('employer_referral_min_scores',{'saic':75})
-s.upsert_job({'company':'SAIC','title':'Qualified SAIC role','status':'matched','fit':json.dumps({'decision':'match','score':75})})
-s.upsert_job({'company':'SAIC','title':'Below threshold SAIC role','status':'review','fit':json.dumps({'decision':'review','score':74})})
+from app.saic import BOARD,key
+s.set('saic_last_success',now())
+for number,title,score,posted in [('90001','Qualified SAIC role',75,'2026-12-14'),('90002','Newer role',85,'2026-12-13'),('90003','Older role',85,'2026-12-12'),('90004','Below threshold SAIC role',74,'2026-12-15')]:
+ s.upsert_job({'company':'SAIC','title':title,'status':'review' if score<75 else 'matched','fit':json.dumps({'decision':'match','score':score}),
+               'location':'Reston, VA','salary_min':105000,'salary_max':135000,'currency':'USD','salary_period':'year',
+               'description':'Minimum Clearance Required: None'+chr(10)+'Clearance Level Must Be Able to Obtain: Secret',
+               'posted_at':posted,'url':BOARD+'/job/'+number,'external_key':key(number)})
 s.upsert_job({'company':'Example Referral','title':'Referral Engineer'})
 for status in ('saved','review','rejected','applied'):
- s.upsert_job({'company':'Fixture '+status,'title':'Additional role '+status,'status':status})
+ s.upsert_job({'company':'Fixture '+status,'title':'Additional role '+status,'status':status,'fit':json.dumps({'score':65})})
 `,directory]);
 const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
 from pathlib import Path
@@ -99,20 +104,55 @@ async function checkToday(page){
  }
 }
 
+async function checkSaicReview(page){
+ const category=page.locator('.status-summary button[data-status=saic_review]');
+ const rows=page.locator('.job-row[data-status=saic_review]');
+ const dialog=page.getByRole('dialog');
+ await expect(category).toContainText('SAIC Review');
+ await expect(category.locator('strong')).toHaveText('3');
+ await category.click();
+ await expect(page.locator('.saic-scan')).toHaveText(/Last successful scan .* E[SD]T/);
+ await expect(rows.locator('.role-identity strong')).toHaveText(['Newer role','Older role','Qualified SAIC role']);
+ await expect(page.getByText('Below threshold SAIC role')).toHaveCount(0);
+ await expect(rows.last()).toContainText('75/100 fit');
+ await expect(rows.last()).toContainText('Secret');
+ for(const width of [390,1440]){
+  await page.setViewportSize({width,height:width===390?844:1000});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({animations:'disabled',path:path.join(directory,'saic-list-'+width+'.png'),fullPage:true});
+  await rows.last().click();
+  const header=dialog.locator('.job-heading');
+  await expect(header).toContainText('Posted Dec 14, 2026');
+  await expect(header).toContainText('Reston, VA');
+  await expect(header).toContainText('105,000');
+  await expect(header).toContainText('Secret');
+  await expect(header.getByRole('link',{name:'Open role'})).toHaveAttribute('href','https://eihu.fa.us8.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/90001');
+  await expect(header.getByRole('button')).toHaveText(['Skip','I applied']);
+  await expect(dialog.getByRole('button',{name:'Release referral hold'})).toHaveCount(0);
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.screenshot({animations:'disabled',path:path.join(directory,'saic-detail-'+width+'.png')});
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ }
+ for(const remaining of [2,1,0]){
+  await rows.first().click();
+  await dialog.getByRole('button',{name:remaining?'Skip':'I applied',exact:true}).click();
+  await expect(dialog.locator(remaining?'.badge.skipped':'.receipt-status')).toBeVisible();
+  await expect(dialog.locator('.badge.saic_review')).toHaveCount(0);
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(rows).toHaveCount(remaining);
+ }
+ await expect(category).toHaveCount(0);
+ await expect(page.locator('.job-row[data-status=unconfirmed]')).toContainText('Qualified SAIC role');
+}
+
 async function checkReferrals(page){
  const applications=page.getByRole('navigation').getByRole('link',{name:'Applications',exact:true});
  await applications.click();
  await expect(page.locator('.status-stage-label')).toHaveText(['Pipeline','Blocked','Outcomes']);
  const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,background:getComputedStyle(n).backgroundColor})));
- expect(applicationGroups.map(g=>g.status)).toEqual(['unscored','review','networking_hold','networking_saic','needs_input','applied','rejected']);
+ expect(applicationGroups.map(g=>g.status)).toEqual(['unscored','review','networking_hold','saic_review','needs_input','applied','rejected']);
  expect(new Set(applicationGroups.map(g=>g.background)).size).toBeGreaterThanOrEqual(3);
- await page.locator('.status-summary button[data-status=networking_saic]').click();
- await expect(page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first()).toContainText('75/100 fit');
- await expect(page.getByRole('button').filter({hasText:'Below threshold SAIC role'})).toHaveCount(0);
- await page.getByRole('button').filter({hasText:'Qualified SAIC role'}).first().click();
- await page.getByRole('button',{name:'Release referral hold',exact:true}).click();
- await page.getByRole('button',{name:'Close',exact:true}).click();
- await expect(page.locator('.status-summary button[data-status=networking_saic]')).toHaveCount(0);
+ await checkSaicReview(page);
  await page.getByRole('link',{name:'Today',exact:true}).click();
  await applications.click();
  await expect(page.getByRole('button').filter({hasText:'Referral Engineer'}).first()).toContainText('Recorded contact referral');

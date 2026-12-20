@@ -92,7 +92,7 @@
 .batch-row[data-stage="agent_issue"]{--tone:var(--red-ink)}
 .batch-row:is([data-stage="needs_input"],[data-stage="review"]){--tone:var(--amber-ink)}
 .batch-row[data-stage="applied"]{--tone:var(--green-ink)}
-.batch-row:is([data-stage="networking_hold"],[data-stage="networking_saic"]){--tone:var(--purple-ink)}
+.batch-row[data-stage="networking_hold"]{--tone:var(--purple-ink)}
 .batch-row[data-stage="unconfirmed"]{--tone:var(--blue)}
 .batch-icon{flex:none;display:grid;place-items:center;border-radius:9px;width:35px;height:35px;color:var(--tone);background:color-mix(in srgb,currentColor 9%,var(--surface))}
 .batch-row .batch-identity{flex:1;min-width:0;gap:2px}
