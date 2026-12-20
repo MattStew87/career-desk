@@ -24,7 +24,11 @@ persistent lanes and respects pause, provider and application batch controls.
    discards ambiguous matches and guesses. Both steps work without Hunter.
    Job contacts → Find work email uses the same order for one contact while paused.
 
-   Optional [Hunter](hunter.py) runs only after both steps miss. Settings →
+   Optional [Hunter](hunter.py) runs after both steps miss. For a manual
+   lookup, an explicit employer-site refusal (401 or 403) also ends that
+   step. Stop reading that site. Require a completed public search first.
+   Background refusals, timeouts, rate limits and outages skip Hunter.
+   Settings →
    Connections validates the Free plan and stores the key in the encrypted
    vault. Each Finder call shares a name and employer. Only matching valid
    business mailboxes are kept. Inferred addresses are labeled separately.

@@ -116,8 +116,11 @@ async def test_public_search_outage_only_allows_local_reader(contact,monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('status',[429,503])
-async def test_site_error_is_not_a_billable_miss(client,monkeypatch,status):
+@pytest.mark.parametrize('status,mode',[
+    (429,'manual'),(503,'manual'),(403,'background'),(403,'search_down'),
+    (403,'manual'),(401,'manual'),(403,'no_key'),
+])
+async def test_site_restriction_and_transient_errors(client,monkeypatch,status,mode):
     import httpx
     from app import networking
     s=client.app.state.store
@@ -131,13 +134,27 @@ async def test_site_error_is_not_a_billable_miss(client,monkeypatch,status):
     request=httpx.Request('GET','https://delta.test/robots.txt')
     read=AsyncMock(side_effect=httpx.HTTPStatusError('error',request=request,response=httpx.Response(status)))
     monkeypatch.setattr(openenrich,'fetch',read)
-    finder=AsyncMock()
+    finder=AsyncMock(return_value=None)
     monkeypatch.setattr(hunter,'find',finder)
-    await contact_email.check(s,pid,public_checked=True)
+    monkeypatch.setattr(contact_email,'lookup',AsyncMock(return_value=None,side_effect=TimeoutError if mode=='search_down' else None))
+    if mode=='no_key':s.secret('hunter_key',delete=True)
+    if mode=='background':
+        await contact_email.check(s,pid,public_checked=True)
+    else:
+        response=client.post(f'/api/people/{pid}/email')
+        if mode=='manual' and status in (401,403):
+            assert response.is_success
+        else:
+            assert response.is_client_error
+            assert ('employer' if mode=='no_key' else 'Hunter was skipped') in response.text
     read.assert_awaited_once()
     assert read.await_args.args[0]==str(request.url)
-    finder.assert_not_awaited()
-    assert s.one('SELECT state FROM contact_email')['state']=='retry'
+    if mode=='manual' and status in (401,403):
+        finder.assert_awaited_once()
+        assert s.one('SELECT state FROM contact_email')['state']=='hunter_miss'
+    else:
+        finder.assert_not_awaited()
+        assert s.one('SELECT state FROM contact_email')['state']==('not_found' if mode=='no_key' else 'retry')
 
 
 @pytest.mark.asyncio

@@ -56,10 +56,16 @@ def same_site(url,domain):
     return parts.scheme=='https' and parts.netloc in (domain,'www.'+domain)
 
 
+class SiteRestricted(RuntimeError):
+    """The employer explicitly denies access to public readers."""
+
+
 async def site_read(url):
     try:
         response=await fetch(url,accept='text/html,text/plain',max_bytes=750000,allow_url=free_contact_source)
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401,403) and same_site(str(exc.request.url),urlsplit(url).hostname):
+            raise SiteRestricted from exc
         if exc.response.status_code in (404,410):return None
         raise
     return str(response.url),response.text

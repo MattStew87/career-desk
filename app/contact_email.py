@@ -149,8 +149,15 @@ async def check(store,pid,read=None,*,public_checked=False,manual=False):
             if result:
                 save(store,pid,result)
                 return
+        restricted=False
         try:
             result=await openenrich.find(store,person)
+        except openenrich.SiteRestricted:
+            if not manual:
+                if eligible():save(store,pid,None,'retry')
+                return
+            restricted=True
+            result=None
         except (OSError,TimeoutError,RuntimeError,ValueError):
             if eligible():save(store,pid,None,'retry')
             if manual:raise ValueError('OpenEnrich was unavailable. Hunter was skipped.') from None
@@ -168,6 +175,7 @@ async def check(store,pid,read=None,*,public_checked=False,manual=False):
         if not key or error:
             save(store,pid,None,'not_found')
             if error and manual:raise ValueError(error)
+            if restricted:raise ValueError('The employer blocks public lookups. No public email found. Hunter is disconnected.')
             return
         try:
             result=await hunter.find(store,key,person)

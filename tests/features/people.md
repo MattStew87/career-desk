@@ -19,8 +19,10 @@ Install the [local reader](../../tools/README.md#openenrich) first.
 Run `.venv/bin/python -m pytest tests/test_openenrich.py tests/test_hunter.py tests/test_posting_boards_email.py tests/test_networking_api.py tests/test_networking.py tests/test_daily_sessions.py`.
 Use synthetic responses only. Run the actual OpenEnrich reader on local
 fixtures. Confirm a public hit skips both fallbacks and an employer match
-shows the actual source page. A public search outage or failed employer
-request must skip Hunter. Both misses allow the Free account check.
+shows the actual source page. Two misses allow the Free account check.
+An employer 401 or 403 must stop site reads. Only a manual request after
+a completed public miss may continue to that Free check. A public search
+outage, timeout, rate limit or server error must skip Hunter.
 Reject paid, expired, malformed or depleted allowances. Test the 51st
 credit, concurrent reservations for the last credit, stale balances,
 key changes, disconnects and a new billing period.
@@ -96,7 +98,7 @@ conflicting affiliations, unverifiable projects and a missing method.
    switching, edit recovery, source links and next-person behavior. A copy
    or an opened composer must not mark a message sent.
 4. Run the job contact browser suite alongside it. Hunter stays available
-   only for an eligible job contact after both free searches miss. Run the
+   only for eligible job contacts under the [lookup rules](#work-email). Run the
    full UI suite for navigation changes. Never start a live search for a test.
 
 ## Connection checks
