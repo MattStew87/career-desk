@@ -60,3 +60,20 @@ simple answers such as Yes or No skip rewriting and save on one click.
   with valid evidence on mobile. Expect one write and Applied. On desktop use
   Confirmed failed on another role and verify Review. Never treat silence as
   proof of failure.
+
+## SAIC Review
+
+Run the backend suite with `.venv/bin/python -m pytest -q tests/test_saic.py
+tests/test_saic_review.py tests/test_daily_sessions.py`. Run the overview suite
+through `npm run verify:ui`. Use simulated time, Oracle responses and grades.
+
+- Verify both DST boundaries, initial scheduling, one attempt per day, disabled
+  source, paused sessions, partial feeds and interrupted grading. Check the
+  previous successful scan and rows survive a failure.
+- Check a prior rejected requisition, duplicated postings, legacy holds and
+  cross-posts. No ordinary shortlist slot, employer reservation, research,
+  email lookup or application run may result. Check 74 versus 75.
+- At phone and desktop widths inspect the gold category and rows, ordering,
+  posting date, pay, location, clearance, scan time and official link. Skip one
+  and report another. Verify ordinary Skipped and Unconfirmed presentation,
+  duplicate report rejection, receipt reconciliation and empty category removal.

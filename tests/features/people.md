@@ -4,8 +4,7 @@ Run `node tests/networking-browser.mjs` and
 `.venv/bin/python -m pytest tests/test_networking.py tests/test_saved_answers_referrals.py`.
 Open a contact, inspect a draft and verify that changing a contact stage keeps the hold.
 Release explicitly. A new score below the threshold or an essential gap
-can also end a hold. The dedicated referral category requires the configured score and
-does not trigger contact lookup. Never send test outreach.
+can also end a hold. Existing referral policies retain their thresholds. Verify [SAIC Review](applications.md#saic-review) separately. Never send test outreach.
 
 Run `tests/test_networking_api.py` alongside the lookup suite. Confirm the
 exact opening's manager search runs first, the configured school (Example University in the fixture) runs next and
@@ -90,7 +89,7 @@ conflicting affiliations, unverifiable projects and a missing method.
 2. Verify an edited note on a later job with the same profile. A matching
    email reply cancels the reminder. Ignore an automatic reply, an unrelated
    subject and an ambiguous sender. A manual conversation cannot release a
-   job hold. Count actual sends across the Eastern week boundary and over 100.
+   job hold. Verify the same stage, notes and timeline in both tabs. Verify a reply alone leaves Conversations unchanged and a scheduled or completed call counts once. No weekly target should appear.
 3. Build and run `node tests/proactive-browser.mjs` as described in the
    [feature map](README.md). Inspect desktop and mobile screenshots. Check
    tabs, progress, results, list filters, keyboard navigation, rapid profile
@@ -99,3 +98,12 @@ conflicting affiliations, unverifiable projects and a missing method.
 4. Run the job contact browser suite alongside it. Hunter stays available
    only for an eligible job contact after both free searches miss. Run the
    full UI suite for navigation changes. Never start a live search for a test.
+
+## Connection checks
+
+Use `tests/test_networking.py` with temporary profiles and the overview browser
+fixture. Verify that a transient or stale login prompt, partial page, 403, 429,
+CAPTCHA or timeout cannot prompt a reconnect. Two explicit sign-in responses
+must show the affected account. Verify recovery suppresses pending alerts.
+Check that monitoring does not reopen a waiting import, resume a paused batch
+or take control of a manual browser. Keep the controls available in Settings.

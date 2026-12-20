@@ -91,3 +91,33 @@ search. Discovery attempts are capped at three per scheduled search, including
 reconnects. Account status distinguishes denied access, rate limits, explicit
 authentication requests, verification prompts and unavailable sites. Check
 `research_connection.reason` and `research_run.error` for the latest evidence.
+
+The account monitor checks hourly in research mode and after 15 minutes for
+restricted accounts. While a daily batch is paused, it only refreshes status.
+It leaves manual browser windows alone. A sign-in prompt must recur on a second
+account page before People or Telegram asks for a reconnect. Timeouts, stale
+checks, security prompts and rate limits stay separate in Settings.
+
+## SAIC Review
+
+The worker starts [a separate clock](saic_review.py) under its existing process
+lock. The existing enabled careers source controls the scan. On installation it
+schedules the next 09:00 in America/New_York. After downtime one overdue scan can
+run on startup. Each attempt advances the saved clock before network access.
+A failure retains the previous successful timestamp, listings and count. Look at
+the source error and the private failure event before the next morning.
+
+[The Oracle reader](saic.py) verifies complete pagination and requisition details.
+Public job slugs and Oracle requisitions use different numbers. The scan checks
+history across all stages, filters locally, then uses the existing grader without
+a networking assessment. A required current clearance blocks eligibility.
+A clearance that can be obtained later is displayed separately. Cached decisions
+include a hash of the posting and profile. Only qualifying scores of 75 or more
+are published, in one transaction after a final history check.
+
+The application group is computed from the job and fit. Existing referral
+records stay in history. Neither imports nor ordinary sessions may dispatch these
+jobs, research contacts or reserve submissions. Skip retains the job. I applied
+records a manual report, watches for mail and waits in Unconfirmed for evidence.
+If receipt is explicitly disproved, the job goes to Skipped to prevent a retry.
+See [verification](../tests/features/applications.md#saic-review).
