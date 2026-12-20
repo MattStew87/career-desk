@@ -60,6 +60,10 @@ from app.roles import VERSION
 activate(s)
 s.execute("INSERT INTO daily_batch(id,day,state,started,ended,profile_version) VALUES('previous','2025-01-01','finished',?,?,?)",(now()-30,now(),VERSION))
 s.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES('previous',?,1)",(jid,))
+blocked,_=s.upsert_job({'company':'Blocked Example','title':'Engineer','status':'matched'})
+s.update_job(blocked,fit={'decision':'match','score':91,'networking':{'score':88}})
+s.execute("INSERT INTO batch_item(batch_id,job_id,approved,position) VALUES('previous',?,1,1)",(blocked,))
+s.execute("INSERT INTO networking_job(job_id,state,fingerprint,reason,updated_at) VALUES(?,'blocked',?,'No usable evidence',?)",(blocked,n.fingerprint(s.job(blocked)),now()))
 async def decide(purpose,*args,**kwargs):
  assert purpose=='networking_draft'
  return {'message':'Where do you draw the line between offering a suggestion and letting the AI take action? Could we talk about that for 15 minutes next week?', 'evidence_quote':'Leads AI integration work'}
@@ -258,5 +262,18 @@ try{
  await account.locator('summary').click();
  await account.getByRole('button',{name:'Disconnect Hunter'}).click();
  await expect(key).toBeVisible();
+ await page.goto(`http://127.0.0.1:${port}/#today`);
+ await expect(page.getByRole('button',{name:'Next 40'})).toBeDisabled();
+ await page.locator('.batch-row').filter({hasText:'Research blocked'}).click();
+ const detail=page.getByRole('dialog');
+ await expect(detail.getByRole('button',{name:'Find another contact'})).toBeVisible();
+ await expect(detail.getByRole('button',{name:'Apply without networking'})).toBeVisible();
+ const skip=detail.getByRole('button',{name:'Skip',exact:true});
+ await expect(skip).toBeVisible();
+ await expect(detail.getByRole('button',{name:'Resume this application'})).toHaveCount(0);
+ await skip.click();
+ await expect(detail.locator('.badge').first()).toHaveText('Skipped');
+ await page.keyboard.press('Escape');
+ await expect(page.getByRole('button',{name:'Start session'})).toBeEnabled();
  expect(errors).toEqual([]);console.log(JSON.stringify({result:'passed',directory,checks:['job-only contacts','manual referral does not release hold','copy-only draft','explicit job release','paused application state preserved','mobile layout']}));
 }finally{await browser?.close();server.kill('SIGTERM')}

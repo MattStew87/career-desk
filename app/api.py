@@ -531,6 +531,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 raise ValueError('This application was already submitted or is awaiting confirmation; it cannot be stopped here')
             store.update_job(jid,status='skipped');store.execute("UPDATE run SET state='cancelled' WHERE job_id=? AND state='queued'",(jid,))
             store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind IN ('review','browser','resume_review') AND state='open'",(now(),now(),jid))
+            store.execute("UPDATE research_run SET state='cancelled',updated_at=? WHERE job_id=? AND state IN ('queued','waiting')",(now(),jid))
             store.event('stopped' if action=='stop' else 'skipped','Application stopped by you' if action=='stop' else 'Job skipped by you',jid)
         elif action=='archive':
             raise ValueError('Archiving has been retired; historical records are retained')

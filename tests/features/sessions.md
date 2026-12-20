@@ -38,7 +38,10 @@ Check the timestamp on Today and progress counts during active work.
 After processing stops, compare Today and Applications. Every original pick
 outside Networking Hold, Unconfirmed, Applied, Rejected and Skipped must
 keep Next 40 disabled. Contact research with a failed lookup must read
-Research blocked. Test the server lock after midnight, a continuation, a
+Research blocked. In `tests/networking-browser.mjs`, open the blocked role
+from Today. Check for Find another contact, Apply without networking and
+Skip. Resume alone cannot restart a failed search. Skip the last blocker
+and check that Start session unlocks. Test the server lock after midnight, a continuation, a
 stale request and a released hold. Clear the last blocker and start another
 search. Prior unrelated roles and overflow must stay outside the count.
 Show the first two directly. Click an action and confirm the right application

@@ -508,8 +508,10 @@ def test_whole_request_survives_midnight_retries_and_finish(client):
         batch=client.get('/api/state?scope=today').json()['batch']
         assert not batch['can_start'] and batch['blocked']==5
         assert 'Resolve or skip' in client.post('/api/batches/start',json={'id':batch['id']}).text
+    s.execute("INSERT INTO research_run(id,run_key,job_id,state,available_at,created_at,updated_at) VALUES('retry','retry',?,'queued',1,1,1)",(research,))
     for jid in (issue,question,research,ready,flag):
         assert client.post(f'/api/jobs/{jid}/skip').is_success
+    assert s.one("SELECT state FROM research_run WHERE id='retry'")['state']=='cancelled'
     assert dashboard(s)['can_start']
     assert 'batch changed' in client.post('/api/batches/start',json={'id':origin['id']}).text
     start(s)
