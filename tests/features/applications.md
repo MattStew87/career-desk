@@ -16,6 +16,8 @@ An unresolved route stays out of a new daily pool. For an existing approved
 job, verify the preflight stops before filling. Check retained pages and
 changes of host. Unresponsive child frames must share one timeout and leave
 the main form's validation available.
+Verify an HTTP 429 response stops before any form interaction, even when
+the error page contains input fields. It must leave no reusable browser page.
 
 Run `.venv/bin/python -m pytest -q tests/test_repairs.py tests/test_application.py`.
 Use local fixtures with intercepted requests. Never submit a real application.

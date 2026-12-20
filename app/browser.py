@@ -240,8 +240,11 @@ class BrowserRunner:
             p.set_default_timeout(12000)
         context.on('page',popup)
         try:
-            await page.goto(url,wait_until='domcontentloaded',timeout=45000)
+            response=await page.goto(url,wait_until='domcontentloaded',timeout=45000)
             _check_form_host(page.url)
+            if response is not None and response.status==429:
+                from .discovery import PostingReviewRequired
+                raise PostingReviewRequired('The employer site returned a rate limit (HTTP 429). No application was sent. Try again later.')
         except Exception:
             await context.close();self.sessions.pop(job_id,None)
             if scope and scope.auth_blocked:
