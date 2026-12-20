@@ -337,8 +337,14 @@ def _key(value):
 # Match the entire role, including seniority and specializations. A shorter
 # title appearing inside a longer one is not independent evidence.
 _BODY_ROLE=re.compile(
-    r'\b(?:interest in|apply(?:ing)? (?:to|for)|application for) (?:our |the )?'
-    r'([^.!?;:]{1,200}?) (?:position|role|opening)\b(?: (?:at|with) ([^.!?;:]{1,100}))?',re.I)
+    r'\b(?:(?:interest in|apply(?:ing)? for|application for) (?:our |the )?|apply(?:ing)? to (?:our|the) )'
+    r'((?:(?!\bapplication for\b)[^.!?;:]){1,200}?) '
+    r'(?:(?:position|role|opening)\b(?: (?:at|with) ([^.!?;:]{1,100}))?|at ([^.!?;:]{1,100}))',re.I)
+_NEGATIVE_REPLY=re.compile(
+    r"\b(?:unfortunately|regret to|rejected|declined|no longer (?:considering|under consideration)|"
+    r"(?:not|won['’]t|unable to|cannot|can['’]t) (?:be |been |being )?(?:move|moving|proceed|proceeding|selected|continue|continuing|progress|progressing)|"
+    r"(?:move|moved|moving) (?:ahead|forward) with (?:another|other|different)|"
+    r"(?:pursue|pursued|pursuing|select|selected|selecting|chosen?) (?:an?|another|other|different) (?:applicant|candidate|individual|person)s?)\b",re.I)
 
 
 def match_receipt(store,msg):
@@ -347,8 +353,7 @@ def match_receipt(store,msg):
         return None,None
     subject=_key(msg['subject'])
     body=' '.join(msg['body'][:6000].split())
-    if re.search(r'\b(?:unfortunately|regret to|not (?:be )?(?:moving|move|proceed|selected)|'
-                 r'(?:decided |chosen )?(?:to )?(?:pursue|move forward with) other|rejected|declined)\b',body,re.I):
+    if _NEGATIVE_REPLY.search(body):
         return None,None
 
     direct=re.fullmatch(r'(?:we ve |we have |we )?received your application for (.+) at (.+)',subject)
@@ -366,7 +371,7 @@ def match_receipt(store,msg):
         company=branded[1] or branded[2]
         title=None
 
-    roles={(_key(t),_key(c)) for t,c in _BODY_ROLE.findall(body)}
+    roles={(_key(t),_key(company1 or company2)) for t,company1,company2 in _BODY_ROLE.findall(body)}
     method='exact_company_and_title' if title else ('recent_company_and_title' if roles else 'unique_recent_company_submission')
     if len(roles)>1:return None,method
     if roles:
