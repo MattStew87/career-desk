@@ -673,6 +673,17 @@ def test_manual_degree_question_uses_posting_and_real_dropdown_choices(client,mo
     assert not s.job(jid)['answers']
     assert client.post(base+'record-answer',json={'question':choices,'answer':'YES'}).is_success
     assert draft(question)['recorded']
+    assert draft(question+'*\n\n'+question+'*')['previous']=='YES'
+    assert draft(question+'\nOptions\nYes\nNo')['answer']=='Yes'
+    assert list(s.job(jid)['answers'])==[question]
+    # Before the parser, a duplicate label became part of the stored key.
+    from app.store import dump
+    legacy={pasted.rstrip('*'):s.job(jid)['answers'][question]}
+    s.execute('UPDATE job SET answers=? WHERE id=?',(dump(legacy),jid))
+    assert draft(question)['previous']=='YES'
+    edit={'question':pasted,'answer':'No','previous':'stale'}
+    assert not client.post(base+'record-answer',json=edit).is_success
+    assert client.post(base+'record-answer',json=dict(edit,previous='YES')).is_success
     assert list(s.job(jid)['answers'])==[question]
     assert not s.one("SELECT 1 FROM run WHERE kind='apply'")
     assert s.get('preferences')['paused']
