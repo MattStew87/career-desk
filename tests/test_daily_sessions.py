@@ -641,3 +641,38 @@ def test_contact_action_never_grants_approval(client,guard):
         client.post(f'/api/jobs/{jid}/networking/{action}',json={'expected_state':'blocked'})
     assert dashboard(s)['state']=='finished' and s.get('preferences')['paused']
     assert not s.claim(('apply',))
+
+
+def test_manual_degree_question_uses_posting_and_real_dropdown_choices(client,monkeypatch):
+    s=client.app.state.store
+    setup(s)
+    description="Required: bachelor's degree. Preferred: cloud certification."
+    jid,_=s.upsert_job(dict(posting(5),status='needs_you',description=description))
+    base=f'/api/jobs/{jid}/'
+    question='Have you completed the education required for full-time employment, including coursework for certifications (like the CPA exam)?'
+    evidence={'source':'resume:1','text':'Bachelor of Science in Computer Science, completed 2023'}
+    monkeypatch.setattr('app.knowledge.search',lambda *args,**kwargs:{'evidence':[evidence]})
+    model=AsyncMock(return_value={'answerable':True,'answer':'Yes','sources':['resume:1'],'missing_detail':''})
+    monkeypatch.setattr(client.app.state.ai,'decide',model)
+
+    def draft(text):
+        return client.post(base+'draft-answer',json={'question':text}).json()
+    pasted=f'{question}*\n\nOptions\n\n{question}*'
+    assert draft(pasted)['answer']=='Yes'
+    payload=model.await_args.args[2]
+    assert payload['question']==question
+    assert payload['job_context']['description']==description
+    assert payload['job_context']['options']==[]
+    choices=f'{pasted}\nSelect One\nYES\nNO'
+    assert draft(choices)['answer']=='YES'
+    assert model.await_args.args[2]['job_context']['options']==['YES','NO']
+    assert not draft(question+'\nOptions:\nEnrolled\nGraduated')['answer']
+    model.return_value={'answerable':False,'answer':'','sources':[],'missing_detail':'Have you completed the required accounting credits?'}
+    missing=draft('Have you completed all accounting credits for CPA eligibility?')
+    assert not missing['answer'] and 'accounting credits' in missing['source']
+    assert not s.job(jid)['answers']
+    assert client.post(base+'record-answer',json={'question':choices,'answer':'YES'}).is_success
+    assert draft(question)['recorded']
+    assert list(s.job(jid)['answers'])==[question]
+    assert not s.one("SELECT 1 FROM run WHERE kind='apply'")
+    assert s.get('preferences')['paused']
