@@ -304,10 +304,12 @@ async def scan(store):
     profile=store.get('profile',{})
     daily=store.get('daily_sessions')
     from .roles import plausible
+    from .saic_review import dedicated
     sources=iter(store.rows('SELECT * FROM source WHERE enabled=1 ORDER BY last_checked ASC'))
     async def scan_next():
         nonlocal count
         for source in sources:
+            if dedicated(source):continue
             if store.get('preferences',{}).get('paused',True): break
             try:
                 if source['kind']=='generated':

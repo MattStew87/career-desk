@@ -89,6 +89,8 @@ class Store:
     def connect(self, immediate: bool = False):
         con = sqlite3.connect(self.path, timeout=20)
         con.row_factory = sqlite3.Row
+        from .saic_review import identity
+        con.create_function('saic_job',5,identity,deterministic=True)
         con.execute("PRAGMA foreign_keys=ON")
         con.execute("PRAGMA journal_mode=WAL")
         try:
@@ -185,6 +187,9 @@ class Store:
     def enqueue(self, kind: str, job_id=None, payload=None, *, delay=0, priority=None):
         with self.connect(True) as c:
             from .sessions import enabled, member
+            if job_id and kind in ('apply','network_score','evaluate','posting_check','questions'):
+                from .saic_review import protected
+                if protected(c,job_id):return None
             if kind=='apply' and enabled(c) and not member(c,job_id):
                 return None
             old = c.execute("SELECT id FROM run WHERE kind=? AND job_id IS ? AND payload=? AND state IN ('queued','running')", (kind, job_id, dump(payload or {}))).fetchone()
@@ -204,6 +209,8 @@ class Store:
             scope=' AND kind IN ('+','.join('?' for _ in kinds)+')' if kinds else ''
             from .sessions import claim_filter
             scope+=claim_filter(c)
+            from .saic_review import SQL
+            scope+=f" AND (r.job_id IS NULL OR r.kind='mail' OR NOT EXISTS(SELECT 1 FROM job j WHERE j.id=r.job_id AND {SQL}))"
             cooling=c.execute("SELECT value FROM setting WHERE key='provider_cooldown'").fetchone()
             if cooling and json.loads(cooling['value']).get('until',0)>now():
                 scope+=" AND kind NOT IN ('apply','evaluate','network_score','answer','questions')"
@@ -234,6 +241,9 @@ class Store:
         return r
 
     def upsert_job(self, values: dict) -> tuple[str, bool]:
+        from .saic_review import belongs
+        if values.get('status')=='discovered' and belongs(values):
+            return None,False
         key = values.get('external_key') or values.get('url') or f"manual:{uid()}"
         with self.connect(True) as c:
             found = c.execute("SELECT id,status FROM job WHERE external_key=? OR (url<>'' AND url=?)", (key, values.get('url', ''))).fetchone()

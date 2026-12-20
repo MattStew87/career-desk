@@ -5,12 +5,13 @@ from zoneinfo import ZoneInfo
 
 from ..store import now, uid, dump
 from .. import compensation, roles
+from ..saic_review import SQL as SAIC,protected
 
 TZ = ZoneInfo("America/New_York")
 SIZE = 40
 OPEN = "SELECT * FROM daily_batch WHERE state!='finished'"
-MEMBERS = "SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id WHERE b.state='applying' AND i.approved=1"
-POOL = "SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id WHERE b.state='searching'"
+MEMBERS = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='applying' AND i.approved=1 AND NOT {SAIC}"
+POOL = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='searching' AND NOT {SAIC}"
 
 
 def enabled(c):
@@ -22,6 +23,7 @@ def member(c, jid):
 
 
 def authorize(c, jid):
+    if protected(c,jid):raise ValueError('SAIC uses manual applications only.')
     if enabled(c):
         prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
         if not member(c,jid) or not prefs or json.loads(prefs[0]).get('paused',True):
@@ -193,6 +195,7 @@ def action(store, name, body):
                 _approve_review(c,body,bid,stamp)
             else:
                 jid=body.get('job_id')
+                if protected(c,jid):raise ValueError('SAIC uses manual applications only.')
                 previous=c.execute("""SELECT j.status FROM batch_item i JOIN job j ON i.job_id=j.id
                     WHERE i.approved=1 AND j.id=? AND j.archived=0 AND j.submission_state='none'""",(jid,)).fetchone()
                 if not previous or previous['status'] not in ('matched','queued'):
@@ -224,7 +227,7 @@ def action(store, name, body):
             selected=c.execute(f"""SELECT j.id,j.status,j.fit,j.salary_min,j.salary_max,j.currency,j.salary_period
                 FROM batch_item i JOIN job j ON j.id=i.job_id
                 WHERE i.batch_id=? AND j.id IN ({','.join('?' for _ in ids)})
-                AND i.position IS NOT NULL AND j.archived=1
+                AND i.position IS NOT NULL AND j.archived=1 AND NOT {SAIC}
                 AND j.status IN ('review','matched') AND j.submission_state='none'""",(batch['id'],*ids)).fetchall()
             if len(selected)!=len(ids):
                 raise ValueError('A selected role is no longer available')
@@ -251,7 +254,7 @@ def action(store, name, body):
     return {'ok':True}
 
 
-def report(store,jid,body):
+def report(store,jid,body,*,stage='agent_issue'):
     """Record an external submission without clicking or retrying anything."""
     from ..workflow import GROUP_SQL
     evidence=str(body.get('evidence') or '').strip()
@@ -264,9 +267,12 @@ def report(store,jid,body):
         job=c.execute(f"""SELECT j.*, {GROUP_SQL} stage FROM job j WHERE j.id=? AND archived=0
             AND submission_state='none' AND NOT EXISTS(SELECT 1 FROM run WHERE job_id=j.id
             AND kind='apply' AND state='running')""",(jid,)).fetchone()
-        if not job or job['stage']!='agent_issue':
+        if not job or job['stage']!=stage:
             raise ValueError('This issue changed or an application is running. Refresh before continuing.')
         stamp=now()
+        if stage=='saic_review':
+            c.execute("""UPDATE task SET state='done',updated_at=?,resolved_at=? WHERE job_id=?
+                AND kind IN ('networking','review','resume_review') AND state='open'""",(stamp,stamp,jid))
         c.execute("UPDATE run SET state='cancelled',updated_at=? WHERE state='queued' AND job_id=?",(stamp,jid))
         c.execute("UPDATE task SET state='done',updated_at=?,resolved_at=? WHERE job_id=? AND kind IN ('browser','worker') AND state='open'",(stamp,stamp,jid))
         c.execute("UPDATE job SET status=?,submission_state=?,applied_at=?,updated_at=? WHERE id=?",

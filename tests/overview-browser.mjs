@@ -75,10 +75,35 @@ try{
  await checkReferrals(page);
  await checkAnswers(page);
  await checkCorrespondence(page);
+ await checkAccountWarnings(page);
  if(audit)await auditNavigation(page);
  expect(errors).toEqual([]);
  console.log('Dashboard checks passed. Artifacts: '+directory);
 }catch(e){console.error(output);throw e}finally{await browser?.close();server.kill('SIGTERM')}
+
+async function checkAccountWarnings(page){
+ let state='sign_in_needed',age=0;
+ await page.route('**/api/state?*',async route=>{
+  const response=await route.fetch();
+  const json=await response.json();
+  json.networking={...json.networking,browser_mode:'research',connections:[
+   {site:'linkedin',state:'connected',last_checked:Date.now()/1000},
+   {site:'indeed',state,last_checked:Date.now()/1000-age}
+  ]};
+  await route.fulfill({status:200,json});
+ });
+ await page.evaluate(()=>{location.hash='people'});
+ await page.reload();
+ const warning=page.getByRole('region',{name:'Research account access'});
+ await expect(warning).toContainText('Indeed · sign in needed');
+ for(const [next,seconds] of [['sign_in_needed',4100],['verification_needed',0],['connected',0]]){
+  state=next;age=seconds;
+  await page.reload();
+  await expect(page.getByLabel('Conversation filter')).toBeVisible();
+  await expect(warning).toHaveCount(0);
+ }
+ await page.unroute('**/api/state?*');
+}
 
 async function checkToday(page){
  await expect(page.getByRole('heading',{name:'Your search at a glance'})).toBeVisible();
@@ -150,7 +175,7 @@ async function checkReferrals(page){
  await applications.click();
  await expect(page.locator('.status-stage-label')).toHaveText(['Pipeline','Blocked','Outcomes']);
  const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,background:getComputedStyle(n).backgroundColor})));
- expect(applicationGroups.map(g=>g.status)).toEqual(['unscored','review','networking_hold','saic_review','needs_input','applied','rejected']);
+ expect(applicationGroups.map(g=>g.status)).toEqual(['unscored','review','networking_hold','saic_review','needs_input','applied','rejected','skipped']);
  expect(new Set(applicationGroups.map(g=>g.background)).size).toBeGreaterThanOrEqual(3);
  await checkSaicReview(page);
  await page.getByRole('link',{name:'Today',exact:true}).click();

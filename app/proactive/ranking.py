@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass
 
 from ..company_policy import company_key, excluded
+from ..saic_review import belongs
 from ..roles import ML_TITLE, MODEL_DUTY, WORKFLOW
 
 APPLIED = re.compile(
@@ -80,7 +81,7 @@ class Targets:
         role = person['role']
         company = person['company']
         key = company_key(company)
-        if (not key or excluded(self.profile,person) or IRRELEVANT.search(role)
+        if (not key or belongs(person) or excluded(self.profile,person) or IRRELEVANT.search(role)
                 or ML_TITLE.search(role) or MODEL_DUTY.search(text[:1000])):
             return None
         priority = key in self.companies

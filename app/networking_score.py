@@ -15,7 +15,8 @@ def normalize(value,fit):
 
 async def backfill(store,ai,job_id):
     job=store.job(job_id)
-    from . import networking
+    from . import networking,saic_review
+    if job and saic_review.belongs(job):return
     if networking.referral_label(store,job):
         networking.ensure_referral(store,job);return
     if not job or job['archived'] or job['submission_state']!='none':return

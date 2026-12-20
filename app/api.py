@@ -211,7 +211,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             batch=None
             if store.get('daily_sessions'):
                 batch=dashboard(store) if scope in ('today','full') else store.one('SELECT id,state FROM daily_batch ORDER BY started DESC LIMIT 1') or {'state':'idle'}
-            return {'batch':batch,
+            return {'batch':batch,'saic_last_success':store.get('saic_last_success'),
                 'profile':profile,'preferences':preferences.model_dump(),
                 'networking':networking.snapshot(store),
                 'application_drain':{k:v for k,v in store.get('application_drain',{}).items() if k!='job_ids'},
@@ -305,6 +305,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if view not in ('full','summary','choices'):raise ValueError('Unknown job list view')
         if view=='choices':return store.rows('SELECT id,company,title FROM job WHERE archived=? ORDER BY company,title,id',(int(archived),))
         fields='j.*' if view=='full' else "j.id,j.company,j.title,j.status,j.location,j.salary_min,j.salary_max,j.currency,j.salary_period,j.created_at,j.applied_at,j.source,j.archived,j.submission_state,json_extract(j.fit,'$.score') fit_score,json_extract(j.fit,'$.networking.score') networking_score"
+        if group=='saic_review' and view=='summary':
+            fields+=',j.url,j.posted_at,j.description'
         select=f"SELECT {fields},(SELECT reason FROM networking_job n WHERE n.job_id=j.id) networking_reason,{workflow.GROUP_SQL} workflow_group,(SELECT coalesce(nullif(json_extract(t.details,'$.question'),''),t.body) FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind IN ({workflow.BLOCKING_KINDS}) ORDER BY t.priority,t.updated_at DESC LIMIT 1) blocker"
         params=[int(archived)]
         where=" WHERE j.archived=?"
@@ -317,7 +319,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             if group not in workflow.GROUPS: raise ValueError('Unknown application group')
             if group=='applied':
                 where+=" AND j.status IN ('applied','interview','assessment','offer')"
-            elif group in ('skipped','rejected','withdrawn'):
+            elif group=='skipped':
+                where+=f" AND ({workflow.GROUP_SQL})='skipped'"
+            elif group in ('rejected','withdrawn'):
                 where+=' AND j.status=?';params.append(group)
             else:
                 # Narrow candidates before the full workflow checks. Queued jobs
@@ -325,7 +329,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 if group=='review':where+=" AND j.status='review'"
                 elif group=='ready':where+=" AND j.status='matched'"
                 elif group=='applying':where+=" AND j.status IN ('applying','queued')"
-                elif group in ('networking_hold','networking_saic','finding_contacts'):
+                elif group in ('networking_hold','finding_contacts'):
                     where+=" AND j.id IN (SELECT job_id FROM networking_job)"
                 elif group=='needs_input':
                     where+=" AND j.id IN (SELECT job_id FROM task WHERE state='open' AND kind IN ('browser','resume_review'))"
@@ -334,7 +338,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 elif group=='scoring':where+=" AND j.id IN (SELECT job_id FROM run WHERE kind='evaluate' AND state IN ('queued','running'))"
                 where+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
         order="coalesce(applied_at,created_at) DESC,created_at DESC,id"
-        if sort=='score': order="CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,"+order
+        if group=='saic_review':
+            order="json_extract(fit,'$.score') DESC,julianday(posted_at) DESC,"+order
+        elif sort=='score': order="CASE WHEN json_type(fit,'$.score') IN ('integer','real') THEN json_extract(fit,'$.score') END DESC,"+order
         total=None
         source=" FROM job j"
         if paged:
@@ -352,6 +358,10 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 reviews=sessions.review_rows(c,[row['id'] for row in rows])
         evaluations=workflow.evaluations(store)
         for row in rows:
+            if row['workflow_group']=='saic_review' and 'description' in row:
+                from .saic_review import clearance
+                row['clearance']=clearance(row['description'])
+                if view=='summary':row.pop('description')
             if row['id'] in reviews:
                 review=reviews[row['id']]
                 row['review_version']=review['updated_at']
@@ -370,6 +380,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if values['url']: values['external_key']=discovery.job_key(values['url'])
         if values['status'] in ('applied','interview','assessment','offer','rejected'):
             values['applied_at']=values['applied_at'] or now();values['submission_state']='manual'
+        from .saic_review import belongs
+        if belongs(values) and not values.get('applied_at'):
+            raise ValueError('SAIC jobs are graded from the official board in SAIC Review.')
         jid,new=store.upsert_job(values)
         if not new and values.get('submission_state')=='manual' and store.job(jid)['submission_state']=='none':
             # Recording an application already sent must stop a discovered copy.
@@ -429,6 +442,10 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             elif job['can_continue'] and job['status']=='review':
                 with store.snapshot_connection() as db:
                     job['can_continue']=jid in sessions.review_rows(db,[jid])
+        from .saic_review import belongs,clearance
+        if belongs(job):
+            job['clearance']=clearance(job['description'])
+            job['can_continue']=False
         job['recovery']=recovery.summary(store,jid)
         job['progress']=recovery.progress(store,job)
         job['review_blockers']=matching.review_blockers(job['fit'],Profile(**store.get('profile',{})).model_dump(),Preferences(**store.get('preferences',{})),job) if job['status']=='review' else []
@@ -467,6 +484,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
     @app.put('/api/jobs/{jid}')
     async def edit_job(jid:str,body:dict):
         old=require_job(jid);values=clean_job(body)
+        from .saic_review import belongs
+        if belongs(old) and not belongs(values):
+            raise ValueError('Keep the original SAIC employer and posting.')
         if old['status']=='applying': raise ValueError('Pause this application before editing it')
         if values['status'] in ('applied','interview','assessment','offer','rejected'):
             values['applied_at']=values['applied_at'] or old['applied_at'] or now()
@@ -478,6 +498,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
     @app.post('/api/jobs/{jid}/{action}')
     async def job_action(jid:str,action:str,body:dict={}):
         job=require_job(jid)
+        from .saic_review import belongs
+        if action=='saic_applied':
+            return sessions.report(store,jid,{'outcome':'pending'},stage='saic_review')
+        if belongs(job) and action in ('approve','resume','evaluate','reported'):
+            raise ValueError('SAIC uses manual applications only.')
         if store.get('daily_sessions'):
             if action in ('draft-answer','record-answer'):
                 return await manual.handle(store,ai,job,action,body)
@@ -522,7 +547,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             if len(evidence)<10: raise ValueError('Describe the independent confirmation before changing the submission outcome')
             outcome=body.get('outcome')
             if outcome=='received': store.update_job(jid,status='applied',submission_state='confirmed_manual',applied_at=job['applied_at'] or now())
-            elif outcome=='not_received': store.update_job(jid,status='review',submission_state='none')
+            elif outcome=='not_received': store.update_job(jid,status='skipped' if belongs(job) else 'review',submission_state='none')
             else: raise ValueError('Confirm whether the application was received')
             store.event('reconciled','User confirmed application '+('received' if outcome=='received' else 'not received'),jid,{'evidence':evidence[:4000]})
             store.execute("UPDATE task SET state='done',resolved_at=? WHERE job_id=? AND kind='submission_uncertain' AND state='open'",(now(),jid))

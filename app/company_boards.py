@@ -60,9 +60,11 @@ def record(store,company,state,attempted=(),sources=(),reason='',*,connection=No
 
 def schedule(store):
     if paused(store):return
+    from .saic_review import identity
     checked=store.get('company_board_checks',{})
     for row in names(store):
         name=row['name'].strip()
+        if identity(name):continue
         prior=checked.get(name.casefold(),{})
         if prior.get('state')=='not_found' and 'hiring_links' in prior:
             if set(hiring_links(store,name))-set(prior['hiring_links']):
@@ -77,7 +79,8 @@ def schedule(store):
 
 async def discover(store,company,*,maintenance=False):
     """maintenance is an explicit one-off source-only audit, never set by the worker."""
-    if not maintenance and paused(store):return
+    from .saic_review import identity
+    if identity(company) or (not maintenance and paused(store)):return
     prior=store.get('company_board_checks',{}).get(company.casefold(),{})
     if not maintenance and prior.get('state')=='not_found' and 'hiring_links' in prior:
         hints=set(hiring_links(store,company))-set(prior['hiring_links'])

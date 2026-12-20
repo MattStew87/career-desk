@@ -59,6 +59,8 @@ class Worker:
         self.runner=asyncio.create_task(self.loop(('apply',)))
         self.background=asyncio.create_task(self.loop(('scan','import','posting_check','company_board','contact_email')))
         self.extra_workers=[asyncio.create_task(self.loop(kinds)) for kinds in [('apply',),('mail',),('answer','questions'),*[('evaluate','network_score')]*3]]
+        from .saic_review import clock
+        self.extra_workers.append(asyncio.create_task(clock(self.store,self.ai)))
         self.scheduler=asyncio.create_task(self.schedule())
 
     async def schedule(self):

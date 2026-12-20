@@ -73,6 +73,8 @@ def _check(store,job_id,con,reserve,slots):
     stamp=now();start,end=day_window(stamp)
     job=con.execute('SELECT * FROM job WHERE id=?',(job_id,)).fetchone()
     if not job:return {'allowed':False,'reason':'Application no longer exists.','until':None}
+    from .saic_review import belongs
+    if belongs(dict(job)):return {'allowed':False,'reason':'SAIC applications are manual only.','until':None}
     profile=con.execute("SELECT value FROM setting WHERE key='profile'").fetchone()
     if excluded(json.loads(profile[0]) if profile else {},dict(job)):return {'allowed':False,'reason':'This employer is excluded from the job bot.','until':None}
     from .networking import referral_label,referral_score_ready

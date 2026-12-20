@@ -246,18 +246,13 @@ def test_repeat_click_and_stale_approval_rejected(store):
     assert dashboard(store)['state']=='searching'
 
 
-def test_saic_hold_blocks_application_without_lookup(store,monkeypatch):
+def test_saic_cannot_take_a_shortlist_place(store):
     setup(store)
-    store.set('employer_referrals',{'saic':'Sample referral'})
-    store.set('employer_referral_min_scores',{'saic':75})
     start(store)
     jid=candidate(store,1,score=75)
     store.update_job(jid,company='SAIC')
     tick(store)
-    approve(store,[jid])
-    monkeypatch.setattr('app.sessions.engine.readiness',lambda _:[])
-    tick(store)
-    assert dashboard(store)['items'][0]['stage']=='networking_saic'
+    assert not dashboard(store)['items']
     assert not store.claim(('apply',))
     assert not store.one('SELECT 1 FROM research_run WHERE job_id=?',(jid,))
 
@@ -274,9 +269,9 @@ def test_finished_batch_requires_explicit_hold_release_before_resume(client,monk
     body={'id':dashboard(s)['id'],'job_id':jid}
     sessions.action(s,'finish',body)
     if referral:
-        s.update_job(jid,company='SAIC')
-        s.set('employer_referrals',{'saic':'Sample referral'})
-        s.set('employer_referral_min_scores',{'saic':75})
+        s.update_job(jid,company='Sample Employer')
+        s.set('employer_referrals',{'sample employer':'Sample referral'})
+        s.set('employer_referral_min_scores',{'sample employer':75})
         networking.ensure(s,jid)
     else:
         s.set('networking_installed',True)

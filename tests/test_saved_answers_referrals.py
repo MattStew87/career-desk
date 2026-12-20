@@ -34,9 +34,9 @@ def test_equal_short_answers_and_conflicting_answers_stay_separate(store):
     assert answers.consolidate(store)==0
 
 
-@pytest.mark.parametrize('company',['SAIC','Science Applications International Corporation'])
+@pytest.mark.parametrize('company',['Example','Example Corp.'])
 def test_referral_always_holds_without_research_even_when_feature_disabled(store,company):
-    store.set('employer_referrals',{'saic':'Existing contact referral'})
+    store.set('employer_referrals',{'example':'Existing contact referral'})
     store.set('networking_installed',False)
     jid,_=store.upsert_job({'company':company,'title':'Engineer'})
     assert store.one('SELECT state FROM networking_job')['state']=='held'
@@ -53,8 +53,8 @@ def test_referral_always_holds_without_research_even_when_feature_disabled(store
 
 @pytest.mark.asyncio
 async def test_referral_skips_scoring_and_does_not_auto_release(store):
-    store.set('employer_referrals',{'saic':'Existing contact referral'})
-    jid,_=store.upsert_job({'company':'SAIC','status':'matched','fit':json.dumps({'decision':'match','networking':{'score':1}})})
+    store.set('employer_referrals',{'example':'Existing contact referral'})
+    jid,_=store.upsert_job({'company':'Example','status':'matched','fit':json.dumps({'decision':'match','networking':{'score':1}})})
     ai=type('AI',(),{'decide':AsyncMock()})()
     await networking_score.backfill(store,ai,jid)
     ai.decide.assert_not_called()
@@ -64,8 +64,8 @@ async def test_referral_skips_scoring_and_does_not_auto_release(store):
 
 
 def test_original_rejected_application_never_reopened(store):
-    store.set('employer_referrals',{'saic':'Existing contact referral'})
-    jid,_=store.upsert_job({'company':'SAIC','status':'rejected','submission_state':'manual'})
+    store.set('employer_referrals',{'example':'Existing contact referral'})
+    jid,_=store.upsert_job({'company':'Example','status':'rejected','submission_state':'manual'})
     assert not n.ensure(store,jid)
     assert not store.rows('SELECT * FROM networking_job')
     with pytest.raises(ValueError):n.release(store,jid)
@@ -73,9 +73,9 @@ def test_original_rejected_application_never_reopened(store):
 
 def test_referral_gate_blocks_direct_submission_reservation(store):
     from app import company_policy
-    store.set('employer_referrals',{'saic':'Existing contact referral'})
+    store.set('employer_referrals',{'example':'Existing contact referral'})
     store.set('preferences',{'daily_volume_uncapped':True})
-    jid,_=store.upsert_job({'company':'SAIC','status':'matched','fit':json.dumps({'decision':'match'})})
+    jid,_=store.upsert_job({'company':'Example','status':'matched','fit':json.dumps({'decision':'match'})})
     assert not company_policy.check(store,jid,reserve=True)['allowed']
     assert not store.rows('SELECT * FROM company_slot')
     n.release(store,jid)
@@ -83,14 +83,14 @@ def test_referral_gate_blocks_direct_submission_reservation(store):
 
 
 @pytest.mark.parametrize('minimum',[75,80])
-@pytest.mark.parametrize('offset,group',[(None,'unscored'),(-1,'review'),(0,'networking_saic'),(1,'networking_saic')])
-def test_saic_fit_threshold_and_category(store,minimum,offset,group):
+@pytest.mark.parametrize('offset,group',[(None,'unscored'),(-1,'review'),(0,'networking_hold'),(1,'networking_hold')])
+def test_example_fit_threshold_and_category(store,minimum,offset,group):
     score=None if offset is None else minimum+offset
     from app import workflow,company_policy
-    store.set('employer_referrals',{'saic':'Existing contact referral'})
-    store.set('employer_referral_min_scores',{'saic':minimum})
+    store.set('employer_referrals',{'example':'Existing contact referral'})
+    store.set('employer_referral_min_scores',{'example':minimum})
     fit={'decision':'review',**({'score':score} if score is not None else {})}
-    jid,_=store.upsert_job({'company':'SAIC','status':'review' if score is not None else 'saved','fit':json.dumps(fit)})
+    jid,_=store.upsert_job({'company':'Example','status':'review' if score is not None else 'saved','fit':json.dumps(fit)})
     assert store.one(f'SELECT {workflow.GROUP_SQL} g FROM job j WHERE j.id=?',(jid,))['g']==group
     assert not store.rows('SELECT * FROM research_run')
     assert not company_policy.check(store,jid,reserve=True)['allowed']
@@ -103,25 +103,25 @@ def test_saic_fit_threshold_and_category(store,minimum,offset,group):
         assert not store.rows("SELECT * FROM run WHERE kind='apply'") # review still needs approval
 
 
-def test_unscored_saic_cannot_reuse_old_release(store):
-    store.set('employer_referrals',{'saic':'Existing contact referral'})
-    jid,_=store.upsert_job({'company':'SAIC','status':'matched','fit':json.dumps({'decision':'match'})})
+def test_unscored_example_cannot_reuse_old_release(store):
+    store.set('employer_referrals',{'example':'Existing contact referral'})
+    jid,_=store.upsert_job({'company':'Example','status':'matched','fit':json.dumps({'decision':'match'})})
     n.release(store,jid)
-    store.set('employer_referral_min_scores',{'saic':80})
+    store.set('employer_referral_min_scores',{'example':80})
     assert not n.ensure(store,jid)
     assert store.one('SELECT state FROM networking_job')['state']=='awaiting_score'
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('score,status,group',[(79,'skipped','skipped'),(80,'matched','networking_saic')])
-async def test_grading_routes_saic_by_fit_score(store,score,status,group):
+@pytest.mark.parametrize('score,status,group',[(79,'skipped','skipped'),(80,'matched','networking_hold')])
+async def test_grading_routes_example_by_fit_score(store,score,status,group):
     from app import matching,workflow
     from app.profile import Profile
     from types import SimpleNamespace
     store.set('profile',Profile().model_dump())
-    store.set('employer_referrals',{'saic':'Existing contact referral'})
-    store.set('employer_referral_min_scores',{'saic':80})
-    jid,_=store.upsert_job({'company':'SAIC','title':'Backend Engineer','status':'saved'})
+    store.set('employer_referrals',{'example':'Existing contact referral'})
+    store.set('employer_referral_min_scores',{'example':80})
+    jid,_=store.upsert_job({'company':'Example','title':'Backend Engineer','status':'saved'})
     result={'score':score,'decision':'match','summary':'Backend fit','reasons':[],'concerns':[],'remote':'yes','eligible_location':'yes','full_time':'yes','hours':'9–5 Eastern','hours_compatible':'yes','on_call':'None','travel':'None','seniority':'Engineer','benefits':'Health coverage','salary_min':None,'salary_max':None,'currency':'USD','salary_period':'year','evidence':[],'missing_facts':[]}
     await matching.evaluate(store,SimpleNamespace(decide=AsyncMock(return_value=result)),jid)
     assert store.job(jid)['status']==status

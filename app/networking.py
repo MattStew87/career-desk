@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel,Field
 from .store import uid,now,dump
 from .net import canonical_url
+from . import saic_review
 
 class NetworkingSettings(BaseModel):
     alumni_school: str=Field('',max_length=120)
@@ -56,15 +57,13 @@ def fingerprint(job):
     return hashlib.sha256(dump([job['company'].casefold(),job['title'].casefold()]).encode()).hexdigest()[:24]
 
 def eligible(job):
-    return bool(job and not job['archived'] and job['submission_state']=='none' and job['status'] in ('matched','queued','applying','needs_you') and (job['fit'].get('decision')=='match' or job['fit'].get('manual_approved')))
+    return bool(job and not saic_review.belongs(job) and not job['archived'] and job['submission_state']=='none' and job['status'] in ('matched','queued','applying','needs_you') and (job['fit'].get('decision')=='match' or job['fit'].get('manual_approved')))
 
 def referral_key(job):
     if not job:return ''
     from .company_policy import company_key
     key=company_key(job['company'])
-    if key=='science applications international':key='saic'
-    from .saic import job_number
-    if any(job_number(job.get(k,'')) for k in ('url','apply_url')):key='saic'
+    if saic_review.belongs(job):key='saic'
     return key
 
 def referral_label(store,job):
@@ -80,6 +79,7 @@ def referral_score_ready(store,job):
 
 
 def ensure_referral(store,job):
+    if saic_review.belongs(job):return False
     label=referral_label(store,job)
     if not label or job['archived'] or job['submission_state']!='none' or job['status'] in ('skipped','rejected','withdrawn','applied','interview','assessment','offer','uncertain'):return False
     minimum=referral_min_score(store,job)
@@ -98,14 +98,15 @@ def ensure_referral(store,job):
         c.execute("INSERT INTO networking_job(job_id,fingerprint,state,reason,updated_at,held_at) VALUES(?,?,'held',?,?,?) ON CONFLICT(job_id) DO UPDATE SET state='held',reason=excluded.reason,fingerprint=excluded.fingerprint,held_at=coalesce(networking_job.held_at,excluded.held_at),released_at=NULL,updated_at=excluded.updated_at",(job['id'],fingerprint(job),label,stamp,stamp))
         c.execute("UPDATE research_run SET state='cancelled',error='Existing referral; contact research is not needed',updated_at=? WHERE job_id=? AND state IN ('queued','waiting')",(stamp,job['id']))
         c.execute("UPDATE run SET state='cancelled',updated_at=? WHERE job_id=? AND kind='network_score' AND state IN ('queued','waiting')",(stamp,job['id']))
-    store.task('networking',label,'Held for your existing referral. No contact search is needed. Release this role only when ready.',job['id'],key='networking:'+job['id'],details={'existing_referral':True,'referral_group':'networking_saic' if referral_key(job)=='saic' and minimum else 'networking_hold'},priority=2)
-    store.execute("UPDATE task SET details=? WHERE job_id=? AND kind='networking' AND state='open'",(dump({'existing_referral':True,'referral_group':'networking_saic' if referral_key(job)=='saic' and minimum else 'networking_hold'}),job['id']))
+    store.task('networking',label,'Held for your existing referral. No contact search is needed. Release this role only when ready.',job['id'],key='networking:'+job['id'],details={'existing_referral':True,'referral_group':'networking_hold'},priority=2)
+    store.execute("UPDATE task SET details=? WHERE job_id=? AND kind='networking' AND state='open'",(dump({'existing_referral':True,'referral_group':'networking_hold'}),job['id']))
     return False
 
 
 def ensure(store,job_id):
     """True only when networking explicitly permits an application."""
     job=store.job(job_id)
+    if job and saic_review.belongs(job):return False
     if referral_label(store,job):return ensure_referral(store,job)
     if not store.get('networking_installed',False):return True
     if not eligible(job):return False
@@ -165,7 +166,7 @@ def people(store,group=None,job_id=None,*,person_id=None,compact=False,conversat
     args=[]
     if job_id:sql+=' JOIN job_person l ON l.person_id=p.id WHERE l.job_id=?';args=[job_id]
     elif group=='jobs':
-        active="EXISTS(SELECT 1 FROM job_person l JOIN networking_job n ON n.job_id=l.job_id JOIN job j ON j.id=l.job_id WHERE l.person_id=p.id AND j.archived=0 AND j.status NOT IN ('skipped','rejected','withdrawn') AND (n.state='held' OR n.held_at IS NOT NULL OR n.released_at IS NOT NULL OR j.submission_state<>'none') AND (json_extract(j.fit,'$.decision')='match' OR json_extract(j.fit,'$.manual_approved')=1) AND coalesce(json_extract(j.fit,'$.networking.score'),0)>=? AND coalesce(json_extract(j.fit,'$.networking.essential_gap'),0)=0)"
+        active=f"EXISTS(SELECT 1 FROM job_person l JOIN networking_job n ON n.job_id=l.job_id JOIN job j ON j.id=l.job_id WHERE l.person_id=p.id AND NOT {saic_review.SQL} AND j.archived=0 AND j.status NOT IN ('skipped','rejected','withdrawn') AND (n.state='held' OR n.held_at IS NOT NULL OR n.released_at IS NOT NULL OR j.submission_state<>'none') AND (json_extract(j.fit,'$.decision')='match' OR json_extract(j.fit,'$.manual_approved')=1) AND coalesce(json_extract(j.fit,'$.networking.score'),0)>=? AND coalesce(json_extract(j.fit,'$.networking.essential_gap'),0)=0)"
         sql+=" WHERE p.status<>'closed' AND "+active
         args.append(settings(store).min_job_score)
     elif group=='history':
@@ -234,6 +235,7 @@ def add_person(store,data,job_id=None):
 
 def release(store,job_id):
     job=store.job(job_id)
+    if saic_review.belongs(job):raise ValueError('SAIC uses manual applications only.')
     if referral_label(store,job) and not referral_score_ready(store,job):raise ValueError('This role must meet the referral fit-score threshold before release')
     if not eligible(job) and not (referral_label(store,job) and job['submission_state']=='none' and not job['archived'] and job['status'] in ('saved','discovered','review')):raise ValueError('This job is not eligible to continue')
     ensure(store,job_id)

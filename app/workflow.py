@@ -5,6 +5,7 @@ import json
 
 from .profile import Preferences
 from . import compensation
+from .saic_review import SQL as SAIC, belongs as is_saic
 from .store import dump, now, uid
 
 
@@ -14,13 +15,14 @@ WATCHING_SQL="j.submission_state='pending' AND EXISTS(SELECT 1 FROM event e WHER
 GROUP_SQL=f"""CASE
  WHEN j.status IN ('skipped','rejected','withdrawn') THEN j.status
  WHEN j.status IN ('applied','interview','assessment','offer') THEN 'applied'
+ WHEN {SAIC} AND j.submission_state='none' AND j.status<>'uncertain' THEN
+   CASE WHEN json_type(j.fit,'$.score') IN ('integer','real') AND json_extract(j.fit,'$.score')>=75 AND coalesce(json_extract(j.fit,'$.decision'),'')<>'skip' THEN 'saic_review' ELSE 'skipped' END
  WHEN j.status='applying' THEN 'applying'
  WHEN j.submission_state='pending' OR j.status='uncertain' THEN 'unconfirmed'
  WHEN EXISTS(
    SELECT 1 FROM task t WHERE t.job_id=j.id AND t.state='open' AND (t.kind='resume_review' OR t.kind='browser' AND coalesce(json_extract(t.details,'$.question'),'')<>'')
  ) THEN 'needs_input'
- WHEN j.submission_state='none' AND json_type(j.fit,'$.score') IN ('integer','real') AND json_extract(j.fit,'$.score')>=coalesce((SELECT json_extract(value,'$.saic') FROM setting WHERE key='employer_referral_min_scores'),75) AND EXISTS(SELECT 1 FROM networking_job n JOIN task t ON t.job_id=n.job_id WHERE n.job_id=j.id AND n.state='held' AND t.kind='networking' AND t.state='open' AND json_extract(t.details,'$.referral_group')='networking_saic') THEN 'networking_saic'
- WHEN j.submission_state='none' AND (j.status IN ('matched','queued','applying','needs_you') OR j.status IN ('saved','discovered','review') AND EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind='networking' AND json_extract(t.details,'$.existing_referral')=1)) AND EXISTS(SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state='held') AND NOT EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.kind='networking' AND t.state='open' AND json_extract(t.details,'$.referral_group')='networking_saic') THEN 'networking_hold'
+ WHEN j.submission_state='none' AND (j.status IN ('matched','queued','applying','needs_you') OR j.status IN ('saved','discovered','review') AND EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind='networking' AND json_extract(t.details,'$.existing_referral')=1)) AND EXISTS(SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state='held') THEN 'networking_hold'
  WHEN j.submission_state='none' AND j.status IN ('matched','queued','applying','needs_you') AND EXISTS(SELECT 1 FROM networking_job n WHERE n.job_id=j.id AND n.state IN ('pending','searching','blocked')) THEN 'finding_contacts'
  WHEN EXISTS(SELECT 1 FROM posting_check p WHERE p.job_id=j.id AND p.state IN ('pending','unknown')) THEN 'agent_issue'
  WHEN j.status='needs_you' THEN 'agent_issue'
@@ -29,7 +31,7 @@ GROUP_SQL=f"""CASE
  WHEN {EVALUATING_SQL} THEN 'scoring'
  WHEN j.status='review' AND json_type(j.fit,'$.score') IN ('integer','real') THEN 'review'
  ELSE 'unscored' END"""
-GROUPS={'networking_saic','networking_hold','finding_contacts','unscored','scoring','ready','review','applying','needs_input','agent_issue','unconfirmed','applied','skipped','rejected','withdrawn'}
+GROUPS={'saic_review','networking_hold','finding_contacts','unscored','scoring','ready','review','applying','needs_input','agent_issue','unconfirmed','applied','skipped','rejected','withdrawn'}
 
 
 def attention_group(task):
@@ -82,7 +84,7 @@ def evaluations(store):
 
 def queue_application(store,job_id,*,answered_task=None):
     job=store.job(job_id)
-    if not job or job['archived'] or job['submission_state']!='none' or job['status'] in ('skipped','applied','interview','assessment','offer','rejected','withdrawn','uncertain','applying'):
+    if not job or is_saic(job) or job['archived'] or job['submission_state']!='none' or job['status'] in ('skipped','applied','interview','assessment','offer','rejected','withdrawn','uncertain','applying'):
         raise ValueError('This application cannot be resumed in its current state')
     if job['status'] in ('saved','discovered','review') and not isinstance(job['fit'].get('score'),(int,float)):
         raise ValueError('Queue scoring first. This job has not been evaluated.')

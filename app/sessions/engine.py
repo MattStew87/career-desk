@@ -107,7 +107,9 @@ def dashboard(store):
         count(json_extract(j.fit,'$.score')) graded,
         count(i.position) shortlisted,sum(i.approved) selected
         FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?""",(bid,)))
-    batch['sources']=store.one("SELECT count(*) checked,count(last_error) errors FROM source WHERE last_checked BETWEEN ? AND ?",(batch['started'],batch['ended'] or now()))
+    batch['sources']=store.one("""SELECT count(*) checked,count(last_error) errors FROM source
+        WHERE last_checked BETWEEN ? AND ? AND NOT saic_job(name,locator,'','','')""",
+        (batch['started'],batch['ended'] or now()))
     items=store.rows(f"""SELECT j.id,j.company,j.title,j.location,j.url,j.posted_at,j.created_at,j.status,
         j.salary_min,j.salary_max,j.salary_period,j.currency,
         json_extract(j.fit,'$.score') score,json_extract(j.fit,'$.summary') summary,
@@ -126,7 +128,7 @@ def dashboard(store):
     batch['items']=[r for r in items if r['approved'] or batch['state']=='review']
     batch['confirmed']=sum(r['submission_state'] in ('confirmed','confirmed_manual') for r in batch['items'])
     batch['attempted']=sum(r['attempted'] for r in batch['items'])
-    batch['blocked']=sum(r['stage'] in ('agent_issue','needs_input','review','networking_hold','networking_saic','unconfirmed') for r in batch['items'])
+    batch['blocked']=sum(r['stage'] in ('agent_issue','needs_input','review','networking_hold','unconfirmed') for r in batch['items'])
     batch['failures']=store.one("""SELECT count(*) n FROM run WHERE created_at>=? AND created_at<=?
             AND kind IN ('evaluate','scan','import') AND state IN ('failed','waiting')""",(batch['started'],batch['ended'] or now()))['n']
     batch['failures']+=store.one("SELECT count(*) n FROM research_run WHERE run_key=? AND state IN ('waiting','failed')",('jobs:'+bid,))['n']

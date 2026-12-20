@@ -87,6 +87,8 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
                     if normalize(external.get('company',''))!=normalize(job['company']) or normalize(external.get('title',''))!=normalize(job['title']):continue
                     job=external;method='employer_site';break
                 except (httpx.HTTPError,ValueError):continue
+        from .saic_review import belongs
+        if belongs(job):return None
         jid=existing_job(store,job['url'])
         if not jid:
             from .location_policy import blocker

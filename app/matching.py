@@ -97,7 +97,8 @@ def review_blockers(result, profile, preferences, job=None):
 
 async def evaluate(store,ai,job_id):
     job=store.job(job_id)
-    from . import roles
+    from . import roles,saic_review
+    if job and saic_review.belongs(job):return
     staged=bool(job and job['archived'] and store.one('SELECT 1 FROM batch_item WHERE job_id=? AND position IS NULL',(job_id,)))
     if not job or (job['archived'] and not staged) or job['submission_state']!='none' or job['status'] not in ('saved','discovered','review','matched'): return
     profile=Profile(**store.get('profile',{})).model_dump()
@@ -111,73 +112,9 @@ async def evaluate(store,ai,job_id):
         store.execute("UPDATE networking_job SET state='not_eligible',reason=?,updated_at=? WHERE job_id=?",(reason,now(),job_id))
         store.event('evaluated',reason,job_id)
         return
-    facts=knowledge.search(store,job['title']+' '+job['description'],limit=14,max_chars=7000)
-    preferences={k:v for k,v in profile.items() if not k.startswith('salary_') and k not in ('primary_email','phone','linkedin','github','portfolio')}
-    prompt=MATCH_PROMPT+'''\nUse candidate_evidence from all supplied sources, including the current approved résumés, verified projects and saved answers, by meaning. A different question wording is not missing experience. In volume_mode, favor applications to reasonably relevant roles even with gaps in preferred tools, years, or depth. These gaps are visible concerns, not requests to the candidate for permission. Judge relevance to the core work, not perfect checklist coverage. Do not assume AI-assisted work means no programming experience. Unsupported proficiency must never become a claimed qualification. Preserve explicit remote, location, employment, hours, salary and excluded-role constraints. A score of 60-74 can represent a worthwhile adjacent opportunity; poor core-role fit scores below 60. When apply_with_missing_terms is enabled, do not describe omitted salary, hours, benefits, travel or on-call details as needing approval or confirmation before applying. Record them as not specified and leave the fit score unchanged. Only actual conflicting terms, genuine scope mismatch, or unresolved remote/residence eligibility should prevent an otherwise relevant role from progressing.'''
-    prompt+='''\nSeparately extract eligibility gates with exact posting quotes and supporting candidate source IDs. Write each requirement as a short, specific noun phrase (2–8 words), retaining thresholds and technology names. Put explanations only in reason. Include essential day-one skills and required level/scope. Distinguish preferred tools and transferable skills from mandatory expertise. If a required tool is explicitly known only through reading or not used at all, mark conflict when hands-on expertise is essential; do not pretend general experience satisfies it. Mark unknown for an important required qualification with insufficient evidence. Apply the explicit required-years policy; do not waive a mandatory experience minimum based on general scope similarity. Omitted employment terms are not qualification gates. A high fit score never overrides an essential or level conflict.'''
-    prompt+='\n'+experience_policy.policy(store)+'\n'+networking_score.PROMPT
-    schema=FIT_SCHEMA
-    if store.get('daily_sessions'):
-        schema=object_schema({**FIT_SCHEMA['properties'],'role_track':{'type':'string','enum':['ai','data','outside']},'core_duty_quote':STR})
-        prompt+='''\nClassify the primary work as ai (includes business workflow automation without AI),
-data (production data engineering or shared data infrastructure), or outside. Cite one short verbatim
-passage from the description establishing that responsibility as core_duty_quote. Use outside and skip
-when neither track is a primary responsibility. Merely using vendor AI or mentioning company technology
-is insufficient. For outside roles use an empty quote. Judge location separately.'''
-    context={'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,'job':{k:job[k] for k in ('company','title','description','location','salary_min','salary_max','currency','salary_period')}}
-    settings=store.get('preferences',{})
-    routing={k:settings.get(k) for k in ('model_routes','model_api','model_codex','provider')}
-    key='match:'+hashlib.sha256(dump([prompt,context,routing]).encode()).hexdigest()
-    cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',(key,now()-30*86400))
-    result=json.loads(cached['value']) if cached else await ai.decide('match',prompt,context,schema,job_id)
-    if not cached: store.execute('INSERT OR REPLACE INTO result_cache VALUES(?,?,?)',(key,dump(result),now()))
-    current=store.job(job_id)
-    if not current or (current['archived'] and not staged) or current['submission_state']!='none' or current['status']!=job['status'] or current['fit'].get('manual_approved')!=job['fit'].get('manual_approved'):
-        return  # A user decision made while the model was working takes priority.
-    result['score']=max(0,min(100,result['score']))
+    result=await grade(store,ai,job,profile,job_id)
     p=Preferences(**store.get('preferences',{}))
-    gates=result.get('eligibility',[])
-    supplied_sources={f['source'] for f in facts['evidence']} | {'profile.'+k for k in preferences}
-    # A gate must be tied to the posting; invented quotes cannot justify rejection.
-    for gate in gates:
-        if not gate['posting_quote'].strip() or ' '.join(gate['posting_quote'].split()).casefold() not in ' '.join(job['description'].split()).casefold():
-            gate['status']='unknown';gate['reason']='The required qualification needs verification against the posting: '+gate['requirement']
-        elif gate['status'] in ('supported','transferable') and (not gate['candidate_sources'] or not set(gate['candidate_sources'])<=supplied_sources):
-            gate['status']='unknown';gate['reason']='Supporting candidate evidence needs verification: '+gate['requirement']
-    conflicts=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='conflict']
-    unknown=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='unknown']
-    if conflicts: result['decision']='skip';result['concerns'].extend(g['reason'] for g in conflicts)
-    elif unknown: result['decision']='review'
-    elif profile['volume_mode'] and profile['apply_with_missing_terms'] and result['decision']=='review' and result['score']>=p.min_score:
-        concerns=result.get('concerns',[])
-        omissions_only=bool(concerns) and all(re.search(r'not specified|unspecified|omitt|not (?:listed|provided|stated)',c,re.I) and re.search(r'hours|salary|benefits|travel|on.call|employment|full.time',c,re.I) for c in concerns)
-        if omissions_only:result['decision']='match'
-    hard_fields=['eligible_location','full_time','hours_compatible']
-    if location_policy.requires_remote(job,profile):hard_fields.append('remote')
-    if any(result[k]=='no' for k in hard_fields): result['decision']='skip'
-    required=required_fields(job,profile)
-    if result['decision']=='match' and (any(result[k]=='unclear' for k in required) or (result['missing_facts'] and not profile['apply_with_missing_terms'])): result['decision']='review'
-    compensation.published(job,result)
-    result['pay_band']=compensation.band(result,profile)
-    if result['pay_band']=='below_minimum':
-        result['decision']='skip'
-        result['summary']=compensation.EXCLUDED
-        result['concerns'].append(compensation.EXCLUDED)
-    elif result['decision']!='skip' and result['pay_band']=='selective':
-        result['decision']='review'
-        result['concerns'].append(compensation.SELECTIVE)
-    if result['decision']=='match' and result['score']<p.min_score: result['decision']='review'
-    hard_review=any(result[k]=='unclear' for k in required) or result['pay_band']=='selective'
-    if profile['volume_mode'] and result['score']<p.min_score and result['decision']=='review' and not hard_review and not unknown:
-        result['decision']='skip'
-    if store.get('daily_sessions'):
-        quote=' '.join(result.get('core_duty_quote','').split()).casefold()
-        if result.get('role_track') not in ('ai','data') or not quote or quote not in ' '.join(job['description'].split()).casefold():
-            result['decision']='skip'
-            result['concerns'].append('No supported primary responsibility in either target area.')
-        elif result['decision']=='match' and location_policy.commute_review(job):
-            result['decision']='review'
-            result['concerns'].append('Check the office address and days on site against a 45-minute commute each way.')
+    if result is None:return
     from .networking import referral_min_score,referral_label,ensure_referral
     minimum=referral_min_score(store,job) if referral_label(store,job) else 0
     if minimum and result['score']<minimum:
@@ -206,3 +143,81 @@ is insufficient. For outside roles use an empty quote. Judge location separately
             from .networking import ensure
             ensure(store,job_id)
         if status=='matched' and profile['auto_submit'] and not p.paused: store.enqueue('apply',job_id)
+
+
+async def grade(store,ai,job,profile,job_id=None,*,manual_review=False):
+    """Score one screened posting without advancing its application workflow."""
+    facts=knowledge.search(store,job['title']+' '+job['description'],limit=14,max_chars=7000)
+    preferences={k:v for k,v in profile.items() if not k.startswith('salary_') and k not in ('primary_email','phone','linkedin','github','portfolio')}
+    prompt=MATCH_PROMPT+'''\nUse candidate_evidence from all supplied sources, including the current approved résumés, verified projects and saved answers, by meaning. A different question wording is not missing experience. In volume_mode, favor applications to reasonably relevant roles even with gaps in preferred tools, years, or depth. These gaps are visible concerns, not requests to the candidate for permission. Judge relevance to the core work, not perfect checklist coverage. Do not assume AI-assisted work means no programming experience. Unsupported proficiency must never become a claimed qualification. Preserve explicit remote, location, employment, hours, salary and excluded-role constraints. A score of 60-74 can represent a worthwhile adjacent opportunity; poor core-role fit scores below 60. When apply_with_missing_terms is enabled, do not describe omitted salary, hours, benefits, travel or on-call details as needing approval or confirmation before applying. Record them as not specified and leave the fit score unchanged. Only actual conflicting terms, genuine scope mismatch, or unresolved remote/residence eligibility should prevent an otherwise relevant role from progressing.'''
+    prompt+='''\nSeparately extract eligibility gates with exact posting quotes and supporting candidate source IDs. Write each requirement as a short, specific noun phrase (2–8 words), retaining thresholds and technology names. Put explanations only in reason. Include essential day-one skills and required level/scope. Distinguish preferred tools and transferable skills from mandatory expertise. If a required tool is explicitly known only through reading or not used at all, mark conflict when hands-on expertise is essential; do not pretend general experience satisfies it. Mark unknown for an important required qualification with insufficient evidence. Apply the explicit required-years policy; do not waive a mandatory experience minimum based on general scope similarity. Omitted employment terms are not qualification gates. A high fit score never overrides an essential or level conflict.'''
+    prompt+='\n'+experience_policy.policy(store)
+    schema=FIT_SCHEMA
+    if manual_review:
+        schema=object_schema({k:v for k,v in FIT_SCHEMA['properties'].items() if k!='networking'})
+    else:
+        prompt+='\n'+networking_score.PROMPT
+    if store.get('daily_sessions'):
+        schema=object_schema({**schema['properties'],'role_track':{'type':'string','enum':['ai','data','outside']},'core_duty_quote':STR})
+        prompt+='''\nClassify the primary work as ai (includes business workflow automation without AI),
+data (production data engineering or shared data infrastructure), or outside. Cite one short verbatim
+passage from the description establishing that responsibility as core_duty_quote. Use outside and skip
+when neither track is a primary responsibility. Merely using vendor AI or mentioning company technology
+is insufficient. For outside roles use an empty quote. Judge location separately.'''
+    context={'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,'job':{k:job[k] for k in ('company','title','description','location','salary_min','salary_max','currency','salary_period')}}
+    settings=store.get('preferences',{})
+    routing={k:settings.get(k) for k in ('model_routes','model_api','model_codex','provider')}
+    key='match:'+hashlib.sha256(dump([prompt,context,routing]).encode()).hexdigest()
+    cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',(key,now()-30*86400))
+    result=json.loads(cached['value']) if cached else await ai.decide('match',prompt,context,schema,job_id)
+    if not cached: store.execute('INSERT OR REPLACE INTO result_cache VALUES(?,?,?)',(key,dump(result),now()))
+    if job_id:
+        current=store.job(job_id)
+        if not current or (current['archived'] and not job['archived']) or current['submission_state']!='none' or current['status']!=job['status'] or current['fit'].get('manual_approved')!=job['fit'].get('manual_approved'):
+            return  # A user decision made while the model was working takes priority.
+    result['score']=max(0,min(100,result['score']))
+    p=Preferences(**store.get('preferences',{}))
+    minimum=75 if manual_review else p.min_score
+    gates=result.get('eligibility',[])
+    supplied_sources={f['source'] for f in facts['evidence']} | {'profile.'+k for k in preferences}
+    # A gate must be tied to the posting; invented quotes cannot justify rejection.
+    for gate in gates:
+        if not gate['posting_quote'].strip() or ' '.join(gate['posting_quote'].split()).casefold() not in ' '.join(job['description'].split()).casefold():
+            gate['status']='unknown';gate['reason']='The required qualification needs verification against the posting: '+gate['requirement']
+        elif gate['status'] in ('supported','transferable') and (not gate['candidate_sources'] or not set(gate['candidate_sources'])<=supplied_sources):
+            gate['status']='unknown';gate['reason']='Supporting candidate evidence needs verification: '+gate['requirement']
+    conflicts=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='conflict']
+    unknown=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='unknown']
+    if conflicts: result['decision']='skip';result['concerns'].extend(g['reason'] for g in conflicts)
+    elif unknown: result['decision']='review'
+    elif profile['volume_mode'] and profile['apply_with_missing_terms'] and result['decision']=='review' and result['score']>=minimum:
+        concerns=result.get('concerns',[])
+        omissions_only=bool(concerns) and all(re.search(r'not specified|unspecified|omitt|not (?:listed|provided|stated)',c,re.I) and re.search(r'hours|salary|benefits|travel|on.call|employment|full.time',c,re.I) for c in concerns)
+        if omissions_only:result['decision']='match'
+    hard_fields=['eligible_location','full_time','hours_compatible']
+    if location_policy.requires_remote(job,profile):hard_fields.append('remote')
+    if any(result[k]=='no' for k in hard_fields): result['decision']='skip'
+    required=required_fields(job,profile)
+    if result['decision']=='match' and (any(result[k]=='unclear' for k in required) or (result['missing_facts'] and not profile['apply_with_missing_terms'])): result['decision']='review'
+    compensation.published(job,result)
+    result['pay_band']=compensation.band(result,profile)
+    if result['pay_band']=='below_minimum':
+        result['decision']='skip'
+        result['summary']=compensation.EXCLUDED
+        result['concerns'].append(compensation.EXCLUDED)
+    elif result['decision']!='skip' and result['pay_band']=='selective':
+        result['decision']='review'
+        result['concerns'].append(compensation.SELECTIVE)
+    if result['decision']=='match' and result['score']<minimum: result['decision']='review'
+    hard_review=any(result[k]=='unclear' for k in required) or result['pay_band']=='selective'
+    if profile['volume_mode'] and result['score']<minimum and result['decision']=='review' and not hard_review and not unknown:
+        result['decision']='skip'
+    if store.get('daily_sessions'):
+        quote=' '.join(result.get('core_duty_quote','').split()).casefold()
+        if result.get('role_track') not in ('ai','data') or not quote or quote not in ' '.join(job['description'].split()).casefold():
+            result['decision']='skip'
+            result['concerns'].append('No supported primary responsibility in either target area.')
+        elif result['decision']=='match' and location_policy.commute_review(job):
+            result['decision']='review'
+            result['concerns'].append('Check the office address and days on site against a 45-minute commute each way.')
+    return result
