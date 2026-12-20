@@ -39,9 +39,56 @@ def test_challenge_only_failure_requires_complete_known_site_evidence():
     assert unfinished_click(sent) is None
 
 
+HCHALLENGE='https://api.hcaptcha.com/getcaptcha/00000000-0000-0000-0000-000000000001'
+RELOAD='https://www.google.com/recaptcha/enterprise/reload'
+ANALYTICS=['https://px.ads.linkedin.com/wa/']*2+['https://b.clarity.ms/collect']
+HUMAN="Verifying you're human. If a checkbox appears, tick it, then submit again."
+
+
+def test_unsent_requires_positive_live_evidence_and_a_complete_write_log():
+    from app.recovery import live_submission_block,unfinished_click
+    request={'url':HCHALLENGE,'method':'POST'}
+    evidence={'stage':'click_returned','url':'https://jobs.lever.co/example/role/apply','page_text':'',
+              'network_request_count':3,'write_requests':[request],'responses':[],
+              'form_errors':['Please try again. ⚠️']}
+    assert live_submission_block(evidence)=='verification'
+    assert unfinished_click(evidence) is None  # No new historical retry rule.
+    for change in (
+        {'stage':'click_started'}, {'error':'TimeoutError'}, {'observation_error':'PageClosed'},
+        {'unreadable_validation_frames':['TimeoutError']}, {'network_request_count':0},
+        {'write_requests':None}, {'write_requests':[]}, {'write_requests':[dict(request,method='PUT')]},
+        {'form_errors':[]}, {'url':'https://example.org/apply'},
+        {'write_requests':[dict(request,url=HCHALLENGE+'/apply')]},
+        {'responses':[{'url':'https://jobs.lever.co/submit','status':200}]},
+        {'write_requests':[request,dict(request,url='https://jobs.lever.co/submit')]},
+        {'page_text':'Thank you for applying!'},
+    ):
+        assert live_submission_block({**evidence,**change}) is None,change
+    for field in ('network_request_count','responses','write_requests'):
+        assert live_submission_block({k:v for k,v in evidence.items() if k!=field}) is None
+    go={**evidence,'url':'https://example.org/careers','form_errors':[],
+        'write_requests':[dict(request,url=u) for u in ANALYTICS]}
+    assert live_submission_block(go) is None
+    ashby={**go,'url':'https://jobs.ashbyhq.com/fixture','page_text':'Select all images with bridges',
+           'write_requests':[dict(request,url=u) for u in (RELOAD,RELOAD.replace('reload','replaceimage'),'https://browser-intake-datadoghq.com/api/v2/rum')]}
+    assert live_submission_block(ashby)=='verification'
+    assert live_submission_block({**ashby,'write_requests':ashby['write_requests']+[dict(request,url='https://jobs.ashbyhq.com/submit')],'network_request_count':4}) is None
+    assert live_submission_block({**go,'page_text':HUMAN.replace("'","’")})=='verification'
+    assert live_submission_block({**go,'page_text':HUMAN,'write_requests':[dict(request,url='https://b.clarity.ms/other')]}) is None
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize('receipt_arrives',[False,True])
-async def test_unsent_challenge_is_technical_block_not_uncertain_submission(tmp_path,application_site,monkeypatch,receipt_arrives):
+@pytest.mark.parametrize('site,message,posts,expected',[
+    ('example.org/careers',HUMAN,ANALYTICS,'verification'),
+    ('jobs.lever.co/example/role/apply','Please try again. ⚠️',[HCHALLENGE],'verification'),
+    ('jobs.ashbyhq.com/fixture','Select all squares with bicycles',[RELOAD],'verification'),
+    ('jobs.ashbyhq.com/fixture','Select all squares with bicycles',[RELOAD],'receipt'),
+    ('jobs.lever.co/example/role/apply','Please try again. ⚠️',[HCHALLENGE,'/submit'],'uncertain'),
+    ('job-boards.greenhouse.io/fixture','Invalid field',ANALYTICS,'retry'),
+    ('job-boards.greenhouse.io/fixture','Invalid field',['/submit'],'uncertain'),
+    ('jobs.lever.co/example/role/apply','Please try again. ⚠️',[HCHALLENGE,'/submit'],'receipt'),
+],ids=['human','lever','ashby','receipt','ambiguous','field','possible-send','late-receipt'])
+async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,site,message,posts,expected):
     from app import captcha
     from test_application import prepared_store
     url,handler=application_site;store,jid,doc=prepared_store(tmp_path,url)
@@ -51,27 +98,38 @@ async def test_unsent_challenge_is_technical_block_not_uncertain_submission(tmp_
     original_evidence=runner.submission_evidence
     async def evidence_with_receipt(job_id,stage,**kwargs):
         evidence=await original_evidence(job_id,stage,**kwargs)
-        if receipt_arrives and stage=='click_returned':store.update_job(jid,status='applied',submission_state='confirmed')
+        if expected=='receipt' and stage=='click_returned':store.update_job(jid,status='applied',submission_state='confirmed')
         return evidence
     runner.submission_evidence=evidence_with_receipt
     try:
         page=(await runner.session(jid))['page']
-        await page.route('https://jobs.ashbyhq.com/fixture',lambda route:route.fulfill(content_type='text/html',body='''<form onsubmit="event.preventDefault();fetch('https://www.google.com/recaptcha/enterprise/reload',{method:'POST'});document.querySelector('p').textContent='Select all squares with bicycles'"><p></p><button type="submit">Submit application</button></form>'''))
-        await page.route('https://www.google.com/recaptcha/**',lambda route:route.fulfill(content_type='text/plain',body='challenge',headers={'Access-Control-Allow-Origin':'*'}))
-        await page.goto('https://jobs.ashbyhq.com/fixture')
+        html=f"""<form><p role="alert"></p><button type="submit">Submit application</button></form>
+            <script>document.querySelector('form').onsubmit=e=>{{
+                e.preventDefault();
+                for (const url of {json.dumps(posts)}) fetch(url,{{method:'POST'}});
+                document.querySelector('p').textContent={json.dumps(message)};
+            }}</script>"""
+        await page.route('**/*',lambda route:route.fulfill(content_type='text/html',body=html)
+                         if route.request.is_navigation_request() else route.fulfill(body='',headers={'Access-Control-Allow-Origin':'*'}))
+        await page.goto('https://'+site)
         target=next(c['id'] for c in (await runner.observe(jid))['controls'] if c['tag']=='button')
         store.update_job(jid,document_id=doc['id'])
-        assert await runner.action(jid,{'action':'submit','target':target})=='waiting'
+        result=await runner.action(jid,{'action':'submit','target':target})
         job=store.job(jid)
-        if receipt_arrives:
+        if expected=='uncertain':
+            assert result=='uncertain' and job['status']=='uncertain' and job['submission_state']=='pending'
+            assert store.one("SELECT id FROM event WHERE kind='submitting'")
+            return
+        assert result=='waiting'
+        if expected=='receipt':
             assert job['status']=='applied' and job['submission_state']=='confirmed'
-            assert not store.rows("SELECT * FROM task WHERE kind='browser' AND state='open'")
+            assert not store.rows("SELECT * FROM task WHERE kind IN ('browser','submission_uncertain') AND state='open'")
             return
         assert job['status']=='needs_you' and job['submission_state']=='none'
         assert not handler.submissions
         assert not store.rows("SELECT * FROM event WHERE kind='submitting'")
         task=store.one("SELECT details FROM task WHERE kind='browser' AND state='open'")
-        assert json.loads(task['details'])=={'question':'','intervention':'verification'}
+        assert json.loads(task['details'])=={'question':'','intervention':expected}
     finally:await runner.close()
 
 
