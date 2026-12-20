@@ -72,6 +72,7 @@ def test_unsent_requires_positive_live_evidence_and_a_complete_write_log():
     custom={**evidence,'url':'https://example.org/careers','form_errors':[],
         'write_requests':[dict(request,url=u) for u in ANALYTICS]}
     assert classify(custom) is None
+    assert classify({**custom,'page_text':HUMAN,'write_requests':[]}) is None
     unchanged={**custom,'page_text':HUMAN}
     assert live_submission_block(unchanged,unchanged) is None
     assert live_submission_block(unchanged,{'url':'https://example.org/other'}) is None
@@ -94,7 +95,10 @@ def test_unsent_requires_positive_live_evidence_and_a_complete_write_log():
     ('job-boards.greenhouse.io/fixture','Invalid field',['/submit'],'uncertain'),
     ('jobs.lever.co/example/role/apply','Please try again. ⚠️',[HCHALLENGE,'/submit'],'receipt'),
     ('example.org/careers',HUMAN,ANALYTICS,'late-write'),
-],ids=['human','lever','ashby','receipt','ambiguous','field','possible-send','late-receipt','late-write'])
+    ('example.org/careers','',[],'page-receipt'),
+    ('example.org/careers','',[],'transient-receipt'),
+    ('example.org/careers',HUMAN,ANALYTICS,'unclassified-get'),
+],ids=['human','lever','ashby','receipt','ambiguous','field','possible-send','late-receipt','late-write','page-receipt','transient-receipt','unclassified-get'])
 async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,site,message,posts,expected):
     import asyncio
     from app import browser,captcha
@@ -106,7 +110,13 @@ async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,sit
     runner.complete_email_verification=AsyncMock(return_value=False)
     original_evidence=runner.submission_evidence
     async def evidence_with_receipt(job_id,stage,**kwargs):
+        if expected in ('page-receipt','transient-receipt') and stage=='click_returned':
+            await page.set_content('<p>Thank you for applying!</p>')
+        if expected=='unclassified-get' and stage=='click_returned':
+            await page.evaluate("fetch('/submit').then(r=>r.status)")
         evidence=await original_evidence(job_id,stage,**kwargs)
+        if expected=='transient-receipt' and stage=='click_returned':
+            await page.set_content('<p>Home</p>')
         if expected=='receipt' and stage=='click_returned':store.update_job(jid,status='applied',submission_state='confirmed')
         return evidence
     runner.submission_evidence=evidence_with_receipt
@@ -131,14 +141,15 @@ async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,sit
         store.update_job(jid,document_id=doc['id'])
         result=await runner.action(jid,{'action':'submit','target':target})
         job=store.job(jid)
-        if expected in ('uncertain','late-write'):
-            observation=store.one("SELECT details FROM event WHERE kind='submission_observation' ORDER BY created_at DESC LIMIT 1")
-            assert json.loads(observation['details'])['write_requests'][-1]['url'].endswith('/submit')
+        if expected in ('uncertain','late-write','transient-receipt','unclassified-get'):
+            if expected in ('uncertain','late-write'):
+                observation=store.one("SELECT details FROM event WHERE kind='submission_observation' ORDER BY created_at DESC LIMIT 1")
+                assert json.loads(observation['details'])['write_requests'][-1]['url'].endswith('/submit')
             assert result=='uncertain' and job['status']=='uncertain' and job['submission_state']=='pending'
             assert store.one("SELECT id FROM event WHERE kind='submitting'")
             return
-        assert result=='waiting'
-        if expected=='receipt':
+        assert result==('confirmed' if expected=='page-receipt' else 'waiting')
+        if expected in ('receipt','page-receipt'):
             assert job['status']=='applied' and job['submission_state']=='confirmed'
             assert not store.rows("SELECT * FROM task WHERE kind IN ('browser','submission_uncertain') AND state='open'")
             return
