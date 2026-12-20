@@ -60,10 +60,11 @@ from app.roles import VERSION
 activate(s)
 s.execute("INSERT INTO daily_batch(id,day,state,started,ended,profile_version) VALUES('previous','2025-01-01','finished',?,?,?)",(now()-30,now(),VERSION))
 s.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES('previous',?,1)",(jid,))
-blocked,_=s.upsert_job({'company':'Blocked Example','title':'Engineer','status':'matched'})
-s.update_job(blocked,fit={'decision':'match','score':91,'networking':{'score':88}})
-s.execute("INSERT INTO batch_item(batch_id,job_id,approved,position) VALUES('previous',?,1,1)",(blocked,))
-s.execute("INSERT INTO networking_job(job_id,state,fingerprint,reason,updated_at) VALUES(?,'blocked',?,'No usable evidence',?)",(blocked,n.fingerprint(s.job(blocked)),now()))
+for position,company in enumerate(['Skip Example','Retry Example','Apply Example'],1):
+ blocked,_=s.upsert_job({'company':company,'title':'Engineer','status':'matched'})
+ s.update_job(blocked,fit={'decision':'match','score':91,'networking':{'score':88}})
+ s.execute("INSERT INTO batch_item(batch_id,job_id,approved,position) VALUES('previous',?,1,?)",(blocked,position))
+ s.execute("INSERT INTO networking_job(job_id,state,fingerprint,reason,updated_at) VALUES(?,'blocked',?,'No usable evidence',?)",(blocked,n.fingerprint(s.job(blocked)),now()))
 async def decide(purpose,*args,**kwargs):
  assert purpose=='networking_draft'
  return {'message':'Where do you draw the line between offering a suggestion and letting the AI take action? Could we talk about that for 15 minutes next week?', 'evidence_quote':'Leads AI integration work'}
@@ -264,9 +265,10 @@ try{
  await expect(key).toBeVisible();
  await page.goto(`http://127.0.0.1:${port}/#today`);
  await expect(page.getByRole('button',{name:'Next 40'})).toBeDisabled();
- await page.locator('.batch-row').filter({hasText:'Research blocked'}).click();
+ await page.locator('.batch-row').filter({hasText:'Skip Example'}).click();
  const detail=page.getByRole('dialog');
- await expect(detail.getByRole('button',{name:'Find another contact'})).toBeVisible();
+ const retry=detail.getByRole('button',{name:'Try again',exact:true});
+ await expect(retry).toBeVisible();
  await expect(detail.getByRole('button',{name:'Apply without networking'})).toBeVisible();
  const skip=detail.getByRole('button',{name:'Skip',exact:true});
  await expect(skip).toBeVisible();
@@ -274,6 +276,26 @@ try{
  await skip.click();
  await expect(detail.locator('.badge').first()).toHaveText('Skipped');
  await page.keyboard.press('Escape');
- await expect(page.getByRole('button',{name:'Start session'})).toBeEnabled();
+ await page.setViewportSize({width:390,height:844});
+ await page.locator('.batch-row').filter({hasText:'Retry Example'}).click();
+ const requests=[];
+ page.on('request',r=>{if(r.method()==='POST'&&/networking\/(retry|release)|batches\/continue/.test(r.url()))requests.push(r.url().split('/').pop())});
+ await retry.click();
+ await expect(detail.getByRole('heading',{name:'Contact search queued'})).toBeVisible();
+ await expect(resume).toHaveCount(0);
+ await expect(retry).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await page.reload();
+ const daily=page.getByRole('region',{name:'Daily session'});
+ await expect(daily).toHaveAttribute('data-phase','applying');
+ await daily.getByText('Unfinished roles').click();
+ await daily.getByRole('button').filter({hasText:'Apply Example'}).click();
+ await detail.getByRole('button',{name:'Apply without networking'}).click();
+ await expect(detail.locator('.badge').first()).toHaveText('Ready');
+ await expect(resume).toHaveCount(0);
+ const latest=await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()));
+ expect(latest.preferences.paused).toBe(false);
+ expect(latest.batch.items.map(i=>i.stage)).toEqual(['skipped','finding_contacts','ready']);
+ expect(requests).toEqual(['retry','release']);
  expect(errors).toEqual([]);console.log(JSON.stringify({result:'passed',directory,checks:['job-only contacts','manual referral does not release hold','copy-only draft','explicit job release','paused application state preserved','mobile layout']}));
 }finally{await browser?.close();server.kill('SIGTERM')}
