@@ -7,7 +7,8 @@ from .. import compensation, networking, roles
 from ..location_policy import priority
 from ..profile import readiness
 from ..store import now
-from ..workflow import GROUP_SQL, capacity
+from ..workflow import capacity
+from . import shortlist
 from . import OPEN, MEMBERS, POOL, SIZE, TZ, _finish, _pause, rank
 
 
@@ -99,44 +100,36 @@ def tick(store):
 
 
 def dashboard(store):
-    batch=store.one("SELECT * FROM daily_batch ORDER BY started DESC LIMIT 1")
-    today=datetime.now(TZ).date().isoformat()
-    if not batch:
-        return {'state':'idle','id':None,'items':[],'today':False}
-    batch['today']=batch['day']==today
-    bid=batch['id']
-    preparing=batch['state'] in ('searching','review')
-    batch.update(store.one("""SELECT count(*) searched,
-        count(json_extract(j.fit,'$.score')) graded,
-        count(i.position) shortlisted,sum(i.approved) selected
-        FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?
-        AND (NOT ? OR i.approved=0)""",(bid,preparing)))
-    batch['sources']=store.one("""SELECT count(*) checked,count(last_error) errors FROM source
-        WHERE last_checked BETWEEN ? AND ? AND NOT saic_job(name,locator,'','','')""",
-        (batch['started'],batch['ended'] or now()))
-    items=store.rows(f"""SELECT j.id,j.company,j.title,j.location,j.url,j.posted_at,j.created_at,j.status,
-        j.salary_min,j.salary_max,j.salary_period,j.currency,
-        json_extract(j.fit,'$.score') score,json_extract(j.fit,'$.summary') summary,
-        i.position,i.bonus,i.date_source,i.approved,
-        {GROUP_SQL} stage,j.submission_state,
-        EXISTS(SELECT 1 FROM event e WHERE e.job_id=j.id AND e.kind='submitting' AND e.created_at>=?) attempted,
-        (SELECT e.kind FROM event e WHERE e.job_id=j.id AND e.created_at>=?
-         AND e.kind IN ('submitting','submission_prevented','submission_rejected')
-         ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) last_submission
-        FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?
-        AND (position IS NOT NULL OR approved=1) ORDER BY position,j.id""",(batch['started'],batch['started'],bid))
-    profile=store.get('profile',{})
+    with store.snapshot_connection() as c:
+        latest=c.execute(shortlist.LATEST).fetchone()
+        available=not store.get('application_drain',{}).get('enabled')
+        if not latest:
+            return {'state':'idle','id':None,'items':[],'today':False,'blocked':0,'can_start':available}
+        request,items=shortlist.current(c)
+        batch=dict(latest)
+        origin=request or latest
+        batch['started']=origin['started']
+        batch['day']=origin['day']
+        batch['today']=origin['day']==datetime.now(TZ).date().isoformat()
+        bid=origin['id']
+        window=(origin['started'],origin['ended'] or now())
+        batch.update(store.one("""SELECT count(*) searched,count(json_extract(j.fit,'$.score')) graded
+            FROM batch_item i JOIN job j ON i.job_id=j.id WHERE batch_id=?
+            AND (i.position IS NOT NULL OR i.approved=0)""",(bid,)))
+        batch['sources']=store.one("""SELECT count(*) checked,count(last_error) errors FROM source
+            WHERE last_checked BETWEEN ? AND ? AND NOT saic_job(name,locator,'','','')""",window)
+        batch['failures']=store.one("""SELECT count(*) n FROM run WHERE created_at>=? AND created_at<=?
+                AND kind IN ('evaluate','scan','import') AND state IN ('failed','waiting')""",window)['n']
+        batch['failures']+=store.one("SELECT count(*) n FROM research_run WHERE run_key=? AND state IN ('waiting','failed')",('jobs:'+bid,))['n']
+        profile=store.get('profile',{})
     for item in items:
         item['pay_band']=compensation.band(item,profile)
         item['date']=rank(item,batch['started'])[2]
-    if preparing:
-        batch['items']=[r for r in items if r['position'] is not None]
-    else:
-        batch['items']=[r for r in items if r['approved']]
-    batch['confirmed']=sum(r['submission_state'] in ('confirmed','confirmed_manual') for r in batch['items'])
-    batch['attempted']=sum(r['attempted'] for r in batch['items'])
-    batch['blocked']=sum(r['stage'] in ('agent_issue','needs_input','review','networking_hold','unconfirmed') for r in batch['items'])
-    batch['failures']=store.one("""SELECT count(*) n FROM run WHERE created_at>=? AND created_at<=?
-            AND kind IN ('evaluate','scan','import') AND state IN ('failed','waiting')""",(batch['started'],batch['ended'] or now()))['n']
-    batch['failures']+=store.one("SELECT count(*) n FROM research_run WHERE run_key=? AND state IN ('waiting','failed')",('jobs:'+bid,))['n']
+    batch['items']=items
+    batch['shortlisted']=len(items)
+    batch['selected']=sum(r['approved'] for r in items)
+    batch['confirmed']=sum(r['submission_state'] in ('confirmed','confirmed_manual') for r in items)
+    batch['attempted']=sum(r['attempted'] for r in items)
+    batch['blocked']=sum(r['blocks_next'] for r in items)
+    batch['can_start']=available and batch['state']=='finished' and not batch['blocked']
     return batch

@@ -31,7 +31,9 @@ def test_selected_flags_share_one_batch(client,monkeypatch):
     body={'id':last,'jobs':[first,second],'reviewed':reviewed}
     assert client.post('/api/batches/approve_review',json=body).is_success
     assert not client.post('/api/batches/approve_review',json=body).is_success
-    assert dashboard(s)['selected']==2
+    batch=dashboard(s)
+    assert batch['selected']==3 and batch['blocked']==3
+    assert {j['job_id'] for j in s.rows('SELECT job_id FROM batch_item WHERE batch_id=?',(batch['id'],))}=={first,second}
     assert s.job(other)['status']=='review'
     assert s.one("SELECT job_id FROM task WHERE state='open' AND kind='review'")['job_id']==other
     tick(s)

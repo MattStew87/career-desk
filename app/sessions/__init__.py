@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from ..store import now, uid, dump
 from .. import compensation, roles
 from ..saic_review import SQL as SAIC,protected
+from . import shortlist
 
 TZ = ZoneInfo("America/New_York")
 SIZE = 40
@@ -203,7 +204,7 @@ def action(store, name, body):
         if not enabled(c):
             raise ValueError('Daily sessions are not configured')
         batch=c.execute(OPEN).fetchone()
-        last=c.execute("SELECT * FROM daily_batch ORDER BY started DESC LIMIT 1").fetchone()
+        last=c.execute(shortlist.LATEST).fetchone()
         if (last['id'] if last else None)!=body.get('id'):
             raise ValueError('The batch changed. Refresh before continuing.')
         if name in ('start','continue','approve_review'):
@@ -213,6 +214,10 @@ def action(store, name, body):
                 raise ValueError('Resume the paused batch on Today first')
             if store.get('application_drain',{}).get('enabled'):
                 raise ValueError('Finish the previous application batch first')
+            if name=='start':
+                _,picks=shortlist.current(c)
+                if any(pick['blocks_next'] for pick in picks):
+                    raise ValueError('Resolve or skip the remaining roles on Today before starting another search.')
             state='searching' if name=='start' else 'applying'
             bid=batch['id'] if batch else _open_batch(c,state)
             stamp=now()
@@ -239,10 +244,14 @@ def action(store, name, body):
         elif not batch:
             raise ValueError('No open batch')
         elif name=='finish':
+            if (batch['state']=='review') != (body.get('skip_all') is True):
+                raise ValueError('The review changed. Refresh before ending this batch.')
             if c.execute("SELECT 1 FROM run WHERE state='running' AND kind NOT IN ('mail','answer')").fetchone() or c.execute("SELECT 1 FROM research_run WHERE state='running'").fetchone():
                 raise ValueError('Pause first and wait for current work to finish')
             c.execute("UPDATE run SET state='cancelled' WHERE state='queued' AND kind NOT IN ('mail','answer','import')")
             c.execute("UPDATE research_run SET state='cancelled' WHERE state='queued' AND job_id IS NULL")
+            if batch['state']=='review':
+                shortlist.skip_unselected(c,batch['id'])
             _finish(c,batch,'Ended by you')
         elif name in ('pause','resume') and batch['state'] in ('searching','applying'):
             _pause(c,name=='pause')
@@ -275,6 +284,7 @@ def action(store, name, body):
                     c.execute("""INSERT INTO task(id,kind,title,body,job_id,state,priority,details,created_at,updated_at,dedup_key)
                         VALUES(?,'review','Review this match',?,?,'open',3,?,?,?,?)""",
                         (uid(),fit['summary'],jid,dump({'concerns':fit['concerns']}),now(),now(),'review:'+jid))
+            shortlist.skip_unselected(c,batch['id'])
             c.execute("UPDATE daily_batch SET state='applying' WHERE id=?",(batch['id'],))
             _pause(c,False)
         else:

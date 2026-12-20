@@ -117,7 +117,15 @@ def test_shortlist_parallel_approval_and_next(store,monkeypatch):
         store.update_job(r['job_id'],status='needs_you')
         store.finish(r['id'])
     tick(store)
-    assert dashboard(store)['state']=='finished'
+    b=dashboard(store)
+    assert b['state']=='finished' and not b['can_start']
+    assert (b['searched'],b['shortlisted'],b['selected'],b['blocked'])==(46,40,3,3)
+    assert [r['id'] for r in b['items'] if r['blocks_next']]==picks
+    assert len(store.rows("SELECT id FROM job WHERE status='skipped' AND archived=0"))==37
+    assert store.job(outsider)['archived']
+    with pytest.raises(ValueError,match='Resolve or skip'):start(store)
+    for jid in picks:store.update_job(jid,status='skipped')
+    assert dashboard(store)['can_start']
     start(store)
     for i in range(46):candidate(store,i)
     tick(store)
@@ -239,7 +247,11 @@ def test_repeat_click_and_stale_approval_rejected(store):
     a=candidate(store,1)
     tick(store)
     old=dashboard(store)['id']
-    sessions.action(store,'finish',{'id':old})
+    with pytest.raises(ValueError,match='review changed'):
+        sessions.action(store,'finish',{'id':old})
+    sessions.action(store,'finish',{'id':old,'skip_all':True})
+    assert store.job(a)['status']=='skipped' and not store.job(a)['archived']
+    assert dashboard(store)['can_start']
     with pytest.raises(ValueError):approve(store,[a])
     start(store)
     with pytest.raises(ValueError):sessions.action(store,'finish',{'id':old})
@@ -281,11 +293,14 @@ def test_finished_batch_requires_explicit_hold_release_before_resume(client,monk
     detail=client.get(url).json()
     assert detail['networking']['research']['state']=='held'
     assert detail['previously_approved'] and not detail['can_continue']
+    assert dashboard(s)['can_start']
     for _ in range(2):
         response=client.post('/api/batches/continue',json=body)
         assert not response.is_success and 'hold' in response.text
     assert client.post(url+'/networking/release').is_success
     assert client.get(url).json()['can_continue']
+    assert not dashboard(s)['can_start']
+    assert 'Resolve or skip' in client.post('/api/batches/start',json=body).text
     assert s.rows('SELECT id,state FROM daily_batch')==[{'id':body['id'],'state':'finished'}]
     assert s.get('preferences')['paused'] and not s.claim(('apply',))
     assert client.post('/api/batches/continue',json=body).is_success
@@ -393,7 +408,8 @@ def test_answers_continue_only_explicitly_answered_jobs(store,monkeypatch):
     related=store.one("SELECT id FROM task WHERE job_id=?",(second,))['id']
     answer_question(store,first,related=[related])
     batch=dashboard(store)
-    assert batch['state']=='applying' and {r['id'] for r in batch['items']}=={first,second}
+    assert batch['state']=='applying' and {r['id'] for r in batch['items']}=={first,second,third,other}
+    assert {r['id'] for r in store.rows(f'SELECT id FROM job WHERE id IN ({sessions.MEMBERS})')}=={first,second}
     assert all(store.get('question_resolution:'+jid)['answer']=='Yes' for jid in (first,second))
     answer_question(store,third)
     assert dashboard(store)['id']==batch['id']
@@ -406,6 +422,8 @@ def test_answers_continue_only_explicitly_answered_jobs(store,monkeypatch):
 @pytest.mark.parametrize('phase',['paused','searching','review','empty'])
 def test_answer_waits_for_active_phase(store,monkeypatch,phase):
     jid,=waiting_questions(store,monkeypatch)
+    # A continuation from a previous search has no slot in the current shortlist.
+    store.execute("UPDATE batch_item SET position=NULL WHERE job_id=?",(jid,))
     start(store)
     if phase!='empty':
         pick=candidate(store,7)
@@ -450,3 +468,84 @@ def test_answer_does_not_bypass_other_gates(store,monkeypatch,gate):
     assert not store.claim(('apply',))
     if gate in ('agent','preview'):
         assert store.one("SELECT 1 FROM task WHERE dedup_key='sibling' AND state='open'")
+
+
+def test_whole_request_survives_midnight_retries_and_finish(client):
+    s=client.app.state.store
+    setup(s)
+    start(s)
+    hold,pending,sent,rejected,skip,issue,question,research,ready,flag=[candidate(s,i) for i in range(10)]
+    tick(s)
+    origin=dashboard(s)
+    approve(s,[row['id'] for row in origin['items']])
+    s.execute("UPDATE daily_batch SET day='2020-01-01',started=started-86400")
+    started=dashboard(s)['started']
+    for jid,state in [(hold,'held'),(research,'blocked')]:
+        s.execute("INSERT INTO networking_job(job_id,state,fingerprint,updated_at) VALUES(?,?,'test',1)",(jid,state))
+    s.update_job(pending,status='uncertain',submission_state='pending')
+    s.update_job(sent,status='applied',submission_state='confirmed')
+    s.event('submitting','Submission started',sent)
+    s.update_job(rejected,status='rejected')
+    s.update_job(skip,status='skipped')
+    s.update_job(issue,status='needs_you')
+    s.update_job(question,status='needs_you')
+    s.task('browser','Question','',question,details={'question':'Which country?'})
+    s.update_job(flag,status='review')
+    sessions.action(s,'pause',{'id':origin['id']})
+    with pytest.raises(ValueError):sessions.action(s,'finish',{'id':origin['id'],'skip_all':True})
+    sessions.action(s,'finish',{'id':origin['id']})
+    for _ in range(2):
+        sessions.action(s,'continue',{'id':dashboard(s)['id'],'job_id':ready})
+        active=dashboard(s)
+        assert active['id']!=origin['id'] and active['started']==started and not active['today']
+        assert active['shortlisted']==active['selected']==active['graded']==active['searched']==10
+        assert (active['attempted'],active['confirmed'])==(1,1)
+        assert [r['id'] for r in active['items']]==[r['id'] for r in origin['items']]
+        assert [r['id'] for r in active['items'] if r['research_blocked']]==[research]
+        assert {r['stage'] for r in active['items'] if r['blocks_next']}=={
+            'agent_issue','needs_input','finding_contacts','ready','review'}
+        sessions.action(s,'finish',{'id':active['id']})
+        batch=client.get('/api/state?scope=today').json()['batch']
+        assert not batch['can_start'] and batch['blocked']==5
+        assert 'Resolve or skip' in client.post('/api/batches/start',json={'id':batch['id']}).text
+    for jid in (issue,question,research,ready,flag):
+        assert client.post(f'/api/jobs/{jid}/skip').is_success
+    assert dashboard(s)['can_start']
+    assert 'batch changed' in client.post('/api/batches/start',json={'id':origin['id']}).text
+    start(s)
+    tick(s)
+    empty=dashboard(s)
+    assert empty['can_start'] and not empty['items'] and empty['searched']==empty['blocked']==0
+
+
+def test_legacy_deselection_preserves_history_and_protected_receipts(store):
+    setup(store)
+    start(store)
+    legacy,protected,unchecked=[candidate(store,i) for i in range(3)]
+    tick(store)
+    store.update_job(protected,status='applied',submission_state='confirmed',applied_at=now())
+    sessions.action(store,'finish',{'id':dashboard(store)['id'],'skip_all':True})
+    assert store.job(protected)['status']=='applied'
+    assert store.job(unchecked)['status']=='skipped'
+    store.update_job(legacy,archived=1,status='matched')
+    batch=dashboard(store)
+    assert batch['can_start']
+    assert {row['id']:row['stage'] for row in batch['items']}=={protected:'applied',legacy:'skipped',unchecked:'skipped'}
+    assert store.job(legacy)['archived'] and store.job(legacy)['status']=='matched'
+
+
+def test_only_one_new_search_after_resolution(store):
+    setup(store)
+    start(store)
+    tick(store)
+    prev=dashboard(store)
+    def launch(_):
+        try:
+            return sessions.action(store,'start',{'id':prev['id']})['ok']
+        except ValueError as e:
+            assert 'batch changed' in str(e)
+            return False
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(launch,range(2)))==[False,True]
+    assert not dashboard(store)['can_start']
+    assert len(store.rows("SELECT 1 FROM run WHERE kind='scan' AND state='queued'"))==1
