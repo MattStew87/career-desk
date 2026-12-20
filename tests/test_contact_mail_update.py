@@ -37,6 +37,7 @@ def test_generic_receipt_links_unique_recent_submission_without_repeating(store,
 @pytest.mark.parametrize('subject,body',[
     ('🎵 Thanks for applying to Supabase, Candidate','Thank you for your interest in the Data Engineer, Operations role at Supabase. We’ve received your application.'),
     ('Thanks again for applying to Supabase!', 'Thanks for applying to Supabase!'),
+    ('Thanks for your interest in Supabase!', 'Thank you so much for applying to Supabase - we’re letting you know that we received your application for the Data Engineer, Operations role.'),
     ('Thank you for your Supabase application!', 'We’re reviewing your application.'),
     ('Thanks for your interest in Supabase!', 'We received your application for the Data Engineer, Operations position.'),
 ])
@@ -72,6 +73,9 @@ def test_receipt_uses_exact_body_title_between_close_submissions(store,body):
     ('Thanks for applying to Supabase!', 'Your application for the Engineer position at Another Company.'),
     ('Thanks for applying to Supabase!', 'We received your application but will not be moving forward.'),
     ('Thanks for your interest in Supabase!', 'Please apply today.'),
+    ('Thanks for your interest in Supabase!', 'We received your application. We have moved forward with another candidate.'),
+    ('Thanks for applying to Supabase!', 'We won’t be moving forward with your application.'),
+    ('Thanks for applying to Supabase!', 'We received your application for Senior Engineer at Supabase.'),
     ('Thanks for applying to Supabase, Inc.', 'We received your application.'),
     ('Thanks for applying to Supabase!', 'Your application for the Engineer position at Supabase. Your application for the Designer position at Supabase.'),
 ])
