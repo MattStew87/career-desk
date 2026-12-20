@@ -182,10 +182,48 @@ function Today({state,act,busy,openJob}:any){
   </div>
 }
 
-function Clarification({task:t,act}:any){
-  const [message,setMessage]=useState(''),[messages,setMessages]=useState<Row[]>(t.details?.clarifications||[]),[waiting,setWaiting]=useState(false);
-  useEffect(()=>{setMessages(t.details?.clarifications||[])},[JSON.stringify(t.details?.clarifications)]);
-  return <div className="clarification"><div className="job-conversation" aria-live="polite">{messages.map((m,i)=><p className={m.role==='user'?'from-you':''} key={i}><small>{m.role==='user'?'You':'Career Desk'}</small>{m.text}</p>)}</div><form className="answer-form" onSubmit={async e=>{e.preventDefault();setWaiting(true);const r=await act(()=>api('/tasks/'+t.id+'/clarify','POST',{question:t.details.question,message}),'');if(r){setMessages(r.messages);setMessage('')}setWaiting(false)}}><Field label="Ask about this question"><textarea rows={2} value={message} onChange={e=>setMessage(e.target.value)} maxLength={3000} placeholder="What are they asking, and how does it relate to my experience?" required/></Field><small>This conversation stays here. It does not submit an answer or update your résumé.</small><button className="subtle small" disabled={waiting||!message.trim()}>{waiting?'Explaining…':'Ask the agent'}</button></form></div>
+type ChatMessage={role:'user'|'assistant',text:string,draft?:string};
+
+function Clarification({task:t,act,onDraft}:{task:Row,act:(fn:()=>Promise<{messages:ChatMessage[]}>,success:string)=>Promise<{messages:ChatMessage[]}|null>,onDraft?:(draft:string)=>void}){
+  const [message,setMessage]=useState(''),[messages,setMessages]=useState<ChatMessage[]>(t.details.clarifications||[]);
+  const [pending,setPending]=useState<'ask'|'draft'|null>(null);
+  const history=useRef<HTMLDivElement>(null);
+  useEffect(()=>{setMessages(t.details.clarifications||[])},[JSON.stringify(t.details.clarifications)]);
+  useEffect(()=>{
+    const box=history.current;
+    if(box?.lastElementChild)box.scrollTop=box.scrollHeight-box.lastElementChild.clientHeight;
+  },[messages]);
+  async function ask(draft=false){
+    if(pending||(!draft&&!message.trim()))return;
+    setPending(draft?'draft':'ask');
+    try{
+      const body={question:t.details.question,message:message.trim(),draft:draft||undefined};
+      const result=await act(()=>api('/tasks/'+t.id+'/clarify','POST',body),'');
+      if(result){setMessages(result.messages);setMessage('')}
+    }finally{setPending(null)}
+  }
+  return <div className="clarification">
+    <div className="job-conversation" ref={history} aria-live="polite">
+      {messages.map((m,i)=>m.role==='assistant'&&m.draft?<div className="question-draft" key={i}>
+        <div><strong>Your draft</strong>
+          {onDraft&&<button type="button" className="text-button" disabled={!!pending} onClick={()=>onDraft(m.draft!)}>Use draft</button>}
+        </div>
+        <p>{m.draft}</p>
+        {m.text&&<p className="draft-note">{m.text}</p>}
+      </div>:<p className={m.role==='user'?'from-you':''} key={i}><small>{m.role==='user'?'You':'Career Desk'}</small>{m.text}</p>)}
+    </div>
+    <form className="answer-form" onSubmit={e=>{e.preventDefault();void ask()}}>
+      <Field label="Ask about this question">
+        <textarea rows={2} value={message} onChange={e=>setMessage(e.target.value)} maxLength={3000}
+          disabled={!!pending} placeholder={onDraft?'Ask for help or give the draft some direction.':'What do these options mean?'}/>
+      </Field>
+      <div className="answer-buttons">
+        {onDraft&&<button type="button" className="subtle small" disabled={!!pending} onClick={()=>ask(true)}>{pending==='draft'?'Drafting…':'Draft answer'}</button>}
+        <button className="subtle small" disabled={!!pending||!message.trim()}>{pending==='ask'?'Thinking…':'Ask'}</button>
+      </div>
+      <small>Chat stays here. Only answers you approve can be used to apply.</small>
+    </form>
+  </div>
 }
 
 function TaskEmails({task,openMessage}:any){
@@ -246,13 +284,18 @@ function Task({task:t,openJob,openMessage,act,reload}:any){
     setAnswer(submitted?.draft??submitted?.value??'');
     setSelected([]);setAsking(false);
   },[t.id,question,JSON.stringify(options),submitted?.token,submitted?.state]);
+  function insertDraft(text:string){
+    if(answer.trim()&&text!==answer&&!window.confirm('Replace the text in your answer with this draft?'))return;
+    setAnswer(text);setAsking(false);
+    requestAnimationFrame(()=>document.getElementById(inputId)?.focus());
+  }
   const blocked=['browser','resume_review','submission_uncertain'].includes(t.kind);
   return <article className={'task'+(blocked?' needs-input':'')+(question?' application-question':'')}><div className={'task-symbol priority-'+t.priority}>{blocked?<Bell size={19}/>:<Circle size={18}/>}</div><div className="task-body">
     {t.company&&<small className="overline">{t.company} · {t.role}</small>}{blocked&&<small className="attention-label">{t.kind==='submission_uncertain'?'Submission not confirmed':t.kind==='browser'&&!question?'Agent needs attention':'Application waiting for you'}</small>}
     <h3>{question||t.title}</h3>{t.body!==question&&<p>{t.body}</p>}{t.details?.message_id&&<small className="email-source">From Gmail · {t.details.subject||'Imported email'}</small>}
     {t.kind==='review'&&t.details?.concerns?.length>0&&<div className="review-flags"><strong>Flagged for review</strong><ul>{t.details.concerns.map((c:string,i:number)=><li key={i}>{c}</li>)}</ul></div>}{question&&!preparing&&<div className="question-mode" role="group" aria-label="Respond to application question"><button aria-pressed={!asking} className={!asking?'active':''} disabled={saving} onClick={()=>setAsking(false)}>Answer</button><button aria-pressed={asking} className={asking?'active':''} disabled={saving} onClick={()=>setAsking(true)}>Ask a question</button></div>}
     {preparing&&<div className="answer-preparing" role="status">Preparing a preview. You can come back to approve it.</div>}
-    {question&&asking&&!preparing&&<Clarification key={t.id+question} task={t} act={act}/>}
+    {question&&asking&&!preparing&&<Clarification key={t.id+question} task={t} act={act} onDraft={options.length?undefined:insertDraft}/>}
     {question&&!asking&&!preparing&&<form className="answer-form" onSubmit={e=>{e.preventDefault();void send(preview||failed)}}>
       {options.length?(multiple?<fieldset className="answer-choices">
         <legend>Your answer · select all that apply</legend>

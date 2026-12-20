@@ -53,8 +53,12 @@ from pathlib import Path
 import sys,uvicorn
 from app.api import create_app
 app=create_app(Path(sys.argv[1]),run_worker=False,bootstrap=False)
-from unittest.mock import AsyncMock
-app.state.ai.decide=AsyncMock(return_value={'answer':'I built a website.'})
+async def decide(purpose,*args,**kwargs):
+ if purpose=='clarification':
+  return {'draft':'I built a website.','explanation':'Add the launch date if you remember it.'}
+ assert purpose=='answer_cleanup'
+ return {'answer':'I built a website.'}
+app.state.ai.decide=decide
 @app.post('/api/test/complete-answer')
 async def complete():
  run=app.state.store.claim(('answer',))
@@ -189,6 +193,45 @@ async function checkReferrals(page){
  await page.getByRole('button',{name:'Close',exact:true}).click();
 }
 
+async function checkQuestionDraft(page){
+ const button=name=>page.getByRole('button',{name,exact:true});
+ const editor=page.getByPlaceholder(/Write naturally/);
+ const requests=[];
+ const track=r=>{if(r.url().endsWith('/answer'))requests.push(r.url())};
+ page.on('request',track);
+ await button('Ask a question').click();
+ const request=page.waitForRequest(r=>r.url().endsWith('/clarify'));
+ await button('Draft answer').click();
+ expect((await request).postDataJSON()).toEqual({question:'Describe a project.',message:'',draft:true});
+ const draft=page.locator('.question-draft');
+ await expect(draft).toContainText('I built a website.');
+ await expect(draft.locator('.draft-note')).toContainText('Add the launch date');
+ for(const width of [390,1440]){
+  await page.setViewportSize({width,height:width===390?844:1000});
+  await draft.scrollIntoViewIfNeeded();
+  await expect(button('Use draft')).toBeInViewport({ratio:1});
+  expect(await draft.evaluate(el=>el.closest('dialog').scrollWidth-el.closest('dialog').clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({path:path.join(directory,'draft-'+width+'.png'),animations:'disabled'});
+ }
+ page.once('dialog',dialog=>dialog.dismiss());
+ await button('Use draft').click();
+ await button('Answer').click();
+ await expect(editor).toHaveValue('Still editable');
+ await button('Ask a question').click();
+ page.once('dialog',dialog=>dialog.accept());
+ await button('Use draft').click();
+ await expect(editor).toHaveValue('I built a website.');
+ await expect(editor).toBeEditable();
+ await button('Ask a question').click();
+ await page.getByLabel('Ask about this question').fill('Can you write a shorter version?');
+ const followUp=page.waitForRequest(r=>r.url().endsWith('/clarify'));
+ await button('Ask').click();
+ expect((await followUp).postDataJSON()).toEqual({question:'Describe a project.',message:'Can you write a shorter version?'});
+ await expect(draft).toHaveCount(2);
+ expect(requests).toEqual([]);
+ page.off('request',track);
+}
+
 async function checkAnswers(page){
  await page.getByRole('button').filter({hasText:'Software Engineer'}).first().click();
  await expect(page.getByText('Why this role',{exact:true})).toHaveCount(0);await expect(page.getByText('Details to know',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Archive',exact:true})).toHaveCount(0);
@@ -207,6 +250,7 @@ async function checkAnswers(page){
  await (await pending.request().response()).finished();
  await page.getByPlaceholder(/Write naturally/).fill('Still editable');
  await expect(page.getByText('Previous role failed')).toHaveCount(0);
+ await checkQuestionDraft(page);
  await page.keyboard.press('Escape');
  await first.click();
  await page.getByText('Review affected roles').click();

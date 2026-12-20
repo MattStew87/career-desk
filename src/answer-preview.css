@@ -21,3 +21,11 @@
 .modal-head h2 {min-width:0;flex:1;overflow-wrap:anywhere}
 .modal-head .banner {width:100%;margin:0;padding:6px 10px;overflow-wrap:anywhere;max-height:25dvh;overflow:auto}
 .modal-head .success {background:var(--green-bg);color:var(--green-ink)}
+.clarification .question-draft {
+  border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:10px 14px 14px;
+}
+.question-draft + p {margin-top:14px}
+.question-draft > div {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px}
+.question-draft .text-button {font-size:13px;min-height:34px}
+.clarification .question-draft p {margin:6px 0 0;color:var(--ink)}
+.clarification .question-draft .draft-note {margin-top:10px;border-top:1px solid var(--line);padding-top:10px;color:var(--muted);font-size:13px}
