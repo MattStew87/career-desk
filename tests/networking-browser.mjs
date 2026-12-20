@@ -47,6 +47,11 @@ s.update_job(other,fit={'decision':'match','score':90,'networking':{'score':85}}
 n.add_person(s,{'name':'Other Contact','role':'Engineer','company':'Other Company','url':'https://example.org/other','sources':[{'url':'https://example.org/other','context':'Other Contact at Other Company.'}]},job_id=other)
 for i in range(35):n.add_person(s,{'name':'List Contact '+str(i),'role':'Engineer','company':'Other Company','url':'https://example.org/person/'+str(i)},job_id=other)
 n.hold_for_contact(s,other)
+from app.proactive import conversations
+with s.connect(True) as db:
+ pid=db.execute("SELECT id FROM person WHERE name='List Contact 1'").fetchone()[0]
+ conversations.record(db,pid,'contacted',channel='job')
+ db.execute("UPDATE network_event SET created_at=? WHERE person_id=?",(now()-8*86400,pid))
 from app.sessions.schema import activate
 from app.roles import VERSION
 activate(s)
@@ -138,6 +143,8 @@ try{
  await contactPanel.getByText('Research sources',{exact:true}).click();
  const stage=page.getByLabel('Conversation status',{exact:true}).last();
  await expect(stage).toHaveValue('ready');
+ const stages=['Ready','Contacted','Replied','Scheduled','Completed','Opportunity','Closed','Skipped'];
+ await expect(stage.locator('option')).toHaveText(stages);
  for(const value of ['skipped','ready','scheduled','completed','opportunity']){
   await stage.selectOption(value);
   await expect(stage).toHaveValue(value);
@@ -187,6 +194,44 @@ try{
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);await page.screenshot({path:path.join(directory,'people-mobile.png'),fullPage:true});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:1000});
+ const filter=page.getByLabel('Filter by conversation status');
+ await expect(filter.locator(':scope > option')).toHaveText(['Active job contacts',...stages]);
+ await filter.selectOption('due');
+ const dueContact=page.getByRole('button',{name:/List Contact 1 .*Contacted.*Follow-up due/});
+ await dueContact.click();
+ await expect(stage).toHaveValue('contacted');
+ await page.getByRole('button',{name:'Mark follow-up sent'}).click();
+ await expect(dueContact).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Mark follow-up sent'})).toHaveCount(0);
+ await expect(stage).toHaveValue('contacted');
+ await stage.selectOption('closed');
+ await expect(stage).toHaveValue('closed');
+ await filter.selectOption('closed');
+ const closed=page.getByRole('button',{name:/List Contact 1 .*Closed/});
+ await expect(closed).toBeVisible();
+ await page.getByRole('tab',{name:'Past job contacts'}).click();
+ await closed.click();
+ await page.reload();
+ await expect(stage).toHaveValue('closed');
+ for(const [width,height] of [[1440,1000],[390,844]]){
+  await page.setViewportSize({width,height});
+  const panel=page.getByRole('region',{name:'Contact: List Contact 1'});
+  await expect(panel.locator('.net-history')).toBeVisible();
+  await panel.scrollIntoViewIfNeeded();
+  const gap=await panel.evaluate(el=>el.querySelector('.net-history').getBoundingClientRect().top-el.querySelector('.person-meta').getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(14);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:path.join(directory,'closed-'+width+'.png')});
+ }
+ await page.locator('.net-history summary').click();
+ await expect(page.locator('.net-history strong')).toHaveText(['Closed','Follow-up sent','Contacted']);
+ await stage.selectOption('replied');
+ await expect(stage).toHaveValue('replied');
+ await page.setViewportSize({width:1440,height:1000});
+ await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
+ await filter.selectOption('replied');
+ await expect(page.getByRole('button',{name:/List Contact 1 .*Replied/})).toBeVisible();
+ await filter.selectOption('');
  await page.getByRole('button',{name:/Other Contact/}).click();
  await page.getByRole('button',{name:'Find work email'}).click();
  await expect(page.getByText('OpenEnrich · Published on employer site')).toBeVisible();

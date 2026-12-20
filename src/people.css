@@ -21,7 +21,8 @@
 .contact-footer {display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:.85rem}
 .contact-footer small {color:var(--muted)}
 .people-workspace .person-detail {border:1px solid var(--line);box-shadow:none;border-radius:14px}
-.person-detail .person-meta {justify-content:flex-start;gap:10px}
+.person-detail .person-meta {justify-content:flex-start;gap:10px;margin-bottom:16px}
+.person-detail .net-actions {margin-bottom:16px;font-size:.85rem}
 .person-meta .profile-link {
   display:inline-flex;align-items:center;gap:7px;color:var(--info-ink);background:var(--info-bg);
   font-size:.84rem;font-weight:600;padding:0 12px;height:38px;border:1px solid var(--info-line);border-radius:9px;text-decoration:none

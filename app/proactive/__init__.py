@@ -36,5 +36,10 @@ CREATE TABLE IF NOT EXISTS network_profile(url TEXT PRIMARY KEY,person_id TEXT N
 
 
 def setup(db):
-    from .conversations import SCHEMA as events
+    from .conversations import SCHEMA as events, STATUS_VIEW
     db.executescript(SCHEMA + events)
+    view = db.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='network_status'").fetchone()
+    if not view or view[0] != STATUS_VIEW:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('DROP VIEW IF EXISTS network_status')
+        db.execute(STATUS_VIEW)

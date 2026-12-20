@@ -1,9 +1,9 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {ArrowUpRight,BarChart3,Check,ChevronLeft,ChevronRight,Copy,Mail,Pause,Play,RefreshCw,Search,SlidersHorizontal,UserPlus,Users,X} from 'lucide-react';
+import {ArrowUpRight,BarChart3,Check,ChevronDown,ChevronLeft,ChevronRight,Copy,Mail,Pause,Play,RefreshCw,Search,SlidersHorizontal,UserPlus,Users,X} from 'lucide-react';
 
 type API=(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<any>;
 const methods={email:'Email',direct:'LinkedIn message',connect:'Connection request',premium:'LinkedIn Premium'};
-export const stages={ready:'Ready',contacted:'Contacted',replied:'Replied',scheduled:'Call scheduled',completed:'Call completed',opportunity:'Referral or opportunity',closed:'Closed',skipped:'Skipped'};
+export const stages={ready:'Ready',contacted:'Contacted',replied:'Replied',scheduled:'Scheduled',completed:'Completed',opportunity:'Opportunity',closed:'Closed',skipped:'Skipped'};
 type Method=keyof typeof methods;
 type Stage=keyof typeof stages;
 type Entry={status:Stage|'followed_up',method:Method,message:string,subject:string,created_at:number};
@@ -16,21 +16,38 @@ type Stats={ready:number,contacted:number,replied:number,conversations:number,co
  breakdown:Record<string,{label:string,total:number,replied:number}[]>,recommendation:string};
 type Directory={items:Row[],total:number,due:number,session:Session|null,sessions:Session[],replenish:number,categories:string[],affiliations:string[],analytics:Stats};
 const stamp=(n:number)=>new Date(n*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-const due=(p:Row)=>p.due_at!=null&&p.due_at*1000<=Date.now();
+export const due=(p:Pick<Row,'due_at'>)=>p.due_at!=null&&p.due_at*1000<=Date.now();
+export const reminder=(p:Pick<Row,'due_at'>)=>due(p)?'Follow-up due':'Follow up '+stamp(p.due_at!);
 const choices=(labels:Record<string,string>)=>Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>);
 const defaults={search:'',affiliation:'',category:'',method:'',status:'',session:'',sort:'score',offset:0};
 const size=50;
 const go=(id?:string)=>{location.hash=id?'people/networking/'+id:'people'};
 
-export function stageOptions(current:Stage){
- return Object.entries(stages).filter(([stage])=>{
+export function StageSelect({current,busy,change,label='Conversation status',canContact=true}:{
+ current:Stage,busy:boolean,change:(status:string)=>void,label?:string,canContact?:boolean
+}){
+ function allowed(stage:string){
   if(stage===current)return true;
   if(current==='skipped')return stage==='ready';
   if(stage==='ready')return false;
   if(stage==='skipped')return current==='ready';
-  if(stage==='contacted')return current==='ready';
+  if(stage==='contacted')return current==='ready'&&canContact;
   return true;
- }).map(([key,label])=><option key={key} value={key}>{label}</option>)
+ }
+ return <label className={'conversation-stage '+current}>
+  <span className="stage-dot" aria-hidden="true"/>
+  <select aria-label={label} value={current} disabled={busy} onChange={e=>change(e.target.value)}>
+   {Object.entries(stages).map(([key,text])=><option key={key} value={key} disabled={!allowed(key)}>{text}</option>)}
+  </select>
+  <ChevronDown className="stage-chevron" size={14} aria-hidden="true"/>
+ </label>
+}
+
+export function StageFilters(){
+ return <>
+  {choices(stages)}
+  <optgroup label="Reminders"><option value="due">Follow-up due</option></optgroup>
+ </>
 }
 
 export function History({entries}:{entries:Entry[]}){
@@ -47,7 +64,7 @@ function Results({data}:{data:Stats}){
  const [group,setGroup]=useState('affiliation');
  return <div className="modal-body net-results">
   <p>All time · {Math.round(data.response_rate)}% response rate</p>
-  <p>Ready shows people awaiting first outreach. The other totals count people across all sessions. A reply counts once, and a scheduled or completed call also counts as a conversation.</p>
+  <p>Ready shows people awaiting first outreach. The other totals count people across all sessions. A reply counts once, and a scheduled or completed meeting also counts as a conversation.</p>
   <dl>{[['Conversations arranged',data.conversations],['Completed',data.completed],['Referrals or opportunities',data.opportunities]].map(([k,n])=>
    <div key={k}><dt>{k}</dt><dd>{n}</dd></div>)}</dl>
   <label>Compare response rates by<select value={group} onChange={e=>setGroup(e.target.value)}>
@@ -203,7 +220,7 @@ export function Networking({api,pid,openJob,Modal}:{api:API,pid?:string,openJob:
    <div className="net-filters">
     <label className="net-search"><Search size={17}/><input type="search" maxLength={200} aria-label="Search networking" placeholder="Name, company or role" value={search} onChange={e=>setSearch(e.target.value)}/></label>
     <select aria-label="Conversation filter" value={filters.status} onChange={e=>update({status:e.target.value})}>
-     {choices({'':'Active people',due:'Follow-up due',...stages,all:'All statuses'})}</select>
+     <option value="">Active people</option><option value="all">All statuses</option><StageFilters/></select>
     <select aria-label="Sort people" value={filters.sort} onChange={e=>update({sort:e.target.value})}>
      {choices({score:'Top score',recent:'Newest first',name:'Name A–Z',due:'Follow-up date'})}</select>
     <button className="subtle" aria-expanded={more} onClick={()=>setMore(!more)}><SlidersHorizontal size={16}/>Filters{filterCount?' · '+filterCount:''}</button>
@@ -227,13 +244,13 @@ export function Networking({api,pid,openJob,Modal}:{api:API,pid?:string,openJob:
       <span className="net-who"><strong>{p.name}</strong><span>{[p.role,p.company].filter(Boolean).join(' · ')}</span></span>
       <Badges person={p}/>
       <span className="net-method">{p.method==='email'?<Mail size={14}/>:<UserPlus size={14}/>}{methods[p.method]}</span>
-      <span className={'net-status '+(due(p)?'net-due':p.status)}>{due(p)?'Follow-up due':stages[p.status]}</span>
+      <span className={'net-status '+p.status}>{stages[p.status]}{due(p)&&<span className="net-due">Follow-up due</span>}</span>
      </button>)}
      {!data.total&&<div className="empty"><Users size={26}/><h3>{filterCount||filters.status||filters.search?'No matching people':!data.session?'Meet people who build what interests you':'No people ready yet'}</h3>
       <p>{filterCount||filters.status||filters.search?'Try another search or filter.':!data.session?'Find up to 50 people with researched drafts. You decide what to send.':data.session.state==='running'?'People appear as soon as their drafts are ready.':data.session.state==='paused'?'Resume the search to keep preparing introductions.':'Your next session will look for more matches.'}</p></div>}
      {data.total>size&&<div className="net-pages">
+      <span>{filters.offset+1}–{filters.offset+data.items.length} of {data.total}</span>
       <button className="icon" aria-label="Previous page" disabled={!filters.offset} onClick={()=>update({offset:filters.offset-size})}><ChevronLeft size={17}/></button>
-      {filters.offset+1}–{filters.offset+data.items.length} of {data.total}
       <button className="icon" aria-label="Next page" disabled={filters.offset+size>=data.total} onClick={()=>update({offset:filters.offset+size})}><ChevronRight size={17}/></button>
      </div>}
     </section>
@@ -321,9 +338,7 @@ function Profile({person:p,openJob,write,next,reload}:{person:Person,openJob:(id
   <div className="net-meta">
    <a href={p.url} target="_blank" rel="noreferrer">{linked?'Open LinkedIn':'View profile'} <ArrowUpRight size={14}/></a>
    <Badges person={p}/>
-   {ready?<span className={'net-status '+p.status}>{stages[p.status]}</span>:
-    <select aria-label="Update conversation" disabled={busy} value={p.status} onChange={e=>save(e.target.value)}>
-     {stageOptions(p.status)}</select>}
+   <StageSelect label="Update conversation" current={p.status} busy={busy} change={save} canContact={canMark}/>
   </div>
   <p className="net-why"><strong>Why reach out</strong> {p.why}</p>
   {p.method==='email'&&p.email_contact?.address&&<div className="net-email"><strong>{p.email_contact.address}</strong>
@@ -334,7 +349,7 @@ function Profile({person:p,openJob,write,next,reload}:{person:Person,openJob:(id
    <div className="net-actions">
     {ready?<><button className={!preview?'selected':''} aria-pressed={!preview} onClick={()=>setPreview(false)}>Initial message</button>
       <button className={preview?'selected':''} aria-pressed={preview} onClick={()=>setPreview(true)}>Follow-up</button></>:
-     <strong>{due(p)?'Follow-up due':'Follow up '+stamp(p.due_at!)}</strong>}
+     <strong>{reminder(p)}</strong>}
     {ready&&<button className="icon" title="Regenerate drafts" aria-label="Regenerate drafts" disabled={busy} onClick={()=>save(undefined,true)}><RefreshCw size={15}/></button>}
    </div>
    {ready&&!preview&&linked&&p.method==='email'&&p.linkedin_method&&p.linkedin?

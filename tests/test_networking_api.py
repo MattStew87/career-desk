@@ -31,6 +31,38 @@ def test_people_and_local_progress_never_release_application(client):
  assert n.ensure(s,jid)
  assert client.patch('/api/people/'+pid,json={'send':True}).status_code==400
 
+def test_job_contact_reminder_and_history_survive_stage_changes(client,monkeypatch):
+ from app.proactive import conversations
+ s=client.app.state.store
+ jid,_=s.upsert_job({'company':'Example','title':'Engineer','status':'matched'})
+ s.update_job(jid,fit={'decision':'match','networking':{'score':85}})
+ pid=client.post('/api/people',json={'name':'Ada','url':'https://example.org/ada','job_id':jid}).json()['id']
+ endpoint='/api/people/'+pid
+ clock=100
+ monkeypatch.setattr(conversations,'now',lambda:clock)
+ def mark(status,code=200):
+  assert client.patch(endpoint,json={'status':status}).status_code==code
+  return client.get(endpoint).json()
+ assert mark('skipped')['status']=='skipped'
+ assert mark('ready')['status']=='ready'
+ due=clock+7*86400
+ assert mark('contacted')['due_at']==due
+ assert client.get('/api/people').json()[0]['due_at']==due
+ mark('followed_up',400)
+ clock=due
+ assert mark('followed_up')['due_at'] is None
+ assert mark('followed_up',400)['status']=='contacted'
+ assert mark('contacted')['due_at'] is None
+ for stage in ('replied','scheduled','completed','opportunity','closed'):
+  assert mark(stage)['status']==stage
+ assert client.get('/api/people?group=history').json()[0]['status']=='closed'
+ reopened=mark('completed')
+ assert reopened['status']=='completed' and reopened['due_at'] is None
+ assert [e['status'] for e in reversed(reopened['history'])]==[
+  'skipped','ready','contacted','followed_up','replied','scheduled','completed','opportunity','closed','completed']
+ assert not n.ensure(s,jid)
+ assert not s.rows('SELECT * FROM delivery')
+
 def test_research_settings_keep_application_pause(client):
  s=client.app.state.store;s.set('preferences',{'paused':True})
  assert client.put('/api/research/settings',json={'job_people':3}).status_code==200

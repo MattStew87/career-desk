@@ -46,6 +46,7 @@
 .net-badges span,.net-status,.net-due {border-radius:7px;padding:4px 8px;font-weight:550;font-size:.75rem;line-height:1.3;background:var(--surface-inset);color:var(--muted)}
 .net-badges span {background:var(--purple-bg);color:var(--purple-ink)}
 .net-status {justify-self:end}
+.net-status .net-due {display:block;margin:4px -8px -4px}
 .net-due {background:var(--amber-bg);color:var(--amber-ink);border:0}
 .net-status.ready {background:var(--green-bg);color:var(--green-ink)}
 .net-status:is(.replied,.scheduled,.opportunity) {background:var(--info-bg);color:var(--info-ink)}
@@ -58,7 +59,7 @@
 .net-profile header p {margin:4px 0 0;line-height:1.4}
 .net-profile :is(a,button) {font-size:.81rem}
 .net-profile .net-meta,.net-email {margin-top:14px}
-.net-meta :is(select,.net-status) {margin-left:auto}
+.net-meta .conversation-stage {margin-left:auto}
 .net-profile .net-why {padding:12px 14px;border-radius:10px;margin:14px 0 0;line-height:1.5;background:var(--surface-inset)}
 .net-why strong {display:block;margin-bottom:3px}
 .net-editor {padding:16px 0}

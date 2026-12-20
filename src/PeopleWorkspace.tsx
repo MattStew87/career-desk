@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {ArrowLeft,ArrowUpRight,UserRound,Copy,RefreshCw,LoaderCircle,X,ChevronDown} from 'lucide-react';
+import {ArrowLeft,ArrowUpRight,UserRound,Copy,RefreshCw,LoaderCircle,X} from 'lucide-react';
 
-import {Networking,History,stages,stageOptions} from './Networking';
+import {Networking,History,stages,StageSelect,StageFilters,due,reminder} from './Networking';
 
 const labels:Record<string,string>=stages;
 
@@ -58,7 +58,8 @@ function JobContacts({state,api,act,openJob,route}:any){
  const detail=useRef<HTMLElement>(null);
  const focusJob=rows[0]?.jobs.find((j:any)=>j.id===jobId);
  const needle=q.trim().toLowerCase();
- const visible=rows.filter(p=>(!needle||(p.name+' '+p.role+' '+p.company).toLowerCase().includes(needle))&&(!jobId||p.jobs.some((j:any)=>j.id===jobId))&&(!status||p.status===status));
+ const listGroup=!jobId&&status==='closed'?'history':group;
+ const visible=rows.filter(p=>(!needle||(p.name+' '+p.role+' '+p.company).toLowerCase().includes(needle))&&(!jobId||p.jobs.some((j:any)=>j.id===jobId))&&(status==='due'?due(p):!status||p.status===status));
  if(jobId)visible.sort((a,b)=>(a.jobs.find((j:any)=>j.id===jobId)?.priority||6)-(b.jobs.find((j:any)=>j.id===jobId)?.priority||6));
  const reason=selected?.jobs.find((j:any)=>j.id===link)?.reason||selected?.reason;
  const school=selected?.sources.find((s:any)=>s.school_evidence)?.school;
@@ -68,7 +69,7 @@ function JobContacts({state,api,act,openJob,route}:any){
  const [reload,setReload]=useState(0),[retry,setRetry]=useState(0);
  const currentRoute=useRef(route);
  currentRoute.current=route;
- useEffect(()=>{const controller=new AbortController();setListLoading(true);setListError('');api('/people?'+new URLSearchParams({group,...(jobId?{job_id:jobId}:{})}),'GET',undefined,controller.signal).then((r:any)=>{if(!controller.signal.aborted)setRows(r)}).catch((e:Error)=>{if(!controller.signal.aborted)setListError(e.message)}).finally(()=>{if(!controller.signal.aborted)setListLoading(false)});return()=>controller.abort()},[group,jobId,state.activity?.[0]?.id,reload]);
+ useEffect(()=>{const controller=new AbortController();setListLoading(true);setListError('');api('/people?'+new URLSearchParams({group:listGroup,...(jobId?{job_id:jobId}:{})}),'GET',undefined,controller.signal).then((r:any)=>{if(!controller.signal.aborted)setRows(r)}).catch((e:Error)=>{if(!controller.signal.aborted)setListError(e.message)}).finally(()=>{if(!controller.signal.aborted)setListLoading(false)});return()=>controller.abort()},[listGroup,jobId,state.activity?.[0]?.id,reload]);
  useEffect(()=>{setQ('');setStatus('');setRows([])},[group,jobId]);
  useEffect(()=>{
   const controller=new AbortController();setSelected(null);setDetailError('');setLink('');
@@ -92,19 +93,24 @@ function JobContacts({state,api,act,openJob,route}:any){
    }
   }return r}catch(e){if(currentRoute.current===route)setDetailError((e as Error).message)}finally{setBusy(false)}
  }
+ const record=(status:string)=>change(()=>api('/people/'+selected.id,'PATCH',{status}));
  return <div className={'people-workspace'+(personId?' viewing-person':'')}>{listError&&<p role="alert" className="inline-error">{listError}</p>}{listLoading&&<p role="status" className="helper">Loading contacts…</p>}<PeopleTabs group={group}/>
   {group==='history'&&<p className="helper">Only job contacts you have marked Closed.</p>}
   {jobId&&<div className="people-job-focus"><div><small>Contacts for this application</small><strong>{focusJob?focusJob.company+' · '+focusJob.title:listLoading?'Loading application…':'Linked application'}</strong></div><a href="#people/jobs"><ArrowLeft size={14}/> All job contacts</a></div>}
-  <div className="form-grid people-filters"><label>Search people<input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Name, company, or role"/></label><label>Conversation status<select aria-label="Filter by conversation status" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
+  <div className="form-grid people-filters"><label>Search people<input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Name, company, or role"/></label>{group==='jobs'&&<label>Conversation status<select aria-label="Filter by conversation status" value={status} onChange={e=>setStatus(e.target.value)}><option value="">{jobId?'All statuses':'Active job contacts'}</option><StageFilters/></select></label>}</div>
   <div className="people-layout"><section aria-label="People list">{visible.map(p=>{
    const relation=p.jobs.find((j:any)=>j.id===jobId),priority=relation?.priority||p.priority||(group==='jobs'?Math.min(...p.jobs.map((j:any)=>j.priority||6)):6);
-   return <button className={'person-card panel '+group+' '+(selected?.id===p.id?'selected':'')} key={p.id} onClick={()=>{location.hash=destination(p.id)}}><div className="person-card-heading"><strong>{p.name}</strong>{priority<6&&<span className="badge">Priority {priority}</span>}</div><span>{[p.role,p.company].filter(Boolean).join(' · ')}</span><div className="contact-footer"><span className={'badge person-status '+p.status}>{labels[p.status]}</span>{!jobId&&p.jobs.length>0&&<small>{p.jobs.length} linked {p.jobs.length===1?'job':'jobs'}</small>}</div></button>
+   return <button className={'person-card panel '+group+' '+(selected?.id===p.id?'selected':'')} key={p.id} onClick={()=>{location.hash=destination(p.id)}}><div className="person-card-heading"><strong>{p.name}</strong>{priority<6&&<span className="badge">Priority {priority}</span>}</div><span>{[p.role,p.company].filter(Boolean).join(' · ')}</span><div className="contact-footer"><span className={'badge person-status '+p.status}>{labels[p.status]}</span>{due(p)&&<span className="net-due">Follow-up due</span>}{!jobId&&p.jobs.length>0&&<small>{p.jobs.length} linked {p.jobs.length===1?'job':'jobs'}</small>}</div></button>
   })}{!visible.length&&<div className="panel empty"><h3>{q||status?'No matching contacts':jobId?'No contacts for this job yet':group==='jobs'?'No job contacts yet':group==='history'?'No closed contacts':'No people found yet'}</h3><p>{group==='jobs'?'Contacts appear after research completes.':'Job contacts appear here when you mark their status Closed.'}</p></div>}</section>
   {loading&&<div className="panel person-detail" role="status">Opening contact…</div>}
   {detailError&&<div className="panel person-detail" role="alert">{detailError} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>Retry</button> <a href={'#'+base}>Back to contacts</a></div>}
   {selected&&<section ref={detail} tabIndex={-1} className="panel person-detail" aria-label={'Contact: '+selected.name}>
    <div className="person-heading"><div><h2>{selected.name}</h2><p>{[selected.role,selected.company].filter(Boolean).join(' · ')}</p></div><a className="icon" href={'#'+base} aria-label="Close contact"><X size={18}/></a></div>
-   <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><label className={"conversation-stage "+selected.status}><span className="sr-only">Conversation status</span><span className="stage-dot" aria-hidden="true"/><select aria-label="Conversation status" value={selected.status} disabled={busy} onChange={e=>change(()=>api('/people/'+selected.id,'PATCH',{status:e.target.value}))}>{stageOptions(selected.status)}</select><ChevronDown className="stage-chevron" size={14} aria-hidden="true"/></label></div>
+   <div className="person-meta"><a className="profile-link" href={selected.url} target="_blank" rel="noreferrer"><UserRound aria-hidden size={16}/>View profile <ArrowUpRight aria-hidden size={15}/></a><StageSelect current={selected.status} busy={busy} change={record}/></div>
+   {selected.due_at!=null&&<div className="net-actions">
+    <strong>{reminder(selected)}</strong>
+    {due(selected)&&<button className="subtle" disabled={busy} onClick={()=>record('followed_up')}>Mark follow-up sent</button>}
+   </div>}
    {selected.email_contact?.state==='found'?<WorkEmail email={selected.email_contact}/>:
     group==='jobs'&&selected.status!=='closed'&&selected.email_contact?.state!=='opt_out'&&
     <section className="person-email" aria-label="Work email lookup">
@@ -117,7 +123,7 @@ function JobContacts({state,api,act,openJob,route}:any){
    {selected.proactive&&<p className="helper">Shared with <a href={'#people/networking/'+selected.id}>Networking</a>. Check previous outreach before messaging.</p>}
    {selected.notes&&<details><summary>Personal notes</summary><p>{selected.notes}</p></details>}
    {selected.history?.length>0&&<History entries={selected.history}/>}
-   {draftJob&&selected.status!=='skipped'&&!(selected.proactive&&selected.status!=='ready')&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
+   {draftJob&&(selected.status==='ready'||!selected.proactive&&selected.status!=='skipped'&&selected.drafts?.[draftJob])&&<OutreachDraft key={selected.id+':'+draftJob} person={selected} jobId={draftJob} api={api} act={act}/>}
    {selected.jobs.length>0&&<section className="person-linked-jobs" aria-label="Linked jobs"><h3>Linked applications</h3>{selected.jobs.map((j:any)=><div key={j.id}><button className="text-button" onClick={()=>openJob?.(j.id)}>{j.company} · {j.title}<ArrowUpRight size={14}/></button>{j.referral&&<p className="referral-note">Referral recorded: {j.referral}</p>}</div>)}</section>}
 
    {(reason||selected.angle||school)&&<details className="person-angle">

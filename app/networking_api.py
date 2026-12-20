@@ -48,7 +48,6 @@ def install(app,store,worker,ai,session):
     async def update(pid:str,body:dict):
         person(pid)
         if set(body)-{'status','notes'}:raise ValueError('Unsupported contact change')
-        if body.get('status')=='followed_up':raise ValueError('Record a follow-up in Networking')
         if 'notes' in body and (not isinstance(body['notes'],str) or len(body['notes'])>10000):raise ValueError('Notes must be 10,000 characters or fewer')
         with store.connect(True) as db:
             if 'status' in body:conversations.record(db,pid,body['status'],channel='job')

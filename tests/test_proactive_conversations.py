@@ -85,7 +85,7 @@ def test_job_and_networking_share_status_without_releasing_a_hold(store):
     assert stage(store)['status']=='skipped'
     mark(store,'contacted',channel='job')
     mark(store,'contacted')
-    assert stage(store)['status']=='contacted' and stage(store)['due_at'] is None
+    assert stage(store)['status']=='contacted' and stage(store)['due_at']==conv.now()+7*86400
     stats=conv.analytics(store)
     assert stats['weekly']==0 and stats['contacted']==1 and stats['replied']==0
     mark(store,'replied',channel='job')
@@ -101,6 +101,25 @@ def test_job_and_networking_share_status_without_releasing_a_hold(store):
     assert len(conv.history(store,'p'))==5
     stats=conv.analytics(store)
     assert stats['contacted']==stats['replied']==stats['conversations']==stats['completed']==1
+
+
+def test_existing_contacts_share_one_reminder_after_reopening(store,monkeypatch):
+    pick(store)
+    mark(store,'contacted',channel='job')
+    stamp = conv.now()
+    with store.connect(True) as db:
+        db.execute('DROP VIEW network_status')
+        db.execute('CREATE VIEW network_status AS SELECT id person_id,NULL due_at FROM person')
+    reopened = Store(store.root)
+    assert stage(reopened)['due_at']==stamp+7*86400
+    assert len(conv.history(reopened,'p'))==1
+    monkeypatch.setattr(conv,'now',lambda:stamp+7*86400)
+    assert conv.analytics(reopened)['due']==1
+    mark(reopened,'followed_up',channel='job')
+    assert stage(reopened)['status']=='contacted' and stage(reopened)['due_at'] is None
+    with pytest.raises(ValueError): mark(reopened,'followed_up')
+    assert [e['status'] for e in conv.history(reopened,'p')]==['followed_up','contacted']
+    assert conv.analytics(reopened)['due']==0
 
 
 @pytest.mark.asyncio

@@ -33,11 +33,24 @@ means the search ran out of supported matches or reached its research limit.
 
 ## Progress and reminders
 
-[Conversation events](conversations.py) store the method and actual text
-when the user marks a message sent. Both People tabs use the same person,
-notes and history. The latest manual event distinguishes a completed call
-from a scheduled one and a skipped contact from a ready one. Legacy job
-statuses and existing history stay intact.
+Networking and Job contacts share a person, notes and [conversation history](conversations.py).
+Both views use the same eight statuses.
+
+| Status | Meaning |
+| --- | --- |
+| Ready | You have not reached out yet. |
+| Contacted | You sent a message. |
+| Replied | They responded. |
+| Scheduled | You arranged a meeting. |
+| Completed | The meeting took place. |
+| Opportunity | The conversation led to a referral or job opportunity. |
+| Closed | You finished pursuing the conversation. |
+| Skipped | You decided against contacting this person. |
+
+Restore a skipped contact to Ready before reaching out. Find closed job
+contacts under Past job contacts. The latest manual event distinguishes
+Scheduled from Completed and Ready from Skipped while preserving legacy
+job records and existing history.
 
 Ready counts people currently awaiting first contact. The other totals count
 distinct people across Networking sessions, including progress recorded in
@@ -47,8 +60,13 @@ Conversations counts people with a scheduled or completed call. One person can
 reach several milestones and counts once per milestone. A follow-up adds no
 new person. The API retains historical weekly send totals without a quota.
 
-The reminder interval comes from the existing networking settings. A
-contact gets one follow-up reminder. Mark a LinkedIn reply manually.
+Marking Contacted in either view starts one follow-up reminder using the
+interval in Networking settings. Mark follow-up sent in either view after
+sending it yourself. This clears the reminder and keeps the status Contacted.
+A reply or later stage also clears the reminder. Networking records the
+draft and channel when you mark a message sent. Job contacts records
+progress without assuming which message or channel you used.
+Mark a LinkedIn reply manually.
 [Gmail sync](../mail.py) checks a recipient's exact work address, matching
 subject and reply evidence after outreach. Ambiguous addresses and
 automatic responses do not advance a conversation. Keep an eye on replies
@@ -63,10 +81,11 @@ with backoff before a pause. Each search has a fixed page and preparation
 budget. Replenishment draws from qualified reserves first and consumes one
 skipped slot per successful replacement. It never reopens the skipped person.
 
-Use a consistent SQLite backup before first deployment. All schema additions
-are additive. With writers stopped, the previous application can run with
-the additional tables left in place. Preserve newer mail, work and notes
-when rolling back. Never restore a stale snapshot over current activity.
+Take a consistent SQLite backup before deployment. Startup replaces the
+network_status view in a transaction if its definition changed. It leaves
+contact and event rows intact. To roll back the reminder change, stop
+writers and recreate the previous view from the prior release. Preserve
+newer mail, work and notes. Never restore a stale snapshot over current activity.
 
 See the [verification steps](../../tests/features/people.md#proactive-networking).
 Use synthetic data. Keep identities, preferences, draft text and original

@@ -16,7 +16,11 @@ STAGE_SQL = """CASE p.status
 LAST_EVENT_JOIN = """LEFT JOIN network_event e ON e.id=(SELECT id FROM network_event
       WHERE person_id=p.id AND channel!='gmail' ORDER BY id DESC LIMIT 1)"""
 
-SCHEMA = f"""
+DUE_SQL = """CASE WHEN p.status='contacted' AND e.status='contacted'
+         THEN e.created_at+86400*coalesce((SELECT json_extract(value,'$.reminder_days')
+              FROM setting WHERE key='networking_settings'),7) END"""
+
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS network_event(
  id INTEGER PRIMARY KEY, person_id TEXT NOT NULL REFERENCES person(id),
  channel TEXT NOT NULL, status TEXT NOT NULL, method TEXT NOT NULL DEFAULT '',
@@ -30,18 +34,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS network_sent ON network_event(person_id,status
 CREATE INDEX IF NOT EXISTS network_recipients ON network_event(address,created_at) WHERE address!='';
 CREATE INDEX IF NOT EXISTS network_week ON network_event(created_at)
  WHERE channel='networking' AND status IN ('contacted','followed_up');
+"""
 
-CREATE VIEW IF NOT EXISTS network_status AS
+STATUS_VIEW = f"""CREATE VIEW network_status AS
  SELECT p.id AS person_id,k.replaced_by,
     {STAGE_SQL} AS status,
-    CASE WHEN p.status='contacted' AND e.status='contacted' AND e.channel='networking'
-         THEN e.created_at+86400*coalesce((SELECT json_extract(value,'$.reminder_days')
-              FROM setting WHERE key='networking_settings'),7) END AS due_at,
+    {DUE_SQL} AS due_at,
     (SELECT max(created_at) FROM network_event
       WHERE person_id=p.id AND status IN ('contacted','followed_up')) AS last_contact_at
  FROM network_pick k JOIN person p ON p.id=k.person_id
- {LAST_EVENT_JOIN};
-"""
+ {LAST_EVENT_JOIN}"""
 
 JOB_STAGE = {'ready':'to_contact', 'contacted':'contacted', 'replied':'replied',
              'scheduled':'conversation', 'completed':'conversation', 'opportunity':'referral',
@@ -54,9 +56,8 @@ def record(db, pid, status, method='', message='', subject='', *, channel='netwo
     """Caller owns the write transaction. Both tabs update the same person and history."""
     if not all(isinstance(v,str) and len(v)<=10000 for v in (status,method,message,subject)):
         raise ValueError('Use text of up to 10,000 characters.')
-    pick = None
     if channel == 'job':
-        person = db.execute(f"""SELECT p.status, {STAGE_SQL} AS stage FROM person p
+        person = db.execute(f"""SELECT p.status, {STAGE_SQL} AS stage, {DUE_SQL} AS due_at FROM person p
                                {LAST_EVENT_JOIN} WHERE p.id=?""", (pid,)).fetchone()
         if not person:
             raise ValueError('Choose an existing contact.')
@@ -64,12 +65,14 @@ def record(db, pid, status, method='', message='', subject='', *, channel='netwo
             return
         status = NETWORK_STAGE.get(status,status)
         current = person['stage']
+        due_at = person['due_at']
     else:
         pick = db.execute("""SELECT k.*,s.status,s.due_at FROM network_pick k
                              JOIN network_status s USING(person_id) WHERE k.person_id=?""", (pid,)).fetchone()
         if not pick:
             raise ValueError('Choose an existing contact.')
         current = pick['status']
+        due_at = pick['due_at']
     if status == current:
         return
     if status not in JOB_STAGE and status != 'skipped':
@@ -80,7 +83,7 @@ def record(db, pid, status, method='', message='', subject='', *, channel='netwo
         raise ValueError('A previous conversation cannot be marked as new.')
     if status == 'contacted' and current not in ('ready','skipped'):
         raise ValueError('This person has already been contacted.')
-    if status == 'followed_up' and (current != 'contacted' or not pick or not pick['due_at']):
+    if status == 'followed_up' and (due_at is None or due_at > now()):
         raise ValueError('There is no pending follow-up.')
 
     address = ''

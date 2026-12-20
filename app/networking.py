@@ -159,8 +159,8 @@ def people(store,group=None,job_id=None,*,person_id=None,compact=False,conversat
                     (SELECT json_group_object(context_key,text) FROM outreach_draft d WHERE d.person_id=p.id) saved"""
     join=''
     if compact or conversation:
-        from .proactive.conversations import STAGE_SQL,LAST_EVENT_JOIN
-        fields+=f', {STAGE_SQL} AS stage'
+        from .proactive.conversations import STAGE_SQL,DUE_SQL,LAST_EVENT_JOIN
+        fields+=f', {STAGE_SQL} AS stage, {DUE_SQL} AS due_at'
         join=LAST_EVENT_JOIN
     sql='SELECT '+fields+' FROM person p '+join+(' LEFT JOIN contact_email ce ON ce.person_id=p.id' if not compact else '')
     args=[]

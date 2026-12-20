@@ -43,6 +43,10 @@ for i in range(52):
    'Still curious about your work on incident search. Would next week work?', 'Your incident search project','Hi '+name+', could we connect about incident search?',t,t))
  if method=='email':contact_email.save(s,pid,{'address':'contact'+str(i)+'@example.org','source_url':sources[0]['url'],'quote':'Public'})
 s.execute("UPDATE network_pick SET linkedin_method='direct' WHERE person_id='fixture0'")
+jid,_=s.upsert_job({'company':'Fixture','title':'Engineer','status':'matched'})
+s.update_job(jid,fit={'decision':'match','networking':{'score':85}})
+s.execute("INSERT INTO job_person(job_id,person_id) VALUES(?,'fixture3')",(jid,))
+s.execute("INSERT INTO networking_job(job_id,state,fingerprint,updated_at) VALUES(?,'held','fit',1)",(jid,))
 with s.connect(True) as db:
  conversations.record(db,'fixture3','contacted','premium','Earlier note')
  db.execute("UPDATE network_event SET created_at=?",(t,))
@@ -70,6 +74,10 @@ try{
  await expect(rows).toHaveCount(50);
  await expect(rows.first()).toContainText('Ada Example');
  await capture('people');
+ const range=page.locator('.net-pages > span');
+ await expect(range).toHaveText('1–50 of 52');
+ expect((await range.boundingBox()).x).toBeLessThan((await button('Previous page').boundingBox()).x);
+ expect((await button('Previous page').boundingBox()).x).toBeLessThan((await button('Next page').boundingBox()).x);
  await button('Next page').click();
  await expect(rows).toHaveCount(2);
  await button('Previous page').click();
@@ -124,6 +132,10 @@ try{
  await expect(page.getByLabel('Personal notes')).toHaveValue('Useful source');
  await page.locator('.net-profile').evaluate(el=>el.scrollTop=0);
  await capture('profile');
+ const stage=page.getByLabel('Update conversation');
+ const stages=['Ready','Contacted','Replied','Scheduled','Completed','Opportunity','Closed','Skipped'];
+ await expect(stage.locator('option')).toHaveText(stages);
+ await expect(page.getByLabel('Conversation filter').locator(':scope > option')).toHaveText(['Active people','All statuses',...stages]);
  await button('Mark contacted').click();
  await expect(initial).toHaveValue(/Hi Sam/);
  await expect(page.getByRole('progressbar',{name:'Weekly messages sent'})).toHaveCount(0);
@@ -141,6 +153,8 @@ try{
  await button('1 due').click();
  await expect(rows).toHaveCount(1);
  await rows.first().click();
+ await expect(rows.first()).toContainText('Contacted');
+ await expect(rows.first()).toContainText('Follow-up due');
  await button('Mark follow-up sent').click();
  await expect(button('Mark follow-up sent')).toHaveCount(0);
  await expect(metric('Contacted')).toHaveText('2');
@@ -177,6 +191,30 @@ try{
  await page.getByRole('button',{name:/Replenish skipped/}).click();
  await expect(page.getByText('0 / 1 prepared',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>fetch('/api/state?scope=today').then(r=>r.json()).then(s=>s.preferences.paused))).toBe(true);
+ await page.setViewportSize({width:1440,height:980});
+ await page.getByLabel('Conversation filter').selectOption('skipped');
+ await expect(rows).toHaveCount(1);
+ await rows.first().click();
+ await expect(stage).toHaveValue('skipped');
+ await stage.selectOption('ready');
+ await expect(initial).toHaveValue(/Hi Sam/);
+ await page.reload();
+ await expect(stage).toHaveValue('ready');
+ await page.getByRole('tab',{name:'Job contacts',exact:true}).click();
+ await page.getByRole('button',{name:/Riley Example/}).click();
+ const jobStage=page.getByLabel('Conversation status',{exact:true});
+ await expect(jobStage).toHaveValue('contacted');
+ await expect(button('Mark follow-up sent')).toHaveCount(0);
+ await jobStage.selectOption('scheduled');
+ await expect(jobStage).toHaveValue('scheduled');
+ await page.getByRole('link',{name:'Networking',exact:true}).click();
+ await expect(stage).toHaveValue('scheduled');
+ await stage.selectOption('completed');
+ await expect(stage).toHaveValue('completed');
+ await page.reload();
+ await expect(stage).toHaveValue('completed');
+ await page.locator('.net-history summary').click();
+ await expect(page.locator('.net-history strong')).toHaveText(['Completed','Scheduled','Follow-up sent','Contacted']);
  expect(calls.filter(url=>/hunter|\/send|\/apply/.test(url))).toEqual([]);
  expect(errors).toEqual([]);
  console.log('Proactive networking passed',directory);
