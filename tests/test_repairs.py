@@ -51,7 +51,10 @@ def test_unsent_requires_positive_live_evidence_and_a_complete_write_log():
     evidence={'stage':'click_returned','url':'https://jobs.lever.co/example/role/apply','page_text':'',
               'network_request_count':3,'write_requests':[request],'responses':[],
               'form_errors':['Please try again. ⚠️']}
-    assert live_submission_block(evidence)=='verification'
+    def classify(observation):
+        return live_submission_block(observation,{'url':observation['url'],'page_text':'','form_errors':[]})
+    assert classify(evidence)=='verification'
+    assert live_submission_block(evidence,evidence) is None
     assert unfinished_click(evidence) is None  # No new historical retry rule.
     for change in (
         {'stage':'click_started'}, {'error':'TimeoutError'}, {'observation_error':'PageClosed'},
@@ -63,18 +66,21 @@ def test_unsent_requires_positive_live_evidence_and_a_complete_write_log():
         {'write_requests':[request,dict(request,url='https://jobs.lever.co/submit')]},
         {'page_text':'Thank you for applying!'},
     ):
-        assert live_submission_block({**evidence,**change}) is None,change
+        assert classify({**evidence,**change}) is None,change
     for field in ('network_request_count','responses','write_requests'):
-        assert live_submission_block({k:v for k,v in evidence.items() if k!=field}) is None
-    go={**evidence,'url':'https://example.org/careers','form_errors':[],
+        assert classify({k:v for k,v in evidence.items() if k!=field}) is None
+    custom={**evidence,'url':'https://example.org/careers','form_errors':[],
         'write_requests':[dict(request,url=u) for u in ANALYTICS]}
-    assert live_submission_block(go) is None
-    ashby={**go,'url':'https://jobs.ashbyhq.com/fixture','page_text':'Select all images with bridges',
+    assert classify(custom) is None
+    unchanged={**custom,'page_text':HUMAN}
+    assert live_submission_block(unchanged,unchanged) is None
+    assert live_submission_block(unchanged,{'url':'https://example.org/other'}) is None
+    ashby={**custom,'url':'https://jobs.ashbyhq.com/fixture','page_text':'Select all images with bridges',
            'write_requests':[dict(request,url=u) for u in (RELOAD,RELOAD.replace('reload','replaceimage'),'https://browser-intake-datadoghq.com/api/v2/rum')]}
-    assert live_submission_block(ashby)=='verification'
-    assert live_submission_block({**ashby,'write_requests':ashby['write_requests']+[dict(request,url='https://jobs.ashbyhq.com/submit')],'network_request_count':4}) is None
-    assert live_submission_block({**go,'page_text':HUMAN.replace("'","’")})=='verification'
-    assert live_submission_block({**go,'page_text':HUMAN,'write_requests':[dict(request,url='https://b.clarity.ms/other')]}) is None
+    assert classify(ashby)=='verification'
+    assert classify({**ashby,'write_requests':ashby['write_requests']+[dict(request,url='https://jobs.ashbyhq.com/submit')],'network_request_count':4}) is None
+    assert classify({**custom,'page_text':HUMAN.replace("'","’")})=='verification'
+    assert classify({**custom,'page_text':HUMAN,'write_requests':[dict(request,url='https://b.clarity.ms/other')]}) is None
 
 
 @pytest.mark.asyncio
@@ -87,12 +93,15 @@ def test_unsent_requires_positive_live_evidence_and_a_complete_write_log():
     ('job-boards.greenhouse.io/fixture','Invalid field',ANALYTICS,'retry'),
     ('job-boards.greenhouse.io/fixture','Invalid field',['/submit'],'uncertain'),
     ('jobs.lever.co/example/role/apply','Please try again. ⚠️',[HCHALLENGE,'/submit'],'receipt'),
-],ids=['human','lever','ashby','receipt','ambiguous','field','possible-send','late-receipt'])
+    ('example.org/careers',HUMAN,ANALYTICS,'late-write'),
+],ids=['human','lever','ashby','receipt','ambiguous','field','possible-send','late-receipt','late-write'])
 async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,site,message,posts,expected):
-    from app import captcha
+    import asyncio
+    from app import browser,captcha
     from test_application import prepared_store
     url,handler=application_site;store,jid,doc=prepared_store(tmp_path,url)
     runner=BrowserRunner(store,None,Gmail(store),allow_local=True)
+    monkeypatch.setattr(browser,'asyncio',SimpleNamespace(**{**vars(asyncio),'sleep':lambda _:asyncio.sleep(.05)}))
     monkeypatch.setattr(captcha,'solve',AsyncMock(return_value='blocked'))
     runner.complete_email_verification=AsyncMock(return_value=False)
     original_evidence=runner.submission_evidence
@@ -112,11 +121,19 @@ async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,sit
         await page.route('**/*',lambda route:route.fulfill(content_type='text/html',body=html)
                          if route.request.is_navigation_request() else route.fulfill(body='',headers={'Access-Control-Allow-Origin':'*'}))
         await page.goto('https://'+site)
+        if expected=='late-write':
+            screenshot=runner.record_screen
+            async def late_submit(job_id):
+                await page.evaluate("fetch('/submit',{method:'POST'}).then(r=>r.status)")
+                return await screenshot(job_id)
+            runner.record_screen=late_submit
         target=next(c['id'] for c in (await runner.observe(jid))['controls'] if c['tag']=='button')
         store.update_job(jid,document_id=doc['id'])
         result=await runner.action(jid,{'action':'submit','target':target})
         job=store.job(jid)
-        if expected=='uncertain':
+        if expected in ('uncertain','late-write'):
+            observation=store.one("SELECT details FROM event WHERE kind='submission_observation' ORDER BY created_at DESC LIMIT 1")
+            assert json.loads(observation['details'])['write_requests'][-1]['url'].endswith('/submit')
             assert result=='uncertain' and job['status']=='uncertain' and job['submission_state']=='pending'
             assert store.one("SELECT id FROM event WHERE kind='submitting'")
             return
