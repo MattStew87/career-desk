@@ -16,7 +16,8 @@
 | People → LinkedIn and Indeed connection alerts | [Account checks](../../app/research.py) | [Reconnect checks](people.md#connection-checks) |
 | Connections → Hunter.io and Job contacts → work email | [Email lookup](../../app/contact_email.py), [OpenEnrich](../../app/openenrich.py) and [Hunter](../../app/hunter.py) | [Work email](people.md#work-email) |
 | Wellfound alerts → employer leads and session imports | [Alert routing](../../app/alert_import.py) | [Inbox to session](history.md#wellfound-alerts) |
-| Applications → linked email, employer portals and history | [Dashboard](../../src/README.md) | [History](history.md) |
+| Applications → linked email | [Gmail and receipts](../../app/mail.py) | [Message matching](history.md#application-email) |
+| Applications → employer portals and history | [Dashboard](../../src/README.md) | [History](history.md) |
 | Settings → profile, résumés, permissions, connections, discovery, usage and backups | [Settings](../../src/main.tsx) | [Settings and evidence](history.md) |
 
 Run `npm run verify:ui` for all eight desktop and phone browser suites and

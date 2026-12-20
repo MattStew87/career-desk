@@ -39,6 +39,20 @@ Verify evidence from both current PDFs reaches matching and answers, shared
 passages appear once, and replacing a PDF excludes its stale citations. The
 job still receives only its selected résumé.
 
+## Application email
+
+Run `.venv/bin/python -m pytest -q tests/test_contact_mail_update.py tests/test_connections.py tests/test_routing.py`.
+Check personalized subjects, full titles including seniority, duplicate roles,
+manual submission timing, and messages shared across jobs in one Gmail thread.
+Replay a receipt twice and expect one event. Confirm ambiguous evidence stays
+unlinked and later application stages survive. Verify a rejection or interview
+request inside an acknowledgement still reaches normal classification.
+
+Run `node tests/networking-browser.mjs` with the isolated build. The fixture
+replays a synthetic Gmail history response and message through sync and matching.
+Open Applied → Fixture Sound → Messages and check the receipt body in
+`receipt.png`. It must be absent from the unrelated Unconfirmed role.
+
 ## Wellfound alerts
 
 Run `.venv/bin/python -m pytest -q tests/test_wellfound.py tests/test_alert_inbox.py tests/test_job_alert_import.py tests/test_connections.py`.

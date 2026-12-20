@@ -286,20 +286,25 @@ def job_context(job,max_chars=7000):
 
 
 def mail_jobs(store,msg,limit=12):
-    linked=store.one('SELECT job_id FROM message WHERE thread_id=? AND job_id IS NOT NULL ORDER BY received_at DESC LIMIT 1',(msg['thread_id'],))
+    linked=store.one("""SELECT min(job_id) job_id FROM message WHERE thread_id=? AND job_id IS NOT NULL
+                        AND coalesce(category,'') NOT IN ('job_alert','verification','other')
+                        HAVING count(DISTINCT job_id)=1""",(msg['thread_id'],)) if msg['thread_id'] else None
     query=msg['sender']+' '+msg['subject']+' '+msg['body'][:6000]
     tokens=terms(query);scored=[]
-    for job in store.rows('SELECT id,company,title,url,status,submission_state,updated_at FROM job WHERE archived=0'):
+    for job in store.rows('SELECT id,company,title,url,status,submission_state,applied_at,updated_at FROM job WHERE archived=0'):
         company=terms(job['company']);title=terms(job['title'])
         weight=100 if linked and linked['job_id']==job['id'] else 0
-        if company and company<=tokens: weight+=20
+        if company and company<=tokens:
+            weight+=20
+            if job['submission_state']!='none':weight+=4
+            if job['applied_at'] and abs(job['applied_at']-msg.get('received_at',0))<=600:weight+=8
         if job['url'] and job['url'] in query: weight+=50
         weight+=len(title & tokens)
         if weight>=20: scored.append((weight,job['updated_at'],job))
     selected=[j for _,_,j in sorted(scored,key=lambda x:(-x[0],-x[1]))[:limit]]
     if not selected:
-        selected=store.rows("SELECT id,company,title,url,status FROM job WHERE archived=0 AND (submission_state<>'none' OR status IN ('applied','interview','assessment','offer')) ORDER BY updated_at DESC LIMIT ?",(limit,))
-    return [{k:j[k] for k in ('id','company','title','url','status')} for j in selected],linked['job_id'] if linked else None
+        selected=store.rows("SELECT id,company,title,url,status,applied_at FROM job WHERE archived=0 AND (submission_state<>'none' OR status IN ('applied','interview','assessment','offer')) ORDER BY updated_at DESC LIMIT ?",(limit,))
+    return [{k:j[k] for k in ('id','company','title','url','status','applied_at')} for j in selected],linked['job_id'] if linked else None
 
 
 def refresh_reviews(store,changed_text,exclude=None):

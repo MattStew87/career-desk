@@ -248,15 +248,16 @@ async def test_targeted_label_repair_preserves_inbox_and_unrelated_mail(store):
  assert json.loads(store.one("SELECT details FROM message WHERE id='unrelated'")['details'])['gmail_label']=='Follow-ups'
 
 
-@pytest.mark.parametrize('case',['recent','unconfirmed','lookalike','missing_title','duplicate'])
+@pytest.mark.parametrize('case',['recent','unconfirmed','lookalike','missing_title','duplicate','pending_duplicate'])
 def test_direct_employer_receipt_only_attaches_to_an_already_confirmed_exact_role(store,case):
     title='Data Engineer, Integrations'
     jid=submitted(store,title)
     if case!='unconfirmed':
         store.update_job(jid,status='applied',submission_state='confirmed',applied_at=now())
-    if case=='duplicate':
+    if case in ('duplicate','pending_duplicate'):
         other,_=store.upsert_job({'company':'Supabase','title':title,'url':'https://example.org/also',
                                   'status':'applied','submission_state':'confirmed','applied_at':now()})
+        if case=='pending_duplicate':store.update_job(other,status='uncertain',submission_state='pending')
         store.event('submitting','Submission started',other)
     domain='supabase.com.attacker.test' if case=='lookalike' else 'supabase.com'
     receipt(store,sender='recruiting@'+domain)
@@ -267,6 +268,21 @@ def test_direct_employer_receipt_only_attaches_to_an_already_confirmed_exact_rol
     if case=='unconfirmed':assert store.job(jid)['submission_state']=='pending'
 
 
+@pytest.mark.parametrize('body',[
+    'We received your application for Senior Engineer.',
+    'We received your application. Please schedule your interview here.',
+    'We received your application and have decided to go with another candidate.',
+    'We received your application. Please complete the assessment by Tuesday.',
+])
+def test_branded_subject_does_not_hide_a_conflict_or_recruiter_action(store,body):
+    jid=submitted(store)
+    receipt(store)
+    store.execute("UPDATE message SET subject=?,body=?",('Thanks for your interest in Supabase',body))
+    classify_known_mail(store)
+    assert not store.one("SELECT processed FROM message")['processed']
+    assert store.job(jid)['submission_state']=='pending'
+
+
 def test_shared_gmail_thread_cannot_identify_a_single_application(store):
     from app.knowledge import mail_jobs
     for i in range(2):
@@ -275,3 +291,15 @@ def test_shared_gmail_thread_cannot_identify_a_single_application(store):
                       (str(i),'shared','Example','Receipt','',now(),jid,'receipt','{}',1))
     msg={'sender':'Example','subject':'Thanks for applying to Supabase','body':'Hello','thread_id':'shared'}
     assert mail_jobs(store,msg)[1] is None
+
+
+@pytest.mark.parametrize('other_age,expected',[(70,'new'),(1,None),(70,'existing')])
+def test_verification_association_preserves_links_and_requires_a_unique_attempt(store,other_age,expected):
+    first=submitted(store,'Engineer',age=other_age)
+    second=submitted(store,'Designer',age=1)
+    receipt(store)
+    store.execute("UPDATE message SET subject='Security code for Supabase',job_id=?",
+                  (first if expected=='existing' else None,))
+    classify_known_mail(store)
+    assert store.one("SELECT job_id FROM message")['job_id']=={'existing':first,'new':second,None:None}[expected]
+    assert all(store.job(jid)['submission_state']=='pending' for jid in (first,second))

@@ -58,6 +58,28 @@ with s.connect(True) as db:
 from app.sessions.schema import activate
 from app.roles import VERSION
 activate(s)
+# Replay an incoming receipt through Gmail ingestion and matching before opening the dashboard.
+import asyncio,base64,httpx
+from app.mail import Gmail,classify_known_mail
+sound,_=s.upsert_job({'company':'Fixture Sound','title':'Software Engineer, Data Tools','status':'applied','submission_state':'confirmed','applied_at':now()})
+s.event('submitting','Submit started',sound)
+s.set('gmail_history','10')
+s.set('profile',{'email':'fixture@example.org'})
+s.set('gmail_email','fixture@example.org')
+s.set('receipt_search_at',now())
+gmail=Gmail(s)
+async def inbound(method,endpoint,**kwargs):
+ assert method=='GET'
+ if endpoint=='/history':
+  return httpx.Response(200,request=httpx.Request(method,endpoint),json={'historyId':'11','history':[{'messagesAdded':[{'message':{'id':'music'}}]}]})
+ assert endpoint=='/messages/music'
+ body='Thank you for your interest in the Software Engineer, Data Tools role at Fixture Sound. We received your application.'
+ headers=[{'name':'From','value':'notifications@greenhouse-mail.io'},{'name':'Subject','value':'🎵 Thanks for applying to Fixture Sound, Candidate'}]
+ return httpx.Response(200,request=httpx.Request(method,endpoint),json={'threadId':'music','internalDate':int(now()*1000),'payload':{'headers':headers,'mimeType':'text/plain','body':{'data':base64.urlsafe_b64encode(body.encode()).decode()}}})
+gmail.request=inbound
+asyncio.run(gmail.sync())
+classify_known_mail(s)
+assert s.one("SELECT job_id FROM message WHERE id='music'")['job_id']==sound
 s.execute("INSERT INTO daily_batch(id,day,state,started,ended,profile_version) VALUES('previous','2025-01-01','finished',?,?,?)",(now()-30,now(),VERSION))
 s.execute("INSERT INTO batch_item(batch_id,job_id,approved) VALUES('previous',?,1)",(jid,))
 for position,company in enumerate(['Skip Example','Retry Example','Apply Example'],1):
@@ -78,7 +100,7 @@ uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[2]))
 let err='';server.stderr.on('data',b=>err+=b);
 let browser;
 try{
- await waitForDashboard(server,port);
+ await waitForDashboard(server,port).catch(e=>{throw new Error(e.message+' '+err)});
  browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000}});await page.emulateMedia({reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(`http://127.0.0.1:${port}`);await page.getByLabel('Dashboard password').fill('networking-test-password');await page.getByLabel('Confirm password').fill('networking-test-password');await page.getByRole('button',{name:'Create workspace'}).click();
@@ -259,6 +281,17 @@ try{
  await page.getByRole('button',{name:/Booking confirmed/}).click();
  await expect(page.getByText('Call details',{exact:true})).toBeVisible();
  await expect(page.getByText('Calendar details')).toHaveCount(0);
+ await expect(page.getByText(/Thanks for applying to Fixture Sound/)).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await expect(page.getByText('Call details',{exact:true})).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await page.evaluate(()=>{location.hash='applications/applied'});
+ await page.getByRole('button').filter({hasText:'Fixture Sound'}).first().click();
+ await page.getByRole('button',{name:'Messages',exact:true}).click();
+ await page.getByRole('button',{name:/Thanks for applying to Fixture Sound/}).click();
+ await expect(page.getByText(/Thank you for your interest in the Software Engineer, Data Tools role/)).toBeVisible();
+ await page.screenshot({path:path.join(directory,'receipt.png')});
  await page.keyboard.press('Escape');
  await page.reload();
  await page.goto(`http://127.0.0.1:${port}/#settings/connections`);

@@ -82,6 +82,20 @@ A site restriction is distinct from an explicit sign-in prompt. The UI shows
 the check time and suppresses stale results during manual sign-in, browser
 errors or after 65 minutes. Test with `tests/test_networking.py`.
 
+### Application email
+
+[Gmail sync](mail.py) imports messages by ID. Applications → Messages reads
+the job link on each message and any associated job alert. A single Gmail
+thread can include several openings. [Candidate selection](knowledge.py)
+uses a thread hint only when the recruiting messages agree on one job.
+
+For supported hiring platforms, match the employer and full role from the
+subject or use a unique recent submission within ten minutes. Body titles
+must agree. A personalized subject needs corroboration from the body.
+A matching employer domain can supplement an already confirmed submission
+with an exact role and timing match. Verification codes never confirm a job.
+[Verification steps](../tests/features/history.md#application-email).
+
 ### Wellfound alerts
 
 [The parser](wellfound.py) reads email content, including HTML links missing
