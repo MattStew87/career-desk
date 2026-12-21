@@ -32,16 +32,32 @@ def validate(program):
     return program
 
 
-def extract(html,url,rules):
+def role_links(html, url):
+    """Use direct labels or one unambiguous heading in the nearest job card."""
     from .roles import title_candidate
-    found={}
-    for a in BeautifulSoup(html[:4_000_000],'html.parser').select('a[href]'):
-        target=urljoin(url,a['href']);p=urlsplit(target)
-        if p.scheme!='https' or p.username or p.password:continue
-        if not title_candidate(a.get_text(' ',strip=True)):continue
-        if any(p.hostname==r['host'] and p.path.startswith(r['prefix']) for r in rules):
-            found[target]=None
-    return list(found)
+    for anchor in BeautifulSoup(html[:4_000_000], 'html.parser').select('a[href]'):
+        labels = [anchor.get_text(' ', strip=True), anchor.get('aria-label', '')]
+        if not any(title_candidate(label) for label in labels):
+            for parent in list(anchor.parents)[:2]:
+                if parent.name in ('body', 'html'):
+                    break
+                headings = parent.select('h2,h3,h4')
+                targets = {a.get('href') for a in parent.select('a[href]')}
+                if len(headings) == 1 and targets == {anchor['href']}:
+                    labels.append(headings[0].get_text(' ', strip=True))
+                    break
+        if not any(title_candidate(label) for label in labels):
+            continue
+        target = urljoin(url, anchor['href'])
+        parsed = urlsplit(target)
+        if parsed.scheme == 'https' and not parsed.username and not parsed.password:
+            yield target, parsed
+
+
+def extract(html,url,rules):
+    return list(dict.fromkeys(target for target, parsed in role_links(html, url)
+                             if any(parsed.hostname == rule['host'] and
+                                    parsed.path.startswith(rule['prefix']) for rule in rules)))
 
 
 def execute(program,html,url):
@@ -54,11 +70,9 @@ def execute(program,html,url):
 
 def propose(url,html):
     """Synthesize path-family rules from role links, without model tokens."""
-    from .roles import title_candidate
     host=urlsplit(url).hostname;rules=[]
-    for a in BeautifulSoup(html[:4_000_000],'html.parser').select('a[href]'):
-        p=urlsplit(urljoin(url,a['href']))
-        if p.scheme!='https' or p.hostname!=host or not title_candidate(a.get_text(' ',strip=True)):continue
+    for target,p in role_links(html,url):
+        if p.hostname!=host:continue
         prefix=p.path.rsplit('/',1)[0]+'/'
         if prefix=='/':continue
         rule={'host':host,'prefix':prefix}
@@ -86,7 +100,13 @@ async def build(company,url,diagnostics=None):
     diagnostics=diagnostics if diagnostics is not None else {}
     final,html=await read(url,require_links=True)
     if urlsplit(final).hostname!=urlsplit(url).hostname:raise ValueError('Board redirected to a different host')
-    program=await asyncio.to_thread(propose,final,html)
+    try:
+        program=await asyncio.to_thread(propose,final,html)
+    except ValueError:
+        # Navigation links can satisfy require_links while jobs need rendering.
+        final,html=await read(url,browser=True)
+        if urlsplit(final).hostname!=urlsplit(url).hostname:raise ValueError('Board redirected to a different host')
+        program=await asyncio.to_thread(propose,final,html)
     urls=await asyncio.to_thread(execute,program,html,final)
     diagnostics.update({'candidate':program,'sample_urls':urls[:2],'listing_sha256':hashlib.sha256(html.encode()).hexdigest()})
     if len(urls)<2:raise ValueError('Need two independent job pages to test a reader')

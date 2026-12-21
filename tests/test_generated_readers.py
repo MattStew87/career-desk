@@ -130,3 +130,29 @@ async def test_old_missing_result_blocks_already_queued_checks(store,monkeypatch
  result=await cb.discover(store,'Example')
  assert result['state']=='not_found'
  probe.assert_not_called()
+
+
+def test_reader_supports_accessible_labels_and_unambiguous_cards():
+ html = '<a href="/jobs/a" aria-label="Data Engineer">Apply</a><article><h3>Software Engineer</h3><a href="/jobs/b">View role</a></article>'
+ program = gr.propose(BOARD, html)
+ assert gr.execute(program, html, BOARD) == ['https://example.org/jobs/a', 'https://example.org/jobs/b']
+
+
+def test_reader_rejects_ambiguous_cards_and_credential_urls():
+ html = '<article><h3>Data Engineer</h3><a href="/jobs/a">Apply</a><a href="/jobs/b">Apply</a></article><a href="https://user:pass@example.org/jobs/c">Data Engineer</a>'
+ with pytest.raises(ValueError):
+  gr.propose(BOARD, html)
+
+
+@pytest.mark.asyncio
+async def test_navigation_only_listing_gets_one_rendered_fallback(monkeypatch):
+ calls = []
+ async def render(url, **kwargs):
+  calls.append((url, kwargs))
+  if url == BOARD and not kwargs.get('browser') and len(calls) == 1:
+   return url, '<a href="/careers">Careers</a>'
+  return await reader(url, **kwargs)
+ monkeypatch.setattr(gr, 'read', render)
+ program = await gr.build('Example', BOARD)
+ assert len(program['tests']['sample_urls']) == 2
+ assert sum(kwargs.get('browser', False) for _, kwargs in calls) == 1

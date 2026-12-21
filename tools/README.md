@@ -42,3 +42,15 @@ with SQLite's backup API, restore the reported pre-change snapshot with the
 same API and restore the matching code and frontend. Verify integrity, row
 counts and pause state. If new receipts or user edits have arrived, reconcile
 them on a copy before switching. Never overwrite newer history with an old file.
+
+## Sprint diagnostics and grading experiments
+
+Run `.venv/bin/python -m tools.failure_report data/career.sqlite3` for a sanitized
+read-only historical summary. Add `--packets .test-output/new-repair-packets` to
+write synthetic repair templates into a new private directory.
+
+Run `.venv/bin/python -m tools.grading_pilot --jobs 4` for a signed-in-only
+synthetic pilot through the disabled-by-default batch helper. Use `--benchmark`
+only after a valid pilot succeeds to measure the complete 120-example corpus.
+Runtime settings, live queues and sources are unchanged. See
+`docs/adr/2026-12-20-sprint.md` for evidence limits and release requirements.

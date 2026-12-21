@@ -20,3 +20,10 @@ Run `.venv/bin/python -m pytest tests/test_routing.py` and
 evidence from a confirmed mismatch. A role with both remote and location
 uncertainty gets one explanation. Expand a flag on desktop and mobile to
 check the full reason. Keep the original requirement and fit score intact.
+
+The optional batch grader is disabled by default and has no live-worker wiring.
+`tests/test_batch_grading.py` verifies complete response validation before cache
+writes and reuses the existing qualification controller for every posting.
+`tests/test_grading_pilot.py` checks complete token accounting and rejection of
+duplicate, missing or foreign result IDs. The signed-in synthetic experiment is
+explicitly invoked through `tools.grading_pilot`; it never starts discovery.
