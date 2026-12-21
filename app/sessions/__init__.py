@@ -11,7 +11,6 @@ from . import shortlist
 
 TZ = ZoneInfo("America/New_York")
 SIZE = 40
-IMPORT_WINDOW = 120
 OPEN = "SELECT * FROM daily_batch WHERE state!='finished'"
 MEMBERS = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='applying' AND i.approved=1 AND NOT {SAIC}"
 POOL = f"SELECT i.job_id FROM batch_item i JOIN daily_batch b ON b.id=i.batch_id JOIN job j ON j.id=i.job_id WHERE b.state='searching' AND i.approved=0 AND NOT {SAIC}"
@@ -33,7 +32,25 @@ def authorize(c, jid):
             raise ValueError('Only an approved job in the running batch can be submitted')
 
 
-def claim_filter(c):
+def import_capacity(c, batch):
+    """Keep a bounded reserve of ungraded candidates while early results arrive."""
+    import math
+    waiting = c.execute("""SELECT count(*) FROM batch_item i JOIN run r ON i.job_id=r.job_id
+        WHERE i.batch_id=? AND i.approved=0 AND r.kind='evaluate'
+        AND r.state IN ('staged','queued','running')""", (batch['id'],)).fetchone()[0]
+    if not waiting:
+        return True
+    floor = c.execute("SELECT json_extract(value,'$.min_score') FROM setting WHERE key='preferences'").fetchone()[0]
+    graded, good = c.execute("""SELECT count(*),count(*) FILTER (WHERE j.status IN ('review','matched')
+        AND json_extract(j.fit,'$.score')>=?) FROM batch_item i JOIN job j ON i.job_id=j.id
+        WHERE i.batch_id=? AND i.approved=0 AND json_extract(j.fit,'$.score') IS NOT NULL""",
+        (floor if floor is not None else 75, batch['id'])).fetchone()
+    # Smoothed 40% initial yield. This limits read-ahead only, never the number graded.
+    demand = math.ceil(max(0, SIZE-good) * (graded+5)/(good+2))
+    return waiting < min(SIZE*4, max(1, demand))
+
+
+def claim_filter(c, kinds=None):
     if not enabled(c):
         return ''
     batch=c.execute(OPEN).fetchone()
@@ -41,8 +58,9 @@ def claim_filter(c):
     prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
     if batch and prefs and not json.loads(prefs[0]).get('paused',True):
         if batch['state']=='searching':
-            if now()<batch['started']+IMPORT_WINDOW:
-                scope+=f" OR (r.kind='import' AND r.available_at<={float(batch['started'])})"
+            if (not kinds or 'import' in kinds) and import_capacity(c, batch):
+                cutoff = float(batch['started'])
+                scope+=f" OR (r.kind='import' AND r.created_at<={cutoff} AND r.available_at<={cutoff})"
             scope+=f""" OR r.kind IN ('scan','company_board','posting_check')
                         OR (r.kind='evaluate' AND r.job_id IN ({POOL}))"""
         elif batch['state']=='applying':

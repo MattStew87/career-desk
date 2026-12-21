@@ -232,7 +232,7 @@ class Store:
             c.create_function('career_company_key',1,company_key,deterministic=True)
             scope=' AND kind IN ('+','.join('?' for _ in kinds)+')' if kinds else ''
             from .sessions import claim_filter
-            scope+=claim_filter(c)
+            scope+=claim_filter(c,kinds)
             from .saic_review import SQL
             scope+=f" AND (r.job_id IS NULL OR r.kind='mail' OR NOT EXISTS(SELECT 1 FROM job j WHERE j.id=r.job_id AND {SQL}))"
             cooling=c.execute("SELECT value FROM setting WHERE key='provider_cooldown'").fetchone()
