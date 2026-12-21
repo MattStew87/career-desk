@@ -7,7 +7,7 @@ from . import discovery,matching
 from .job_links import posting_url,board_job_key
 from .regional_boards import unresolved_builtin
 from .research_access import board_host,ResearchUnavailable
-from .store import now
+from .store import dump, now
 from .wellfound import safe_postings
 
 
@@ -28,15 +28,19 @@ def _linkedin_details(page,data):
     return title,company,description
 
 
+def _linkedin_location(header):
+    # The top card can contain publication age, hiring badges and applicant counts.
+    badge = r'\b(?:applicants?|applications?|promoted|reposted|posted|ago|actively recruiting|easy apply|just now|yesterday|today)\b'
+    return ' · '.join(part.strip() for part in re.split(r'[·•\n]', header)
+                      if part.strip() and not re.search(badge, part, re.I))
+
+
 def browser_posting(page,*,message=None,source=None):
     if page.get('status',200)>=400:raise ResearchUnavailable('The job page returned HTTP '+str(page['status']))
     data=page.get('job_data',{});url=posting_url(page['url'])
     key=board_job_key(url) or ''
     if key.startswith('linkedin:'):
         title,company,description=_linkedin_details(page,data)
-        if message and not company:
-            from .alert_import import linkedin_employer
-            company=linkedin_employer(message,source,title)
     else:
         title=data.get('title') or page.get('title','')
         company=data.get('company','').strip()
@@ -47,7 +51,13 @@ def browser_posting(page,*,message=None,source=None):
     except ValueError:
         raise ResearchUnavailable('The job page did not expose a full description') from None
     job['company']=job['company'] or company
-    job['location']=job.get('location') or data.get('location','').strip()
+    location = data.get('location','').strip()
+    job['location']=job.get('location') or (_linkedin_location(location) if key.startswith('linkedin:') else location)
+    if message and source and key.startswith('linkedin:') and board_job_key(source) == key:
+        from .alert_import import linkedin_fields
+        fields = linkedin_fields(message, source, job['title'], job['company'])
+        missing_fields = {name: value for name, value in fields.items() if not job.get(name)}
+        job.update(missing_fields, alert_fields=sorted(missing_fields))
     missing=[name for name in ('title','company','description') if not job[name] or (name=='description' and len(job[name])<100)]
     if missing:
         raise ResearchUnavailable('The job page did not expose a reliable '+', '.join(missing))
@@ -91,7 +101,7 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
         msg=store.one('SELECT sender,body FROM message WHERE id=?',(mid,))
         if not msg or source not in msg['body']:raise ValueError('The job link is not present in its source email')
     jid=existing_job(store,url)
-    method='already_recorded';job=None
+    method='already_recorded';job=None;new=False
     identity=board_job_key(url) or ''
     handshake=identity.startswith('handshake:')
     def same_posting(target):
@@ -160,12 +170,17 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
                 return None
             job['status']='discovered'
             job['source']='email' if mid else payload.get('source',job.get('source','manual'))
+            if job.get('alert_fields'):
+                job['requirements'] = dump({'alert_fields': job['alert_fields']})
             jid,new=store.upsert_job(job)
             if new:store.enqueue('evaluate',jid,priority=matching.evaluation_priority(job))
     # Many jobs can originate from one alert, so keep associations in source events.
     if not store.one("SELECT id FROM event WHERE kind='job_alert_import' AND job_id=? AND json_extract(details,'$.source_url')=? AND json_extract(details,'$.message_id') IS ?",(jid,source,mid)):
         label={'quick_apply':'Quick Apply listing','employer_site':'employer application link','unknown':'application route not yet established','already_recorded':'existing job recognized'}[method]
-        store.event('job_alert_import',('Job link imported from email' if mid else 'Job link imported')+' · '+label,jid,{'source_url':source,'posting_url':url,'application_method':method,'message_id':mid})
+        details = {'source_url':source,'posting_url':url,'application_method':method,'message_id':mid}
+        if new and job.get('alert_fields'):
+            details['alert_fields'] = job['alert_fields']
+        store.event('job_alert_import',('Job link imported from email' if mid else 'Job link imported')+' · '+label,jid,details)
     store.execute("INSERT INTO research_listing(url,title,source,external_url,job_id,state,checked_at) VALUES(?,?,?,?,?,'resolved',?) ON CONFLICT(url) DO UPDATE SET external_url=excluded.external_url,job_id=excluded.job_id,state='resolved',checked_at=excluded.checked_at",(url,store.job(jid)['title'],urlsplit(url).hostname,store.job(jid)['apply_url'],jid,now()))
     return jid
 

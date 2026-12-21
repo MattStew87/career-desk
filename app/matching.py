@@ -128,6 +128,8 @@ async def evaluate(store,ai,job_id):
         result['networking']=networking_score.normalize(result.get('networking'),result)
     status={'match':'matched','review':'review','skip':'skipped'}[result['decision']]
     requirements={k:result[k] for k in ('remote','eligible_location','full_time','hours','hours_compatible','on_call','travel','seniority','benefits','evidence')}
+    if job['requirements'].get('alert_fields'):
+        requirements['alert_fields'] = job['requirements']['alert_fields']
     store.update_job(job_id,status=status,fit=result,requirements=requirements,salary_min=result['salary_min'],salary_max=result['salary_max'],currency=result['currency'],salary_period=result['salary_period'])
     store.event('evaluated',result['summary'],job_id)
     if staged:return
@@ -160,6 +162,9 @@ def _match_key(prompt,context,schema,settings):
 
 async def grade(store,ai,job,profile,job_id=None,*,manual_review=False,defer_networking=False):
     """Score one screened posting without advancing its application workflow."""
+    alert_location = location_policy.alert_only(job)
+    if alert_location:
+        job = {**job, 'location': ''}
     description='\n'.join(' '.join(line.split()) for line in job['description'].splitlines() if line.strip())
     query=job['title']+' '+(description or PRIORITIES)
     found=await asyncio.to_thread(knowledge.search,store,query,limit=14,max_chars=7000)
@@ -239,4 +244,7 @@ is insufficient. For outside roles use an empty quote. Judge location separately
         elif result['decision']=='match' and location_policy.commute_review(job):
             result['decision']='review'
             result['concerns'].append('Check the office address and days on site against a 45-minute commute each way.')
+    if alert_location and result['decision'] != 'skip':
+        result.update(decision='review', eligible_location='unclear')
+        result['concerns'].append('Confirm the hiring location shown only in the email alert.')
     return result

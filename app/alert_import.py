@@ -1,5 +1,6 @@
 """Stage supported alert links and employer leads. No inbox-triggered browser activity."""
 from collections import Counter
+from datetime import date
 import json
 import re
 from urllib.parse import urlsplit
@@ -54,23 +55,49 @@ def parse(platform,subject,body):
     return None
 
 
-def linkedin_employer(msg,source,title):
-    """Only trust the employer beside the exact link and an independently visible title."""
-    if not title or provider(msg['sender'])!='LinkedIn':return ''
-    lines=[]
-    for line in msg['body'].splitlines():
-        line=line.strip()
-        match=re.fullmatch(r'View job:\s*(https://\S+)',line,re.I)
-        if match and match[1]==source:
-            candidates=[lines[i+1] for i,row in enumerate(lines[:-2])
-                        if row.casefold()==title.casefold()]
-            if len(candidates)==1 and re.fullmatch(r"[\w &.'’()+-]{2,80}",candidates[0]):
-                return candidates[0]
-        if match or re.fullmatch('-{4,}',line):
-            lines=[]
+_ALERT_LOCATION = re.compile(
+    r"(?:United States|Remote(?: \(United States\))?|Canada|United Kingdom|"
+    r"[\w.'’ -]{2,65}(?: Area| Region|, (?:[A-Z]{2}|[A-Z][\w.'’ -]{2,35})(?:, United States)?))"
+    r"(?: \((?:Hybrid|Remote|On-site)\))?")
+
+
+def linkedin_fields(msg, source, title, company):
+    """Fill gaps from one exact card. A repeated title elsewhere is not evidence."""
+    if not title or not source or provider(msg['sender']) != 'LinkedIn':
+        return {}
+    cards = []
+    lines = []
+    for raw in wellfound._bounded(msg['body']).splitlines():
+        line = raw.strip()
+        link = re.fullmatch(r'View job(?::\s*(https://\S+)|:?\s+\((https://\S+)\))', line, re.I)
+        if link and (link[1] or link[2]) == source:
+            cards.append(lines)
+        if link or re.fullmatch('-{4,}', line):
+            lines = []
         elif line:
             lines.append(line)
-    return ''
+    if len(cards) != 1:
+        return {}
+    lines = cards[0]
+    hits = [index for index, value in enumerate(lines) if value.casefold() == title.casefold()]
+    if len(hits) != 1 or len(lines) < hits[0] + 3:
+        return {}
+    employer, place, *badges = lines[hits[0]+1:]
+    if not re.fullmatch(r"[\w &.,'’()+-]{2,80}", employer):
+        return {}
+    if company and company.casefold() != employer.casefold():
+        return {}
+    fields = {'company': employer}
+    if _ALERT_LOCATION.fullmatch(place):
+        fields['location'] = place
+    dates = [m[1] for line in badges if (m := re.fullmatch(
+        r'Posted (?:on )?(\d{4}-\d{2}-\d{2})', line, re.I))]
+    if len(dates) == 1:
+        try:
+            fields['posted_at'] = date.fromisoformat(dates[0]).isoformat()
+        except ValueError:
+            pass
+    return fields
 
 
 def _history(c,*,repair=False):

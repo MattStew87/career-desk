@@ -7,9 +7,20 @@ PATTERNS={
     'Washington, DC':r'\b(?:washington\s*,?\s*(?:d\.?c\.?|district of columbia)|district of columbia|dc metro|dmv area)\b',
 }
 
+def alert_only(job):
+    requirements = job.get('requirements')
+    fields = requirements.get('alert_fields', []) if isinstance(requirements, dict) else []
+    return 'location' in job.get('alert_fields', fields)
+
+
+def employer_location(job):
+    """An alert is a useful lead but cannot authorize or rule out a work location."""
+    return '' if alert_only(job) else (job.get('location') or '')
+
+
 def allowed_office(job,profile):
     # Use the posting location, never an incidental HQ/client mention in prose.
-    location=job.get('location') or ''
+    location=employer_location(job)
     if re.search(r'\bboston\s*,?\s*(?:uk|england|united kingdom)\b',location,re.I):return False
     adjacent={
         'Boston, MA':r'\b(?:Cambridge|Somerville|Brookline|Newton|Quincy|Chelsea|Everett|Revere|Medford|Milton|Watertown|Dedham|Winthrop|Arlington|Waltham|Wellesley|Belmont|Needham|Malden),?\s+(?:MA|Massachusetts)\b',
@@ -20,7 +31,7 @@ def allowed_office(job,profile):
                for city in profile.get('nonremote_locations',[]))
 
 def arrangement(job):
-    text=job.get('location') or ''
+    text=employer_location(job)
     if re.search(r'\bhybrid\b',text,re.I):return 'hybrid'
     if re.search(r'\b(?:on[- ]?site|in[- ]office)\b',text,re.I):return 'onsite'
     if re.search(r'\bremote\b|home.based',text,re.I):return 'remote'
@@ -35,7 +46,7 @@ def priority(job):
 
 def blocker(job,profile,question='',form=''):
     """A required move overrides an otherwise remote listing. Optional moves do not."""
-    location=job.get('location') or ''
+    location=employer_location(job)
     title=job.get('title') or ''
     if not allowed_office(job,profile):
         us_scope=r'\b(?:united states|usa|u\.?s\.?|north america|namer|amer|americas|worldwide|global|anywhere|massachusetts|boston)\b'
@@ -75,4 +86,4 @@ def commute_review(job):
         return False
     return bool(re.search(
         r'\b(?:Annandale|Fairfax|Vienna|Reston|Rockville|College Park|Hyattsville|Waltham|'
-        r'Wellesley|Needham|Dedham|Milton|Winthrop|Revere)\b',job.get('location') or '',re.I))
+        r'Wellesley|Needham|Dedham|Milton|Winthrop|Revere)\b',employer_location(job),re.I))
