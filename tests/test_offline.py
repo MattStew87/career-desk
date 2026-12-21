@@ -68,5 +68,14 @@ async def test_browser_blocks_wrong_origin_method_path_and_redirect():
             async with page.expect_event('requestfailed', timeout=3000):
                 await page.evaluate("location.assign('https://elsewhere.example.test/redirect')")
             assert site.blocked[-1] == ('GET', 'https://elsewhere.example.test/redirect')
+            page = await context.new_page()
+            await page.goto(ORIGIN + '/apply')
+            closed = await page.evaluate("""() => new Promise(resolve => {
+                const socket = new WebSocket('wss://other.example.test/socket')
+                socket.onopen = () => resolve(false)
+                socket.onclose = () => resolve(true)
+                setTimeout(() => resolve(false), 3000)
+            })""")
+            assert closed and site.blocked[-1] == ('WS', 'wss://other.example.test/socket')
         finally:
             await browser.close()
