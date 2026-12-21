@@ -18,6 +18,7 @@ from .profile import Preferences, Profile, readiness
 from .providers import DailyLimitReached, ProviderUnavailable, TemporaryProviderError, STR, STRINGS, object_schema
 from .store import dump, now, uid
 from . import compensation, knowledge, captcha, recovery, answers as form_answers
+from .answer_search.rules import AI_WORDING_NOTICE, COMMITMENT, NOTICE_CHOICES, ROUTINE_PRIVACY, direct, needs_review
 from .quick_apply import application_scope
 from .research_access import ResearchUnavailable
 from .regional_boards import is_builtin
@@ -36,6 +37,71 @@ class ApplicationStepLimit(RuntimeError):
     pass
 
 
+def control_choice(control, value):
+    if control.get('type') == 'radio' or control.get('tag') == 'button':
+        return control.get('label', '')
+    if control.get('type') == 'checkbox' and value is not None:
+        return 'No' if value.lower() in ('false', 'no', 'unchecked') else 'Yes'
+    return value
+
+
+def control_allowed(bank, control, value=None):
+    question = control.get('group_label') or control.get('label', '')
+    key = form_answers.question_key(question)
+    label = control.get('label', '')
+    text = control.get('group_label', '') + ' ' + label
+    if control.get('tag') == 'select' or control.get('role') == 'combobox':
+        text += ' ' + (value or '')
+    # Standalone permission does not cover extra conditions in descriptions.
+    for detail in control.get('conditions', ()):
+        if form_answers.question_key(detail) in ('', key, form_answers.question_key(label)):
+            continue
+        if needs_review(text) or knowledge.is_ai_notice(text) or needs_review(detail) or knowledge.is_ai_notice(detail):
+            return False
+    if key in bank.conflicts or COMMITMENT.search(text):
+        return False
+    choice = control_choice(control, value)
+    if knowledge.optional_contact_question(text):
+        if not bank.permission(knowledge.OPTIONAL_CONTACT):
+            return False
+        if control.get('type') == 'checkbox':
+            return value in (None, 'false', 'no', 'unchecked')
+        return choice is None or bool(re.match(r'^no\b', choice, re.I))
+    if knowledge.is_ai_notice(text) or re.search(r'\bprivacy\b', text, re.I):
+        if form_answers.question_key(label) not in NOTICE_CHOICES | {key, ''}:
+            return False
+        if choice is not None and form_answers.question_key(choice) not in NOTICE_CHOICES:
+            return False
+        if AI_WORDING_NOTICE.fullmatch(key):
+            return bool(bank.permission(knowledge.AI_NOTICE_PERMISSION))
+        return bool(control.get('required') and ROUTINE_PRIVACY.fullmatch(key)
+                    and bank.permission(knowledge.PRIVACY_PERMISSION))
+    saved = bank.by_question.get(key)
+    if saved and choice and (control.get('type') in ('radio', 'checkbox') or
+                            control.get('tag') in ('select', 'button') or control.get('role') == 'combobox'):
+        if not bank.supports_copy(saved, choice):
+            return False
+    if saved and choice and choice.casefold() in ('yes', 'no') and saved['answer'].casefold() in ('yes', 'no'):
+        if choice.casefold() != saved['answer'].casefold():
+            return False
+    if not needs_review(text):
+        return True
+    # Only an exact user-saved answer can repeat a reviewed acknowledgment.
+    return bool(saved and saved['source'] == 'user' and re.search(r'\backnowledg\w*\b', question, re.I)
+                and re.search(r'\breviewed\b', question, re.I)
+                and not re.search(r'\b(consent|authori[sz]e|terms|permission)\b', text, re.I)
+                and (choice is None or choice.strip().casefold() == saved['answer'].strip().casefold()))
+
+
+async def validate_reuse(store, element, action, value):
+    control = await element.evaluate(CONTROL_JS)
+    bank = knowledge.AnswerBank(store)
+    if not bank.sources_current(action.get('fact_sources'), value=control_choice(control, value)):
+        raise ValueError('The cited answer or résumé is no longer current.')
+    if not control_allowed(bank, control, value):
+        raise ValueError('This application question needs your review.')
+
+
 ACTION_SCHEMA=object_schema({
     'action':{'type':'string','enum':['fill','fill_many','select','check','click','upload','password','otp','navigate','scroll','visual','click_xy','submit','ask','done']},
     'target':STR,'value':STR,'reason':STR,'question':STR,'fact_sources':STRINGS,
@@ -49,7 +115,52 @@ Write specific, natural first-person answers: lead with the relevant work actual
 For custom dropdowns, use select with the intended answer; the controller opens and searches the menu. search_value is typed search text, not a committed selection. If available, use the exact actual option label. If options_needed is returned, read the newly exposed options and choose the one supported by the candidate facts; do not repeat an unavailable value. For résumé upload set value=resume, never a filename or path. For cover-letter upload value=cover_letter. Cover-letter text may use only approved resume facts and only when profile.cover_letters is true. Other document types need ask. Password action injects the site's saved password without exposing it to you; value=create generates one only when creating a NEW account. Use otp immediately when the site asks for an emailed verification/security code; the controller checks Gmail and retries briefly. Do not ask the candidate for a code before trying otp. Email codes are separate from CAPTCHA challenges. Account creation is allowed only when the supplied flag is true. Keep both compensation minimums private. Use desired_salary exactly for a required single annual USD base salary number, already adjusted to the employer range. Use salary_statement when discussing expectations. Never substitute a previous form's amount or treat base salary as total compensation. Ask if the amount is unavailable, units or currency differ, or compensation history is required.
 Use click for navigation/Next/Continue, submit ONLY for the final application submission. Never submit through navigate or click_xy. If a button may submit the application, use submit. Account login/registration clicks are separate from application submission. Do not click a final application button a second time unless the controller returned validation and submission_state is none: that means client-side validation prevented every network request. In that case correct the fields and submit again; do not ask the candidate to submit manually. Some employers retain stale validation messages after a field has been corrected. A successful committed dropdown selection can therefore still show its previous error until submission is tried again. When submission_state is none and the corrected form is ready, use submit once to revalidate before declaring the control broken. Native required flags on each option in a checkbox group do not by themselves mean every interest must be selected; use the actual group question and site response. If the agent cannot operate a control, use ask with an empty question and explain the technical issue instead of asking the candidate to operate the browser. done is only appropriate when the page explicitly confirms receipt. ask if an application is closed, if terms require personal attestations beyond approved facts, or an unexpected purchase/identity check appears. For CAPTCHA/security challenges, ask with an empty question and explain that site verification is blocking the agent; do not instruct the user to operate a browser. visual requests a screenshot when DOM information is inadequate; then click_xy can interact with a non-submission control. x/y are viewport pixels. scroll value=down or up. Textarea value_length and word_count describe the full saved field, even if its displayed preview is shortened. Do not infer lost text from a shortened preview. Keep reason concise.'''
 
+CONTROL_JS=r'''target => {
+ const e=target.closest('label')?.control||target.closest('input,textarea,select,button,a,[role=button],[role=checkbox],[role=radio],[role=option],[role=combobox]')||target;
+ const groupLabel=e=>{const group=e.closest('fieldset,[role="radiogroup"],[role="group"],.ashby-application-form-field-entry');return group?(group.querySelector('legend,.ashby-application-form-question-title')?.textContent||group.getAttribute('aria-label')||(group.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ')).trim():''};
+const label=(e.labels&&[...e.labels].map(x=>{const n=x.cloneNode(true);n.querySelectorAll('input,select,textarea,button').forEach(c=>c.remove());return n.textContent.trim()}).join(' '))||e.getAttribute('aria-label')||(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.getAttribute('placeholder')||e.innerText||e.name||e.id;
+ const group_label=groupLabel(e);
+ const conditions=new Set();
+ const add=text=>{
+   text=text?.trim();
+   if(!text||text===label||text===group_label)return;
+   if(text.length>500||conditions.size>=8)conditions.add('Additional conditions');
+   else conditions.add(text);
+ };
+ const scope=[e,...(e.labels||[])];
+ for(let p=e.parentElement;p;p=p.parentElement){
+   if(!p.matches('fieldset,[role=group],[role=radiogroup],.ashby-application-form-field-entry'))continue;
+   scope.push(p);
+   const heading=p.querySelector('legend,.ashby-application-form-question-title');
+   if(heading){scope.push(heading);add(heading.textContent)}
+ }
+ for(const node of scope){
+   for(const attr of ['aria-label','aria-description','title'])add(node.getAttribute(attr));
+   for(const attr of ['aria-describedby','aria-details','aria-labelledby']){
+     for(const id of (node.getAttribute(attr)||'').split(/\s+/).filter(Boolean)){
+       add(document.getElementById(id)?.textContent||'Unresolved description');
+     }
+   }
+ }
+ if(/privacy|consent|acknowledg|agree|own words|ai[- ](?:generated|assisted)/i.test(label+' '+group_label)){
+   const anchor=e.closest('label')||e;
+   const group=e.closest('fieldset,[role=group],[role=radiogroup],.ashby-application-form-field-entry');
+   add(e.matches('button,[role=button],[role=checkbox],[role=radio]')?e.innerText:'');
+   for(const item of new Set([...(group?.childNodes||[]),anchor.previousSibling,anchor.nextSibling,
+                              anchor.previousElementSibling,anchor.nextElementSibling])){
+     if(item?.nodeType===Node.TEXT_NODE){add(item.textContent);continue}
+     if(item?.nodeType!==Node.ELEMENT_NODE)continue;
+     if(!item||item===anchor||item.matches('input,textarea,select,button,label,legend,script,style')||
+        item.querySelector('input,textarea,select,button,label')||!item.getClientRects().length)continue;
+     add(item.innerText);
+   }
+ }
+ return {label,group_label,conditions:[...conditions],tag:e.tagName.toLowerCase(),type:e.type||e.getAttribute('role')||'',
+         role:e.getAttribute('role')||'',required:!!e.required||e.getAttribute('aria-required')==='true'};
+}'''
+
 OBSERVE_JS=r'''() => {
+ const control='''+CONTROL_JS+r''';
  const visible=e=>!!(e.getClientRects().length)&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[aria-hidden=true]');
  const controls=[];
  const error=e=>e.getAttribute('aria-invalid')==='true'?((e.getAttribute('aria-errormessage')||e.getAttribute('aria-describedby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.validationMessage||'Invalid field'):'';
@@ -57,7 +168,6 @@ OBSERVE_JS=r'''() => {
  const listIds=e=>((e.getAttribute('aria-controls')||'')+' '+(e.getAttribute('aria-owns')||'')).trim().split(/\s+/).filter(Boolean);
  const ownedLists=new Set([...document.querySelectorAll('[role=combobox]')].flatMap(listIds));
  const comboOptions=e=>listIds(e).flatMap(id=>[...(document.getElementById(id)?.querySelectorAll('[role=option]')||[])]).filter(n=>visible(n)&&n.getAttribute('aria-disabled')!=='true').map(n=>({label:n.innerText.trim(),value:n.innerText.trim()}));
- const groupLabel=e=>{const group=e.closest('fieldset,[role="radiogroup"],[role="group"],.ashby-application-form-field-entry');return group?(group.querySelector('legend,.ashby-application-form-question-title')?.textContent||group.getAttribute('aria-label')||(group.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ')).trim():''};
  // Keep IDs attached to their DOM elements across observations. Menus and
  // validation messages can insert controls between planning and acting.
  window.__careerControlSequence=window.__careerControlSequence||0;
@@ -66,8 +176,8 @@ OBSERVE_JS=r'''() => {
    if(e.getAttribute('role')==='option'&&ownedLists.has(e.closest('[role=listbox]')?.id)) continue;
    if(controls.length>=180) break;
    const id=e.getAttribute('data-career-id')||'c'+window.__careerControlSequence++;e.setAttribute('data-career-id',id);
-   const label=(e.labels&&[...e.labels].map(x=>{const n=x.cloneNode(true);n.querySelectorAll('input,select,textarea,button').forEach(c=>c.remove());return n.textContent.trim()}).join(' '))||e.getAttribute('aria-label')||(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.getAttribute('placeholder')||e.innerText||e.name||e.id;
-   controls.push({id,dom_id:e.id||'',tag:e.tagName.toLowerCase(),type:e.type||e.getAttribute('role')||'',role:e.getAttribute('role')||'',label:label.slice(0,400),name:e.name||'',group_label:groupLabel(e),autocomplete:e.autocomplete||'',required:!!e.required||e.getAttribute('aria-required')==='true',validation_error:error(e).slice(0,400),disabled:!!e.disabled||e.getAttribute('aria-disabled')==='true',value:e.type==='password'||(e.value&&(e.autocomplete==='one-time-code'||[label,e.name,e.id].some(v=>/security.?code|verification.?code|one.?time.?code|passcode|security-input|\botp\b|^code$|^digit[ _-]*\d+$/i.test(v||''))))?'[redacted]':e.type==='file'?(e.files.length?'[file attached]':''):(e.getAttribute('role')==='combobox'?(selected(e)||(e.getAttribute('aria-expanded')==='true'?'':e.value)||''):(e.getAttribute('aria-pressed')==='true'?e.innerText:(e.value||''))).slice(0,e.tagName==='TEXTAREA'?6000:500),value_length:e.tagName==='TEXTAREA'?e.value.length:null,word_count:e.tagName==='TEXTAREA'?e.value.trim().split(/\s+/).filter(Boolean).length:null,search_value:e.getAttribute('role')==='combobox'&&e.getAttribute('aria-expanded')==='true'?(e.value||''):'',checked:!!e.checked||e.getAttribute('aria-pressed')==='true',pressed:e.getAttribute('aria-pressed'),field_path:e.closest('[data-field-path]')?.getAttribute('data-field-path')||'',options:e.tagName==='SELECT'?[...e.options].map(o=>({label:o.label,value:o.value})):e.getAttribute('role')==='combobox'?comboOptions(e):[],href:e.tagName==='A'?e.href:undefined});
+   const {label,group_label,conditions}=control(e);
+   controls.push({id,dom_id:e.id||'',tag:e.tagName.toLowerCase(),type:e.type||e.getAttribute('role')||'',role:e.getAttribute('role')||'',label:label.slice(0,400),name:e.name||'',group_label,conditions,autocomplete:e.autocomplete||'',required:!!e.required||e.getAttribute('aria-required')==='true',validation_error:error(e).slice(0,400),disabled:!!e.disabled||e.getAttribute('aria-disabled')==='true',value:e.type==='password'||(e.value&&(e.autocomplete==='one-time-code'||[label,e.name,e.id].some(v=>/security.?code|verification.?code|one.?time.?code|passcode|security-input|\botp\b|^code$|^digit[ _-]*\d+$/i.test(v||''))))?'[redacted]':e.type==='file'?(e.files.length?'[file attached]':''):(e.getAttribute('role')==='combobox'?(selected(e)||(e.getAttribute('aria-expanded')==='true'?'':e.value)||''):(e.getAttribute('aria-pressed')==='true'?e.innerText:(e.value||''))).slice(0,e.tagName==='TEXTAREA'?6000:500),value_length:e.tagName==='TEXTAREA'?e.value.length:null,word_count:e.tagName==='TEXTAREA'?e.value.trim().split(/\s+/).filter(Boolean).length:null,search_value:e.getAttribute('role')==='combobox'&&e.getAttribute('aria-expanded')==='true'?(e.value||''):'',checked:!!e.checked||e.getAttribute('aria-pressed')==='true',pressed:e.getAttribute('aria-pressed'),field_path:e.closest('[data-field-path]')?.getAttribute('data-field-path')||'',options:e.tagName==='SELECT'?[...e.options].map(o=>({label:o.label,value:o.value})):e.getAttribute('role')==='combobox'?comboOptions(e):[],href:e.tagName==='A'?e.href:undefined});
  }
  const full=document.body.innerText;return {text:full.length>18000?full.slice(0,9000)+'\n[Earlier form text omitted]\n'+full.slice(-9000):full,controls};
 }'''
@@ -328,16 +438,17 @@ class BrowserRunner:
         return {'url':observation['url'],'text':text[-5000:] if has_form else text[:6500],'controls':selected,'validation_errors':observation.get('validation_errors',[])}
 
     def candidate_context(self,job,profile,page,question=None):
-        resolved=knowledge.question_resolution(self.store,job['id'])
+        bank=knowledge.AnswerBank(self.store)
+        resolved=knowledge.question_resolution(self.store,job['id'],bank=bank)
         if resolved and compensation.PAY_QUESTION.search(resolved.get('question','')):
             resolved=None
         query=question or ' '.join(c.get('group_label','')+' '+c.get('label','') for c in page['controls'] if not c.get('value') and c.get('tag')!='button')
-        facts=knowledge.search(self.store,query,limit=14 if question else 10,max_chars=6500 if question else 4500,application_answers=job['answers'])
+        facts=knowledge.search(self.store,query,limit=14 if question else 10,max_chars=6500 if question else 4500,application_answers=job['answers'],bank=bank)
         essentials={k:getattr(profile,k) for k in ('name','email','city','region','country','authorized_us','needs_sponsorship','remote_only','nonremote_locations','demographic_policy','auto_create_accounts','cover_letters')}
-        permission=knowledge.ai_notice_permission(self.store)
-        source=knowledge.source_default(self.store);subjective=knowledge.subjective_permission(self.store)
+        permission=bank.permission(knowledge.AI_NOTICE_PERMISSION)
+        source=bank.permission(knowledge.SOURCE_DEFAULT);subjective=bank.permission(knowledge.SUBJECTIVE_PERMISSION)
         return {'desired_salary':compensation.desired(job,profile),'salary_statement':compensation.statement(profile),
-                'confirmed_referrals':self.store.rows("SELECT p.name,l.referral FROM job_person l JOIN person p ON p.id=l.person_id WHERE l.job_id=? AND l.referral<>''",(job['id'],)),'profile':essentials,'candidate_evidence':facts,'answer_guidance':knowledge.SYNTHESIS,'recently_resolved_question':resolved,'job':knowledge.job_context(job,1500),'standing_permissions':{'acknowledge_ai_wording_notices':bool(permission),'source':'answer:'+permission['id'] if permission else None,'job_source_default':source['answer'] if source else None,'job_source_fact':'answer:'+source['id'] if source else None,'draft_subjective_answers_from_evidence':bool(subjective),'decline_optional_contact':bool(knowledge.optional_contact_permission(self.store)),'accept_routine_recruiting_privacy':bool(knowledge.privacy_permission(self.store))}}
+                'confirmed_referrals':self.store.rows("SELECT p.name,l.referral FROM job_person l JOIN person p ON p.id=l.person_id WHERE l.job_id=? AND l.referral<>''",(job['id'],)),'profile':essentials,'candidate_evidence':facts,'answer_guidance':knowledge.SYNTHESIS,'recently_resolved_question':resolved,'job':knowledge.job_context(job,1500),'standing_permissions':{'acknowledge_ai_wording_notices':bool(permission),'source':'answer:'+permission['id'] if permission else None,'job_source_default':source['answer'] if source else None,'job_source_fact':'answer:'+source['id'] if source else None,'draft_subjective_answers_from_evidence':bool(subjective),'decline_optional_contact':bool(bank.permission(knowledge.OPTIONAL_CONTACT)),'accept_routine_recruiting_privacy':bool(bank.permission(knowledge.PRIVACY_PERMISSION))}}
 
     def target(self,session,target):
         if not re.fullmatch(r'\d+:c\d+',target): raise ValueError('The page changed. Refresh its controls.')
@@ -707,6 +818,9 @@ class BrowserRunner:
         target=action.get('target',''); element=self.target(s,target) if target and kind!='ask' else None
         if kind in ('fill','select','check','click','upload','password','otp','submit') and element is None and not (kind=='submit' and human): raise ValueError('Choose a page control')
         profile=Profile(**self.store.get('profile',{}))
+        control=s.get('controls',{}).get(target,{})
+        if not human and kind in ('click','check','submit'):
+            await validate_reuse(self.store,element,action,value)
         if kind in ('fill','select','check'):
             field=await element.evaluate('e => [e.name,e.id,e.getAttribute("aria-label"),...[...(e.labels||[])].map(l=>l.textContent)].filter(Boolean).join(" ")')
             if not human and not profile.cover_letters and re.search(r'cover[\s_-]*letter',field,re.I):
@@ -719,10 +833,13 @@ class BrowserRunner:
             # Commit an actual option even when the planner calls it a text field.
             if kind=='fill' and await element.evaluate("e=>e.tagName==='SELECT'||e.getAttribute('role')==='combobox'||e.getAttribute('aria-haspopup')==='listbox'||!!e.closest('[role=combobox]')"):
                 kind='select'
-            if kind=='fill': await element.fill(value)
+            if kind=='fill':
+                if not human:await validate_reuse(self.store,element,action,value)
+                await element.fill(value)
             elif kind=='select':
                 if await element.evaluate('e=>e.tagName')=='SELECT':
                     value=actual_option(value,(await element.evaluate(CHOICES_JS))['options'])
+                    if not human:await validate_reuse(self.store,element,action,value)
                     await element.select_option(label=value)
                 elif await element.evaluate("e=>e.getAttribute('role')==='combobox'||e.getAttribute('aria-haspopup')==='listbox'||!!e.closest('[role=combobox]')"):
                     if await element.get_attribute('aria-expanded')!='true': await self.open_combobox(element)
@@ -737,6 +854,9 @@ class BrowserRunner:
                         # Remote/virtualized school lists initially contain only
                         # A-prefixed results. Existing options do not mean the
                         # desired answer is loaded: search, then wait for results.
+                        if not human:
+                            try:await validate_reuse(self.store,element,action,value)
+                            except ValueError:return 'options_needed'
                         await element.fill(value)
                         for _ in range(10):
                             await asyncio.sleep(.2)
@@ -750,6 +870,7 @@ class BrowserRunner:
                     owners=await element.evaluate("e=>((e.getAttribute('aria-controls')||'')+' '+(e.getAttribute('aria-owns')||'')).trim().split(/\\s+/).filter(Boolean)")
                     if not owners:raise ValueError('The dropdown has no uniquely associated options')
                     menus=frame.locator(','.join('[id='+json.dumps(owner)+']' for owner in owners))
+                    if not human:await validate_reuse(self.store,element,action,value)
                     await menus.get_by_role('option',name=value,exact=True).click()
                 else: raise ValueError('Use a select field, or open the dropdown and choose its option')
             else:
@@ -758,7 +879,6 @@ class BrowserRunner:
                     await element.click()
                 else:await element.set_checked(value.lower() not in ('false','no','unchecked'))
             job=self.store.job(job_id)
-            control=s.get('controls',{}).get(target,{})
             label=control.get('label') or action.get('question') or target
             if control.get('type')=='radio' and value.lower() not in ('false','no','unchecked'):
                 value=control['label'];label=control.get('group_label') or action.get('question') or label
@@ -779,7 +899,6 @@ class BrowserRunner:
             if CREATE_ACCOUNT.search(text) and not profile.auto_create_accounts and not human: raise ValueError('This site needs account creation. Enable it in Settings or complete registration here.')
             if await self.final_control(element,text): return await self.action(job_id,{**action,'action':'submit'},human=human)
             await element.click()
-            control=s.get('controls',{}).get(target,{})
             if control.get('pressed') is not None and control.get('group_label'):
                 job=self.store.job(job_id);frame_url=urlsplit(page.frames[int(target.split(':')[0])].url)
                 key=frame_url.netloc+frame_url.path+'#'+(control.get('field_path') or control.get('dom_id') or target)
@@ -870,6 +989,8 @@ class BrowserRunner:
             hit=await frame.evaluate('([x,y])=>{const e=document.elementFromPoint(x,y)?.closest("button,input,a,[role=button]");return {text:e?.innerText||e?.value||"",type:e?.type||""}}',[local_x,local_y])
             if FINAL_BUTTON.search(hit['text']) or hit['type']=='submit': raise ValueError('Choose the page control and use the submit action for a final application button')
             if CREATE_ACCOUNT.search(hit['text']) and not profile.auto_create_accounts and not human: raise ValueError('Account creation needs your permission')
+            if not human and hit_element:
+                await validate_reuse(self.store,hit_element,action,value)
             await page.mouse.click(x,y)
         elif kind=='submit':
             self.preflight(job_id,human=human)
@@ -1103,7 +1224,7 @@ class BrowserRunner:
                     if action['action']=='ask' and action.get('question'):
                         focused={**payload,**self.candidate_context(job,profile,page,action['question']),'proposed_question':action}
                         action=await asyncio.wait_for(self.ai.decide('answer_check',PROMPT+' '+knowledge.SYNTHESIS+' Reconsider the proposed question against the newly retrieved evidence before interrupting the candidate. Answer when supported, preserve negative experience statements, and ask only for the remaining missing fact or conflict.',focused,ACTION_SCHEMA,job_id),max(1,deadline-asyncio.get_running_loop().time()))
-                    if action['action']=='ask' and knowledge.is_ai_notice(action.get('question','')+' '+action.get('reason','')) and knowledge.ai_notice_permission(self.store):
+                    if action['action']=='ask' and AI_WORDING_NOTICE.fullmatch(form_answers.question_key(action.get('question',''))) and knowledge.ai_notice_permission(self.store):
                         raise TemporaryProviderError('This AI-wording notice is already approved. The agent must resolve the form control without requesting permission again.')
                     if Preferences(**self.store.get('preferences',{})).paused:
                         self.store.update_job(job_id,status='matched'); await self.save(job_id,'paused'); return
@@ -1182,15 +1303,14 @@ class BrowserRunner:
         names=profile.name.split() or ['']
         values={'first name':names[0],'last name':names[-1],'full name':profile.name,'name':profile.name,'email':profile.email,'email address':profile.email,'phone':profile.phone,'phone number':profile.phone,'linkedin':profile.linkedin,'linkedin profile':profile.linkedin,'linkedin url':profile.linkedin,'github':profile.github,'github url':profile.github,'city':profile.city}
         normalize=lambda text:re.sub(r'[^a-z0-9]+',' ',text.casefold()).strip()
-        from .answer_search.rules import direct
-        answers={normalize(a['question']):a for a in self.store.rows(
-            "SELECT a.id,a.question,a.answer FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at")}
-        notice_permission=knowledge.ai_notice_permission(self.store)
-        contact_permission=knowledge.optional_contact_permission(self.store)
-        referral=knowledge.source_default(self.store);job=self.store.job(job_id);company=job['company']
+        bank=knowledge.AnswerBank(self.store)
+        notice_permission=bank.permission(knowledge.AI_NOTICE_PERMISSION)
+        contact_permission=bank.permission(knowledge.OPTIONAL_CONTACT)
+        referral=bank.permission(knowledge.SOURCE_DEFAULT);job=self.store.job(job_id);company=job['company']
         changed=False
         for control in observation['controls']:
             question=control.get('group_label') or control['label']
+            if not control_allowed(bank, control):continue
             if referral and knowledge.is_source_question(question,company) and not control['value'] and not control['disabled']:
                 value=referral['answer'].strip()
                 action=None
@@ -1214,9 +1334,9 @@ class BrowserRunner:
                         await self.action(job_id,{'action':'fill','target':control['id'],'value':value,'question':question,'fact_sources':['profile:salary_default']})
                         changed=True
                 continue
-            answer=answers.get(normalize(question))
+            answer=bank.by_question.get(form_answers.question_key(question))
             if not answer and control['tag'] in ('input','select') and not control['disabled']:
-                answer=direct(question,company,profile.model_dump(),answers.values())
+                answer=direct(question,company,profile.model_dump(),bank.by_id.values())
             if answer and control['type']=='radio' and not control['disabled'] and not control['checked'] and normalize(control['label'])==answer['answer'].lower() in ('yes','no'):
                 await self.action(job_id,{'action':'check','target':control['id'],'value':'true','question':question,'fact_sources':['answer:'+answer['id']]})
                 changed=True

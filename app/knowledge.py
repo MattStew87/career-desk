@@ -8,11 +8,14 @@ import json
 import math
 import re
 from collections import Counter
+from functools import cached_property
 
 from .documents import approved_resume
-from .answers import current_answers
+from .answers import current_answers, question_key
+from .answer_search.rules import needs_review
 from . import compensation
 from .profile import Profile
+from .store import now
 
 SYNTHESIS = '''Match by intent, employer, location, dates, negation and answer choices.
 Citizenship, permanent residency, work authorization and security clearance are distinct. Never infer one from another. Give a bare Yes or No for binary questions. Prefer explicit current user rules and
@@ -58,14 +61,108 @@ OPTIONAL_CONTACT='Optional recruiting subscriptions and messaging preferences'
 PRIVACY_PERMISSION='Standing permission for required recruiting privacy notices and acknowledgments'
 
 
+class AnswerBank:
+    """One read of current evidence. Never let row order resolve conflicting answers."""
+
+    def __init__(self, store):
+        self.store = store
+        rows = store.rows("""SELECT a.*, r.sources, v.version FROM answer a
+            LEFT JOIN answer_review r ON r.answer_id=a.id
+            LEFT JOIN (SELECT answer_id, count(*) AS version FROM answer_revision
+                       GROUP BY answer_id) v ON v.answer_id=a.id
+            WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at DESC""")
+        self.conflicts = set()
+        values = {}
+        for row in rows:
+            key = question_key(row['question'])
+            value = ' '.join(row['answer'].casefold().split())
+            if values.setdefault(key, value) != value:
+                self.conflicts.add(key)
+        self.by_id = {}
+        self.by_question = {}
+        pending = [r for r in rows if question_key(r['question']) not in self.conflicts]
+        # Resolve citations only after their sources. Cycles and missing references stay out.
+        while pending:
+            unresolved = []
+            for row in pending:
+                if self.sources_current(json.loads(row['sources'] or '[]'), at=row['updated_at']):
+                    self.by_id[row['id']] = row
+                    self.by_question.setdefault(question_key(row['question']), row)
+                else:
+                    unresolved.append(row)
+            if len(unresolved) == len(pending):
+                break
+            pending = unresolved
+
+    @cached_property
+    def resumes(self):
+        with self.store.read_snapshot():
+            return approved_resumes(self.store, self.store.get('profile', {}).get('email', ''))
+
+    @cached_property
+    def resume_ids(self):
+        return {r['id'] for r in self.resumes}
+
+    @staticmethod
+    def citation(row, chunk):
+        version = row['version']
+        return f'answer:{row["id"]}:{chunk}' + (f':v{version}' if version else '')
+
+    @staticmethod
+    def supports_copy(row, value):
+        proposed = ' '.join(str(value).casefold().split())
+        current = ' '.join(row['answer'].casefold().split())
+        if proposed == current or not row['version']:
+            return True
+        if row['question'] == SOURCE_DEFAULT:
+            return proposed == current + ' jobs'
+        # A choice may repeat the field's noun. It cannot introduce new facts.
+        words = question_key(row['question']).split()
+        return any(noun in words and proposed == current + ' ' + noun for noun in ('office', 'shift'))
+
+    def sources_current(self, sources, *, value=None, at=None):
+        for source in sources or ():
+            parts = re.split(r'[:.]', source, maxsplit=2)
+            if parts[:2] == ['profile', 'background']:
+                return False
+            if parts[0] == 'resume' and (len(parts) < 2 or parts[1] not in self.resume_ids):
+                return False
+            if parts[0] == 'answer_bank':
+                row = self.by_question.get(question_key(source.partition(':')[2]))
+            elif parts[0] == 'answer':
+                row = self.by_id.get(parts[1]) if len(parts) > 1 else None
+            else:
+                continue
+            if not row or at is not None and row['updated_at'] > at:
+                return False
+            if parts[0] == 'answer' and len(parts) == 3 and ':' in parts[2]:
+                chunk = parts[2].split(':')[0]
+                if not chunk.isdigit() or source != self.citation(row, chunk):
+                    return False
+                continue
+            if at is not None or value is None:
+                continue
+            # A legacy plan can cite the same ID before and after a correction.
+            # Once revised, accept only a direct copy or a supported conversion.
+            if not self.supports_copy(row, value):
+                return False
+        return True
+
+    def permission(self, question):
+        row = self.by_question.get(question_key(question))
+        if not row or row['question'] != question or row['source'] != 'user':
+            return None
+        pattern = {SOURCE_DEFAULT: r'\S', PRIVACY_PERMISSION: r'(?:yes|accept)\b',
+                   OPTIONAL_CONTACT: r'no\b'}.get(question, r'yes\b')
+        return row if re.match(pattern, row['answer'].strip(), re.I) else None
+
+
 def privacy_permission(store):
-    row=store.one('SELECT id,answer FROM answer WHERE question=?',(PRIVACY_PERMISSION,))
-    return row if row and re.match(r'^(?:yes|accept)\b',row['answer'].strip(),re.I) else None
+    return AnswerBank(store).permission(PRIVACY_PERMISSION)
 
 
 def optional_contact_permission(store):
-    row=store.one('SELECT id,answer FROM answer WHERE question=?',(OPTIONAL_CONTACT,))
-    return row if row and re.match(r'^no\b',row['answer'].strip(),re.I) else None
+    return AnswerBank(store).permission(OPTIONAL_CONTACT)
 
 
 def optional_contact_question(text):
@@ -74,12 +171,11 @@ def optional_contact_question(text):
 
 
 def source_default(store):
-    return store.one('SELECT id,answer FROM answer WHERE question=?',(SOURCE_DEFAULT,))
+    return AnswerBank(store).permission(SOURCE_DEFAULT)
 
 
 def subjective_permission(store):
-    row=store.one('SELECT id,answer FROM answer WHERE question=?',(SUBJECTIVE_PERMISSION,))
-    return row if row and re.match(r'^yes\b',row['answer'].strip(),re.I) else None
+    return AnswerBank(store).permission(SUBJECTIVE_PERMISSION)
 
 
 def is_source_question(text,company=''):
@@ -88,12 +184,12 @@ def is_source_question(text,company=''):
 
 
 def ai_notice_permission(store):
-    answer=store.one('SELECT id,answer FROM answer WHERE question=?',(AI_NOTICE_PERMISSION,))
-    return answer if answer and re.match(r'^yes\b',answer['answer'].strip(),re.I) else None
+    return AnswerBank(store).permission(AI_NOTICE_PERMISSION)
 
 
 def is_ai_notice(text):
-    return bool(re.search(r'\bAI[-\s]*(?:assisted|generated)|\bown words\b|\bartificial intelligence\b',text,re.I) and re.search(r'disqualif|applicat|applicant|acknowledg|agree|authoriz|proceed|notice',text,re.I))
+    if re.search(r'\b(consent|authori[sz]e|privacy)\b',text,re.I):return False
+    return bool(re.search(r'\bAI[-\s]*(?:assisted|generated)|\bown words\b|\bartificial intelligence\b.*\b(?:wording|writing|responses)\b',text,re.I) and re.search(r'disqualif|applicat|applicant|acknowledg|agree|proceed|notice',text,re.I))
 
 
 def terms(text):
@@ -147,10 +243,11 @@ def approved_resumes(store, email):
     return [resume] if resume else []
 
 
-def index(store):
+def index(store, *, bank=None):
     profile={k:v for k,v in store.get('profile',{}).items() if k in Profile.model_fields}
-    resumes=approved_resumes(store,profile.get('email',''))
-    answers=store.rows("SELECT a.id,a.question,a.answer,a.updated_at FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at DESC")
+    bank = bank or AnswerBank(store)
+    resumes = bank.resumes
+    answers = list(bank.by_id.values())
     library=store.rows("SELECT * FROM evidence WHERE state='verified' ORDER BY id")
     values={k:v for k,v in profile.items() if k!='primary_email' and not k.startswith('salary_') and v not in ('',None)}
     signature=hashlib.sha256(json.dumps([values,[(r['id'],r['text']) for r in resumes],answers,library],sort_keys=True).encode()).hexdigest()
@@ -204,7 +301,7 @@ def index(store):
         parts=[row['answer']] if len(row['answer'])<=1600 else chunks(row['answer'],1600)
         for n,part in enumerate(parts):
             text=row['question']+'\nAnswer: '+part
-            facts.append({'source':f'answer:{row["id"]}:{n}','text':text,'priority':2,'terms':terms(text)})
+            facts.append({'source':bank.citation(row, n),'text':text,'priority':2,'terms':terms(text)})
     for row in library:
         add('evidence:'+row['id'],row['text'],2,row['category'])
     _cache[key]=(signature,facts)
@@ -212,16 +309,16 @@ def index(store):
 
 
 def answer_category(question):
-    if question in (AI_NOTICE_PERMISSION,SOURCE_DEFAULT,SUBJECTIVE_PERMISSION,OPTIONAL_CONTACT) or is_ai_notice(question) or re.search(r'privacy|consent|acknowledg|standing permission|role is closed',question,re.I): return 'permission'
+    if question in (AI_NOTICE_PERMISSION,SOURCE_DEFAULT,SUBJECTIVE_PERMISSION,OPTIONAL_CONTACT) or is_ai_notice(question) or needs_review(question) or re.search(r'role is closed',question,re.I): return 'permission'
     if re.search(r'\bexperience\b|practices.*worked|challenges.*face',question,re.I):return 'experience'
     if re.search(r'how.*(?:hear|learn)|source|relocat|remote|travel|opt in',question,re.I): return 'preference'
     return 'experience'
 
 
-def search(store,query,*,limit=10,max_chars=5500,application_answers=None):
+def search(store,query,*,limit=10,max_chars=5500,application_answers=None,bank=None):
     original,widened=expanded(query)
-    indexed=index(store)
-    active_resume_ids={f['source'].split(':')[1] for f in indexed if f['source'].startswith('resume:')}
+    bank = bank or AnswerBank(store)
+    indexed=index(store, bank=bank)
     # Identical résumé sections count once for ranking and prompt space.
     unique={}
     for fact in indexed:
@@ -230,7 +327,9 @@ def search(store,query,*,limit=10,max_chars=5500,application_answers=None):
         unique.setdefault(key,fact)
     facts=list(unique.values())
     for key,value in current_answers(application_answers or {}).items():
-        if compensation.PAY_QUESTION.search(str(key)) or not sources_current(value.get('sources',[]),active_resume_ids):continue
+        if question_key(key) in bank.conflicts or answer_category(key)=='permission':continue
+        if compensation.PAY_QUESTION.search(str(key)) or not bank.sources_current(
+                value.get('sources'), value=value.get('value'), at=value.get('at')):continue
         text=str(key)+': '+str(value.get('value',''))
         facts.append({'source':'application:'+str(key),'text':text[:1600],'priority':1,'terms':terms(text)})
     frequencies=Counter(t for fact in facts for t in fact['terms'])
@@ -260,22 +359,26 @@ def search(store,query,*,limit=10,max_chars=5500,application_answers=None):
     return {'evidence':picked,'sources_searched':len(facts),'context_characters':used}
 
 
-def sources_current(sources, resume_ids):
-    for source in sources or ():
-        parts=re.split(r'[:.]',source,maxsplit=2)
-        if parts[:2]==['profile','background']:
-            return False
-        if parts[0]=='resume' and (len(parts)<2 or parts[1] not in resume_ids):
-            return False
-    return True
-
-
-def question_resolution(store, job_id):
+def question_resolution(store, job_id, *, bank=None):
     saved=store.get('question_resolution:'+job_id)
     if not saved:
         return None
-    resumes=approved_resumes(store,store.get('profile',{}).get('email',''))
-    return saved if sources_current(saved.get('sources',[]),{r['id'] for r in resumes}) else None
+    bank = bank or AnswerBank(store)
+    question = saved.get('question', '')
+    if question_key(question) in bank.conflicts or needs_review(question):
+        return None
+    # User resolutions cite an answer ID directly. Model citations also include a chunk.
+    sources = []
+    for source in saved.get('sources', []):
+        if source.startswith('answer:') and source.count(':') == 1:
+            aid = source.split(':')[1]
+            row = bank.by_id.get(aid)
+            if row and row['answer'] != saved.get('answer'):
+                return None
+            if not row and not re.fullmatch('[a-f0-9]{24}', aid):
+                continue  # Legacy job-local labels predate saved answer IDs.
+        sources.append(source)
+    return saved if bank.sources_current(sources, value=saved.get('answer'), at=saved.get('at')) else None
 
 
 def job_context(job,max_chars=7000):
@@ -323,8 +426,11 @@ def refresh_reviews(store,changed_text,exclude=None):
             store.enqueue('evaluate',job['id'],priority=-5)
 
 
-async def supported_answer(store,ai,jid,question,context,facts,*,preview=False):
+async def supported_answer(store,ai,jid,question,context,facts,*,preview=False,bank=None):
     """Draft from cited evidence only. The caller owns any workflow change."""
+    bank = bank or AnswerBank(store)
+    if needs_review(question) or question_key(question) in bank.conflicts:
+        return None
     if compensation.PAY_QUESTION.search(question):
         if context.get('options'):return None
         answer=compensation.form_answer(question,store.job(jid),Profile(**store.get('profile',{})))
@@ -341,11 +447,19 @@ For general educational completion questions, compare the completed degree with 
 For a role-specific credential or clearance requirement, distinguish a mandatory form field from a mandatory job qualification. Use a not-applicable choice when the posting clearly makes the qualification optional and that choice is offered. Never assume the applicant lacks a credential just because it is absent from their résumé.
 If options are provided, return exactly one supplied label supported by the evidence. Otherwise give a plain answer. When unsupported leave answer empty and ask one short question in missing_detail naming the missing fact. Otherwise leave missing_detail empty.'''
     result=await ai.decide('answer_check',instructions,
-        {'question':question,'job_context':context,'candidate_evidence':facts,'subjective_choices_delegated':bool(subjective_permission(store))},object_schema(fields),jid)
+        {'question':question,'job_context':context,'candidate_evidence':facts,'subjective_choices_delegated':bool(bank.permission(SUBJECTIVE_PERMISSION))},object_schema(fields),jid)
     if preview and not result['answerable'] and result.get('missing_detail','').strip():
         return {'answerable':False,'answer':'','missing_detail':result['missing_detail'].strip()[:300]}
     sources={f['source'] for f in facts['evidence']}
     if not result['answerable'] or not result['answer'].strip() or not result['sources'] or not set(result['sources'])<=sources:return None
+    current = AnswerBank(store)
+    if question_key(question) in current.conflicts or current.resume_ids != bank.resume_ids:
+        return None
+    for source in result['sources']:
+        if source.startswith('answer:'):
+            aid = source.split(':')[1]
+            if aid not in current.by_id or current.by_id[aid] != bank.by_id.get(aid):
+                return None
     cited=[f for f in facts['evidence'] if f['source'] in result['sources']]
     if all(f['source'].startswith('application:') for f in cited):return None
     from .answer_search.ranking import tags
@@ -367,7 +481,8 @@ async def revisit_waiting(store,ai,limit=5):
     for task in rows:
         question=json.loads(task['details'])['question']
         job=store.job(task['job_id'])
-        facts=search(store,question,limit=14,max_chars=6500,application_answers=job['answers'])
+        bank=AnswerBank(store)
+        facts=search(store,question,limit=14,max_chars=6500,application_answers=job['answers'],bank=bank)
         context={k:job[k] for k in ('company','title','location')}
         context['options']=json.loads(task['details']).get('options',[])
         if compensation.PAY_QUESTION.search(question):
@@ -381,7 +496,7 @@ async def revisit_waiting(store,ai,limit=5):
         if store.get(key)==signature:continue
         if checked>=limit:break
         checked+=1
-        result=await supported_answer(store,ai,task['job_id'],question,context,facts)
+        result=await supported_answer(store,ai,task['job_id'],question,context,facts,bank=bank)
         store.set(key,signature)
         if not result:continue
         if json.loads(task['details']).get('multiple'):continue
@@ -389,7 +504,7 @@ async def revisit_waiting(store,ai,limit=5):
         if not current or current['details']!=task['details'] or json.loads(current['details']).get('question')!=question or json.loads(current['details']).get('answer_submission'):continue
         job=store.job(task['job_id'])
         if job['status']!='needs_you' or job['archived'] or job['submission_state']!='none':continue
-        store.set('question_resolution:'+job['id'],{'question':question,'answer':result['answer'],'sources':result['sources']})
+        store.set('question_resolution:'+job['id'],{'question':question,'answer':result['answer'],'sources':result['sources'],'at':now()})
         queue_application(store,job['id'])
         store.event('answer_reused','Existing candidate evidence resolved the question; application queued',job['id'],{'question':question,'answer':result['answer'],'sources':result['sources']})
         resumed+=1

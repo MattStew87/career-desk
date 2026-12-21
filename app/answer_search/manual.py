@@ -7,8 +7,7 @@ from .. import answers, compensation, knowledge
 from ..profile import Profile
 from ..store import dump, now, uid
 from ..workflow import GROUP_SQL
-from .ranking import tags
-from .rules import direct
+from .rules import direct, needs_review
 
 
 REPORTED = """EXISTS(SELECT 1 FROM event e WHERE e.job_id=j.id AND e.kind='submitting'
@@ -70,14 +69,15 @@ async def handle(store, ai, job, action, body):
     with store.connect(writing) as c:
         current = eligible(c, jid)
         # Older manual records may include the entire pasted list in their key.
-        matches=[(q,v['value']) for q,v in answers.display_answers(current).items()
+        matches=[(q,v) for q,v in answers.display_answers(current).items()
                  if answers.question_key(pasted_question(q)[0])==key]
         if len(matches)>1:
             matches=[pair for pair in matches if answers.question_key(pair[0])==answers.question_key(raw)]
             if len(matches)!=1:
                 raise ValueError('Multiple saved answers match. Edit the specific entry in Recorded answers.')
             question=matches[0][0]
-        old_label,prior=matches[0] if matches else (question,None)
+        old_label,entry=matches[0] if matches else (question,{})
+        prior=entry.get('value')
         if writing:
             value = str(body.get('answer') or '').strip()
             if not value or len(value)>10000:
@@ -94,19 +94,20 @@ async def handle(store, ai, job, action, body):
                       (uid(),jid,'manual_answer','Recorded answer for this application',
                        dump({'question':question,'previous':prior}),stamp))
             return {'ok':True}
+    bank = knowledge.AnswerBank(store)
+    if needs_review(question) or key in bank.conflicts or not bank.sources_current(
+            entry.get('sources'), value=prior, at=entry.get('at')):
+        return {'answer':'','source':'This decision needs your review.',
+                **({'recorded':True,'previous':prior} if prior is not None else {})}
     if prior is not None:
         saved=suggestion(prior,'This application',options)
         if not saved['answer']:
             saved['source']=f'Saved answer “{prior}” doesn’t match these choices. Review before replacing.'
         return {**saved,'recorded':True,'previous':prior}
-    if 'consent' in tags(question) or re.search(r'\b(sign|signature|attest|certify)\b',key):
-        return {'answer':'','source':'This decision needs your review.'}
     if compensation.PAY_QUESTION.search(question):
         value=compensation.form_answer(question,job,Profile(**store.get('profile',{})))
         return suggestion(value,'Salary preference',options) if value else {'answer':'','source':'Check the pay question and units before answering.'}
-    rows = store.rows("""SELECT a.question,a.answer FROM answer a LEFT JOIN answer_review r
-        ON r.answer_id=a.id WHERE coalesce(r.state,'ready')='ready' ORDER BY a.updated_at DESC""")
-    rule = direct(question,job['company'],store.get('profile',{}),rows)
+    rule = direct(question,job['company'],store.get('profile',{}),bank.by_id.values())
     if rule:
         return suggestion(rule['answer'],'Saved preference',options)
     query=question
@@ -114,11 +115,11 @@ async def handle(store, ai, job, action, body):
         query+=' education bachelor degree graduation'
     if 'how much notice' in key:
         query+=' notice period available to start'
-    facts = await asyncio.to_thread(knowledge.search,store,query,limit=14,max_chars=6500,application_answers=current)
+    facts = await asyncio.to_thread(knowledge.search,store,query,limit=14,max_chars=6500,application_answers=current,bank=bank)
     if not facts['evidence']:
         return {'answer':'','source':'No matching résumé or saved answer surfaced. Add the relevant detail to the question.'}
     context = dict(knowledge.job_context(job,max_chars=6000),options=options)
-    result = await knowledge.supported_answer(store,ai,jid,question,context,facts,preview=True)
+    result = await knowledge.supported_answer(store,ai,jid,question,context,facts,preview=True,bank=bank)
     if not result:
         return {'answer':'','source':'I couldn’t verify the draft against your records. Check the question and any choices.'}
     if not result['answerable']:

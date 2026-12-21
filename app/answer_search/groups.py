@@ -1,12 +1,12 @@
 """User-selected reuse across equivalent open questions. No model-based fan-out."""
 import json
 import re
-from .ranking import tags
+from .rules import needs_review
 
 
 def identity(details):
     q=details.get('question','').strip().casefold()
-    if not q or details.get('answer_submission') or 'consent' in tags(q):return None
+    if not q or details.get('answer_submission') or needs_review(q):return None
     if re.search(r'\b(this (role|position|job)|these|above|below|referral|notice|terms|permission|disclosure|certify|attest|privacy|background check|signature|compensation|salary|relocat\w*|visa|sponsor\w*|authorized|travel|hybrid|office)\b',q):return None
     q=re.sub(r'\s+',' ',q).rstrip('?. ')
     if q.startswith('are you a close relative of a government official ('):

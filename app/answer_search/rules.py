@@ -3,6 +3,34 @@ import re
 from ..location_policy import allowed_office
 
 
+COMMITMENT = re.compile(
+    r'\b(arbitration|agreements?|nda|non[- ]?disclosure|non[- ]?compete|waiv(?:e|er)|'
+    r'background (?:checks?|investigation|screening)|credit (?:checks?|report)|drug test|'
+    r'recording|record (?:my|this|your)|attest(?:ation)?|certify|signature|'
+    r'sign(?![- ](?:in|up)\b)|terms (?:and conditions|of (?:use|service)))\b', re.I)
+CONSENT = re.compile(
+    r'\b(consent|agree|authori[sz]e|permission|privacy|acknowledg\w*|'
+    r'accept (?:the |these |our )?terms)\b', re.I)
+ROUTINE_PRIVACY = re.compile(
+    r'(?:(?:i )?(?:have read and |have reviewed and )?(?:acknowledge|accept|agree to|consent to) )?'
+    r'(?:(?:the|our|your) )?(?:(?:applicant|candidate|recruiting|recruitment|application|data) )*'
+    r'privacy (?:policy|notice|consent|statement|acknowledg(?:e)?ment)')
+AI_WORDING_NOTICE = re.compile(
+    r'(?:(?:applicants|you) must use (?:their|your) own words )?'
+    r'(?:(?:i )?(?:acknowledge|accept|understand|agree to) (?:the )?)?'
+    r'(?:ai|artificial intelligence) (?:generated|assisted) '
+    r'(?:application )?(?:(?:wording |writing )?(?:notice|policy)|'
+    r'(?:wording|content|answers|responses|text) (?:are |is )?'
+    r'(?:not (?:allowed|permitted)|prohibited|(?:may |will )?disqualify (?:this application|you)))'
+    r'(?: do you (?:agree|understand|acknowledge))?')
+NOTICE_CHOICES = {'yes', 'no', 'agree', 'i agree', 'acknowledge', 'i acknowledge', 'accept', 'i accept',
+                  'acknowledged', 'i understand', 'yes i agree'}
+
+
+def needs_review(question):
+    return bool(COMMITMENT.search(question) or CONSENT.search(question))
+
+
 def direct(question,company,profile,rows):
     q=question.casefold().strip(' *?.')
     for row in rows:
