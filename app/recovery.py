@@ -11,6 +11,8 @@ SITE_REJECTED=re.compile(r"we (?:couldn['’]t|could not) submit your applicatio
 CONFIRMED=re.compile(r"\b(?:(?:thank you|thanks) for (?:applying|your application)|application (?:has been |was )?(?:successfully )?(?:received|submitted|sent)|we(?: have|’ve|'ve)? received your application|successfully applied)\b",re.I)
 _CONTRADICTION=re.compile(
     r"\b(?:failed|failure|error|unsuccessful|unable to|could not|couldn['’]t|did not|didn['’]t|"
+    r"(?:complete|finish|continue|submit) (?:your|the|this) (?:application|form)|"
+    r"application (?:is )?(?:incomplete|in progress|pending submission)|"
     r"not (?:yet |been )?(?:received|submitted|sent|created)|no application|try again|something went wrong)\b",re.I)
 _GUIDANCE=re.compile(r'\b(?:help|FAQ|you will see|(?:example|sample|preview)'
                      r'(?=\s*[:.!]|$|\s+(?:of|message|confirmation|receipt|status|response)\b))\b',re.I)

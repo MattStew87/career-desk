@@ -31,6 +31,7 @@ def test_confirmation_belongs_to_the_expected_opening(provider, host):
     ('', 'We received your application. This is a preview of the confirmation.', None, 'uncertain'),
     ('', 'Application submitted is an example of a successful status.', 200, 'uncertain'),
     ('', 'Thank you for applying! <p>Please finish the form below.</p>', None, 'uncertain'),
+    ('', 'Thank you for applying! <p>Please finish the form below.</p>', 200, 'uncertain'),
     ('', 'Application submitted. <input aria-invalid="true">', 200, 'uncertain'),
     ('', 'Thanks for applying! We could not process your application.', 200, 'uncertain'),
     ('', 'Thanks for applying. An error occurred while submitting.', 200, 'uncertain'),
@@ -40,7 +41,7 @@ def test_confirmation_belongs_to_the_expected_opening(provider, host):
     ('Application submitted', 'Application submitted <p>Fix required fields</p>', None, 'validation'),
     ('', 'Thanks for applying!', 200, 'confirmed'),
 ], ids=['failed-post', 'disconnect', 'metrics-only', 'example', 'sample', 'question', 'preview', 'postfix', 'incomplete',
-        'invalid', 'contradiction', 'inline-error', 'name', 'alert', 'unchanged', 'unsent', 'receipt'])
+        'intermediate', 'invalid', 'contradiction', 'inline-error', 'name', 'alert', 'unchanged', 'unsent', 'receipt'])
 async def test_submit_requires_fresh_uncontradicted_receipt(
     tmp_path, application_site, monkeypatch, before, after, status, expected
 ):
