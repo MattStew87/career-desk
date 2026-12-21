@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from ..store import now, uid, dump
+from ..store import now, uid, dump, preserve_posting
 from .. import compensation, roles
 from ..saic_review import SQL as SAIC,protected
 from . import shortlist
@@ -136,6 +136,7 @@ def collect(c, values, key, found, fields):
             if not seen[0] or seen[1] or seen[2] or old['status']=='skipped':
                 return jid,False
             fields.update(id=jid,external_key=old['external_key'])
+            fields['requirements']=preserve_posting(fields['requirements'],old['requirements'])
             if not fields.get('posted_at'):
                 fields['posted_at']=old['posted_at']
     fields.update(archived=1,status='discovered',submission_state='none',applied_at=None)

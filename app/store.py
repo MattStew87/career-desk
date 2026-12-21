@@ -27,6 +27,20 @@ def dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def preserve_posting(requirements, previous):
+    """Refresh assessment fields without replacing existing publisher evidence."""
+    original = json.loads(previous).get('posting')
+    if not original:
+        return requirements
+    incoming = json.loads(requirements)
+    current = incoming.get('posting') or {}
+    posting = {**current, **original}
+    if current.get('provenance') and original.get('provenance'):
+        posting['provenance'] = {**current['provenance'], **original['provenance']}
+    incoming['posting'] = posting
+    return dump(incoming)
+
+
 class Store:
     def __init__(self, directory: Path):
         self._read_connection=ContextVar('career_read_connection',default=None)
@@ -248,6 +262,9 @@ class Store:
         if r:
             for k in ('fit', 'requirements', 'answers'):
                 r[k] = json.loads(r[k])
+            number = r['requirements'].get('posting', {}).get('requisition')
+            if number:
+                r['requisition'] = number
         return r
 
     def upsert_job(self, values: dict) -> tuple[str, bool]:
@@ -268,6 +285,16 @@ class Store:
             job_id = uid()
             fields = {'id':job_id,'external_key':key,'company':'','title':'','url':'','apply_url':'','description':'','location':'','source':'manual','status':'saved','salary_min':None,'salary_max':None,'currency':'USD','salary_period':'year','fit':'{}','requirements':'{}','answers':'{}','notes':'','created_at':now(),'updated_at':now(),'last_seen':now(),'applied_at':None,'posted_at':None,'document_id':None,'submission_state':'none','archived':0}
             fields.update({k:v for k,v in values.items() if k in fields and k!='id'})
+            posting = {k: values[k] for k in ('requisition','discovery_url','provenance','platform','posting_id') if values.get(k)}
+            if posting:
+                if fields['url']:
+                    posting['posting_url'] = fields['url']
+                requirements = fields['requirements']
+                requirements = json.loads(requirements) if isinstance(requirements, str) else dict(requirements)
+                requirements['posting'] = {**posting, **requirements.get('posting', {})}
+                fields['requirements'] = dump(requirements)
+            elif isinstance(fields['requirements'], dict):
+                fields['requirements'] = dump(fields['requirements'])
             if staging:
                 return collect(c,values,key,found,fields)
             c.execute(f"INSERT INTO job ({','.join(fields)}) VALUES ({','.join('?' for _ in fields)})",tuple(fields.values()))
@@ -283,7 +310,12 @@ class Store:
         for k in ('fit','requirements','answers'):
             if k in fields and not isinstance(fields[k],str): fields[k]=dump(fields[k])
         fields['updated_at']=now()
-        self.execute(f"UPDATE job SET {','.join(k+'=?' for k in fields)} WHERE id=?", (*fields.values(),job_id))
+        with self.connect('requirements' in fields) as c:
+            if 'requirements' in fields:
+                row = c.execute('SELECT requirements FROM job WHERE id=?', (job_id,)).fetchone()
+                if row:
+                    fields['requirements'] = preserve_posting(fields['requirements'], row['requirements'])
+            c.execute(f"UPDATE job SET {','.join(k+'=?' for k in fields)} WHERE id=?", (*fields.values(),job_id))
 
     def backup(self) -> Path:
         target=self.root/'backups'/f"career-{int(now())}.sqlite3"
