@@ -42,7 +42,7 @@ for site in ('linkedin','indeed'):s.execute("INSERT INTO research_connection(sit
 jid,_=s.upsert_job({'company':'Example Company','title':'AI Engineer','status':'matched'})
 s.update_job(jid,fit={'decision':'match','score':90,'networking':{'score':85,'essential_gap':False}})
 n.ensure(s,jid)
-p={'name':'Ada Example','role':'AI Team Lead','company':'Example Company','url':'https://www.linkedin.com/in/ada-example','priority':1,'reason':'Leads the relevant AI team','angle':'Discuss integration work','sources':[{'url':'https://example.org/team','quote':'Leads AI integration work across the relevant product team. '*45,'checked_at':now()}]}
+p={'name':'Ada Example','role':'AI Team Lead','company':'Example Company','url':'https://www.linkedin.com/in/ada-example','priority':1,'reason':'Leads the relevant AI team','angle':'Discuss integration work','sources':[{'url':'https://example.org/team','quote':'Leads AI integration work across the relevant product team. '*90,'checked_at':now()}]}
 n.complete(s,s.one('SELECT * FROM research_run'),[p])
 contact_email.save(s,s.one('SELECT id FROM person')['id'],None,'retry')
 other,_=s.upsert_job({'company':'Other Company','title':'Data Engineer','status':'matched'})
@@ -160,7 +160,8 @@ try{
   expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
   await list.evaluate(el=>{el.scrollTop=0});
   const outer=await page.evaluate(()=>scrollY),box=await contactPanel.boundingBox();
-  expect(await contactPanel.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  const [content,visible]=await contactPanel.evaluate(el=>[el.scrollHeight,el.clientHeight]);
+  expect(content).toBeGreaterThan(visible);
   await page.mouse.move(box.x+box.width/2,box.y+80);await page.mouse.wheel(0,450);
   await expect.poll(()=>contactPanel.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
   expect(await page.evaluate(()=>scrollY)).toBe(outer);

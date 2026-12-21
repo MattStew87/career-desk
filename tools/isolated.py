@@ -1,5 +1,6 @@
 """Run Career Desk checks with a fresh filesystem and loopback-only network."""
 import argparse
+from contextlib import contextmanager
 import errno
 import os
 from pathlib import Path
@@ -28,18 +29,22 @@ def require_isolation():
         raise RuntimeError('The replay workspace must be empty of production state')
 
 
+@contextmanager
 def isolated_chrome():
     """Use Playwright's default launch options inside the outer Linux sandbox."""
     from playwright.async_api import BrowserType
 
     require_isolation()
-    launch = BrowserType.launch
+    def isolated_start(launch):
+        async def start(browser_type, *args, **options):
+            options.pop('chromium_sandbox', None)
+            return await launch(browser_type, *args, **options)
+        return start
 
-    async def start(browser_type, **options):
-        options.pop('chromium_sandbox', None)
-        return await launch(browser_type, **options)
-
-    return patch.object(BrowserType, 'launch', start)
+    persistent = 'launch_persistent_context'
+    with patch.object(BrowserType, 'launch', isolated_start(BrowserType.launch)), \
+            patch.object(BrowserType, persistent, isolated_start(BrowserType.launch_persistent_context)):
+        yield
 
 
 def check_network(port):
@@ -110,11 +115,11 @@ def main():
     commands = {
         'check': [],
         'pytest': [PYTHON, '-m', 'pytest', '-q', '-p', 'no:cacheprovider'],
-        'ui': ['npm', 'run', 'verify:ui'],
+        'ui': ['npm', 'run', 'verify:ui', '--'],
         'replay': [PYTHON, '-m', 'tools.replay'],
     }
-    if options.suite in {'check', 'ui'} and options.args:
-        parser.error('Extra arguments are only supported by pytest and replay')
+    if options.suite == 'check' and options.args:
+        parser.error('The isolation check takes no arguments')
     output_root = ROOT / '.test-output'
     output_root.mkdir(mode=0o700, exist_ok=True)
     if output_root.is_symlink():

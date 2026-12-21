@@ -9,11 +9,15 @@ const dist=path.join(mkdtempSync(path.join(root,'verify-')),'dist');
 const run=(command,args)=>execFileSync(command,args,{
   stdio:'inherit',env:{...process.env,CAREER_FRONTEND_DIR:dist}
 });
-run('npm',['run','build','--','--outDir',dist]);
-for(const [suite,prefix=suite] of [
+const suites=[
   ['overview'],['daily'],['review'],['pagination','pagination-ui'],
   ['networking','networking-ui'],['proactive'],['portals','portals-ui'],['resume-pair']
-]){
+];
+const names=process.argv.slice(2);
+const selected=names.length?suites.filter(([name])=>names.includes(name)):suites;
+if(names.length && selected.length!==names.length)throw new Error('Choose each browser suite by name once');
+run('npm',['run','build','--','--outDir',dist]);
+for(const [suite,prefix=suite] of selected){
   const previous=new Set(readdirSync(root));
   run(process.execPath,['tests/'+suite+'-browser.mjs',...(suite==='overview'?['--audit']:[])]);
   const output=readdirSync(root).find(d=>d.startsWith(prefix+'-')&&!previous.has(d));
@@ -21,4 +25,4 @@ for(const [suite,prefix=suite] of [
       file.endsWith('.png')&&statSync(path.join(root,output,file)).size>0))
     throw new Error(suite+' produced no browser captures');
 }
-console.log('All eight browser suites passed on '+dist);
+console.log(selected.length+' browser suites passed on '+dist);
