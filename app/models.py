@@ -52,8 +52,10 @@ def route(p,purpose,provider,*,escalate=False):
 
 
 def prices(model):
+    if model in CATALOG:
+        return CATALOG[model]
     for name,rates in CATALOG.items():
-        if model==name or model.startswith(name+'-20'): return rates
+        if model.startswith(name+'-20'): return rates
     return None
 
 
