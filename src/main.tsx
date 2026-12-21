@@ -716,7 +716,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
       </div>}
     </div>
     <div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
-    {job.status==='interview'&&<div className="detail-section">
+    {tab==='details'&&job.status==='interview'&&<div className="detail-section">
       <Field label="Interview stage" hint="Update after you book a time or finish the interview.">
         <select value={job.interview_stage||'needs_scheduling'} disabled={interviewSaving} onChange={async e=>{
           const stage=e.target.value;setInterviewSaving(true);

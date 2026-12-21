@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import json
+from contextlib import nullcontext
 from datetime import datetime,timedelta
 from zoneinfo import ZoneInfo
 
@@ -11,7 +12,7 @@ from playwright.async_api import TimeoutError as BrowserTimeout
 from . import networking, discovery, matching, recovery, knowledge, company_policy, compensation
 from .browser import ApplicationStepLimit
 from .mail import classify_pending, classify_known_mail
-from .profile import Preferences, readiness
+from .profile import Profile, Preferences, readiness
 from .providers import ProviderUnavailable, DailyLimitReached, TemporaryProviderError, ProviderCooldown, provider_cooldown
 from .store import now
 from .research_access import ResearchUnavailable
@@ -21,7 +22,7 @@ class Worker:
     def __init__(self,store,ai,browser,gmail,telegram):
         self.store,self.ai,self.browser,self.gmail,self.telegram=store,ai,browser,gmail,telegram
         self.runner=None;self.scheduler=None;self.lockfile=None;self.active=None;self.background=None;self.extra_workers=[]
-        self.mail_watch=None;self.mail_lock=asyncio.Lock()
+        self.mail_watch=None;self.mail_lock=asyncio.Lock();self.grading_lock=asyncio.Lock()
         self.actives={}
         self.answer_waiters={}
         from .research import Research
@@ -58,7 +59,7 @@ class Worker:
         self.proactive.start()
         self.runner=asyncio.create_task(self.loop(('apply',)))
         self.background=asyncio.create_task(self.loop(('scan','posting_check','company_board','contact_email')))
-        self.extra_workers=[asyncio.create_task(self.loop(kinds)) for kinds in [('apply',),('import',),('mail',),('answer','questions'),*[('evaluate','network_score')]*3]]
+        self.extra_workers=[asyncio.create_task(self.loop(kinds)) for kinds in [('apply',),('import',),('mail',),('answer','questions'),('reader_repair',),*[('evaluate','network_score')]*3]]
         from .saic_review import clock
         self.extra_workers.append(asyncio.create_task(clock(self.store,self.ai)))
         self.scheduler=asyncio.create_task(self.schedule())
@@ -90,6 +91,9 @@ class Worker:
                         self.mail_watch=asyncio.create_task(self.watch_submission_mail())
                     elif not watching and stamp-self.store.get('mail_scheduled',0)>=p.mail_minutes*60:
                         self.store.enqueue('mail');self.store.set('mail_scheduled',stamp)
+                if stamp-self.store.get('reader_repairs_scheduled',0)>=3600:
+                    from .reader_repairs import schedule as schedule_reader_repairs
+                    schedule_reader_repairs(self.store);self.store.set('reader_repairs_scheduled',stamp)
                 if stamp-last_telegram>=30:
                     try:
                         await self.telegram.tick();self.store.set('telegram_error',None)
@@ -148,6 +152,9 @@ class Worker:
         elif kind=='contact_email':
             from .contact_email import check
             await check(self.store,payload['person_id'],public_checked=payload.get('public_checked',False))
+        elif kind=='reader_repair':
+            from .reader_repairs import repair
+            await repair(self.store,payload['source_id'])
         elif kind=='company_board':
             from .company_boards import discover
             await discover(self.store,payload['company'])
@@ -160,7 +167,11 @@ class Worker:
             await process_saved_answer(self.store,self.ai,payload)
             for listener in self.answer_waiters.get(payload['task_id'],()):
                 listener.set()
-        elif kind=='evaluate': await matching.evaluate(self.store,self.ai,job_id)
+        elif kind=='evaluate':
+            if self.store.get('batch_grading_enabled',False) and run['attempts']==0:
+                await self.evaluate_group(run)
+            else:
+                await matching.evaluate(self.store,self.ai,job_id)
         elif kind=='network_score':
             from .networking_score import backfill
             await backfill(self.store,self.ai,job_id)
@@ -170,6 +181,90 @@ class Worker:
         elif kind=='mail': await self.check_mail()
         elif kind=='questions': await knowledge.revisit_waiting(self.store,self.ai)
         else: raise ValueError('Unknown worker task')
+
+    async def evaluate_group(self,first):
+        from .batch_grading import grade_batch
+        from . import roles,saic_review
+        from .workflow import capacity
+        p=Preferences(**self.store.get('preferences',{}))
+        gate=nullcontext() if p.daily_volume_uncapped and not p.daily_model_call_limit else self.grading_lock
+        async with gate:
+            p=Preferences(**self.store.get('preferences',{}))
+            if p.paused:
+                self.store.execute("UPDATE run SET state='queued',available_at=?,attempts=max(0,attempts-1) WHERE id=?",(now()+60,first['id']))
+                raise discovery.ScanPaused()
+            profile=Profile(**self.store.get('profile',{})).model_dump()
+            names=('preferences','application_drain','daily_sessions','batch_grading_enabled')
+            def controls():
+                values={name:self.store.get(name) for name in names}
+                values['batch']=self.store.one("SELECT id,state FROM daily_batch WHERE state!='finished'")
+                return values
+            control_snapshot=controls()
+            def unchanged():return control_snapshot==controls()
+            job=self.store.job(first['job_id'])
+            staged=bool(job and job['archived'] and self.store.one('SELECT 1 FROM batch_item WHERE job_id=? AND position IS NULL',(job['id'],)))
+            remaining=capacity(self.store)
+            size=4 if p.daily_volume_uncapped else min(4,max(1,p.daily_match_limit-remaining['evaluations']))
+            runs=[first]
+            for _ in range(size-1):
+                extra=self.store.claim(('evaluate',),evaluation_staged=staged,first_attempt_only=True)
+                if not extra:break
+                runs.append(extra)
+                current=self.store.job(extra['job_id'])
+                self.actives[extra['id']]={'kind':'evaluate','job_id':extra['job_id'],
+                    'company':current['company'] if current else None,'started_at':now()}
+            self.publish_activity()
+            try:
+                eligible=[];jobs=[]
+                for run in runs:
+                    current=self.store.job(run['job_id'])
+                    if current and company_policy.excluded(profile,current):
+                        self.store.finish(run['id'],'cancelled','Employer excluded from job bot')
+                        continue
+                    compatible=(current and current['submission_state']=='none' and
+                        current['status'] in ('saved','discovered','review','matched') and
+                        not saic_review.belongs(current) and (not current['archived'] or staged))
+                    reason=matching.hard_exclusion(current,profile) if compatible else None
+                    if compatible and staged and not roles.plausible(current):
+                        reason=reason or 'Outside applied automation and data engineering.'
+                    if not compatible or reason:
+                        await matching.evaluate(self.store,self.ai,run['job_id'],graded_result=None)
+                        if run!=first:self.store.finish(run['id'])
+                        continue
+                    eligible.append(run);jobs.append(current)
+                if eligible:
+                    owner=self
+                    class Guarded:
+                        async def decide(self,*args,**kwargs):
+                            if (not unchanged() or owner.store.get('preferences',{}).get('paused',True)
+                                    or Profile(**owner.store.get('profile',{})).model_dump()!=profile):
+                                raise discovery.ScanPaused()
+                            return await owner.ai.decide(*args,**kwargs)
+                    results=await grade_batch(self.store,Guarded(),jobs,profile,defer_networking=staged)
+                    current_profile=Profile(**self.store.get('profile',{})).model_dump()
+                    if not unchanged() or self.store.get('preferences',{}).get('paused',True) or current_profile!=profile:
+                        raise discovery.ScanPaused()
+                    for run,result in zip(eligible,results,strict=True):
+                        if not unchanged():raise discovery.ScanPaused()
+                        await matching.evaluate(self.store,self.ai,run['job_id'],graded_result=result)
+                        if run!=first:self.store.finish(run['id'])
+            except BaseException as error:
+                for extra in runs[1:]:
+                    state=self.store.one('SELECT state FROM run WHERE id=?',(extra['id'],))
+                    if not state or state['state']!='running':continue
+                    if isinstance(error,ProviderCooldown):
+                        self.defer_provider(extra,error)
+                    else:
+                        if isinstance(error,DailyLimitReached):
+                            retry=(datetime.now(ZoneInfo('America/New_York'))+timedelta(days=1)).replace(hour=0,minute=1,second=0,microsecond=0).timestamp()
+                        else:
+                            retry=now()+(0 if isinstance(error,asyncio.CancelledError) else 60)
+                        self.store.execute("UPDATE run SET state='queued',available_at=?,error=?,updated_at=? WHERE id=?",
+                            (retry,'Worker stopped' if isinstance(error,asyncio.CancelledError) else str(error)[:400],now(),extra['id']))
+                raise
+            finally:
+                for extra in runs[1:]:self.actives.pop(extra['id'],None)
+                self.publish_activity()
 
     async def check_mail(self):
         async with self.mail_lock:
@@ -261,7 +356,7 @@ class Worker:
                     excluded_job=self.store.job(run['job_id'])
                     if excluded_job and company_policy.excluded(self.store.get('profile',{}),excluded_job):
                         self.store.finish(run['id'],'cancelled','Employer excluded from job bot');continue
-                delayed=(p.paused and run['kind'] in ('scan','company_board','contact_email','evaluate','network_score','apply','questions')) or (run['kind'] in ('evaluate','network_score','answer','questions') and not self.ai_ready())
+                delayed=(p.paused and run['kind'] in ('scan','company_board','contact_email','reader_repair','evaluate','network_score','apply','questions')) or (run['kind'] in ('evaluate','network_score','answer','questions') and not self.ai_ready())
                 if run['kind']=='apply':
                     job=self.store.job(run['job_id'])
                     from .experience_policy import exclusion,skip
@@ -305,7 +400,8 @@ class Worker:
                 if run['kind']=='scan' and self.store.get('daily_sessions') and self.store.get('preferences',{}).get('paused'):
                     self.store.finish(run['id'],'queued')
                     continue
-                self.store.finish(run['id'])
+                if run['kind']!='evaluate' or self.store.one('SELECT state FROM run WHERE id=?',(run['id'],))['state']=='running':
+                    self.store.finish(run['id'])
                 if run['kind']=='apply':
                     job=self.store.job(run['job_id'])
                     if job and job['status']=='needs_you':

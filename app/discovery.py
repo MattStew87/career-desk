@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 from bs4 import BeautifulSoup
 
 from .net import canonical_url, fetch, plain
-from .posting_page import application_url, employer_page, primary_posting, requisition
+from .posting_page import application_url, employer_page, primary_posting, requisition, visible_job_location
 from .store import now, uid
 from .matching import hard_exclusion, evaluation_priority
 from .roles import title_candidate
@@ -249,6 +249,9 @@ def parse_job_page(url,html,*,visible_company='',document_url=None):
         job.update(title=plain(str(title))[:200] if title else 'Imported role',company='',description=description,
                    provenance={'description':'html.text'})
         if title:job['provenance']['title']='html.'+title.name
+        location=visible_job_location(soup)
+        if location:
+            job['location']=location;job['provenance']['location']='html.job_location'
     if employer_page(url):
         job['apply_url']=application_url(soup,document_url or url,job.get('requisition',''))
         if job['apply_url']:job['provenance']['apply_url']='html.apply_link'
@@ -543,17 +546,15 @@ async def scan(store):
             except Exception as e:
                 totals['errors']+=1
                 if not active(source):continue
-                if source['kind']=='generated':
-                    from .generated_readers import maintain
-                    controls={k:store.get(k) for k in ('preferences','application_drain')}
-                    try:
-                        board=json.loads(source['locator'])['board']
-                        await maintain(store,source['name'],board,controls=controls,source_id=source['id'])
-                    except Exception as repair:
-                        store.event('source_repair','Reader repair failed',details={'id':source['id'],'error':type(repair).__name__})
+                if source['kind']=='generated' and isinstance(e,ValueError):
+                    from .reader_repairs import rollback
+                    rollback(store,source['id'])
                 label=f'HTTP {e.response.status_code}' if isinstance(e,httpx.HTTPStatusError) else type(e).__name__
                 store.execute('UPDATE source SET last_checked=?,last_error=? WHERE id=? AND enabled=1 AND kind=? AND locator=?',
                               (now(),f'{label}: source unavailable; retry next scan',source['id'],source['kind'],source['locator']))
+                if source['kind']=='generated':
+                    from .reader_repairs import schedule as schedule_repairs
+                    schedule_repairs(store)
             completed.add(source['id'])
             await asyncio.sleep(.2)
     await asyncio.gather(*(scan_next() for _ in range(4)))

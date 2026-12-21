@@ -156,3 +156,56 @@ async def test_navigation_only_listing_gets_one_rendered_fallback(monkeypatch):
  program = await gr.build('Example', BOARD)
  assert len(program['tests']['sample_urls']) == 2
  assert sum(kwargs.get('browser', False) for _, kwargs in calls) == 1
+
+
+def test_reader_extracts_jobposting_itemlist_without_anchor_tags():
+ html='<script type="application/ld+json">'+json.dumps({'@type':'ItemList','itemListElement':[
+  {'@type':'ListItem','item':{'@type':'JobPosting','title':'Data Engineer','url':'/opportunities/one'}},
+  {'@type':'ListItem','item':{'@type':'JobPosting','title':'Software Engineer','url':'/opportunities/two'}},
+  {'@type':'ListItem','item':{'@type':'JobPosting','title':'Software Engineer','url':'https://other.example/opportunities/three'}},
+ ]})+'</script>'
+ program=gr.propose(BOARD,html)
+ assert gr.execute(program,html,BOARD)==['https://example.org/opportunities/two','https://example.org/opportunities/one']
+
+
+def test_reader_supports_explicit_data_urls_and_accessible_labels():
+ html='<h3 id="role-one">Data Engineer</h3><button data-job-url="/opportunities/one" aria-labelledby="role-one">Apply</button><article><h3>Software Engineer</h3><button data-href="/opportunities/two">View role</button></article>'
+ program=gr.propose(BOARD,html)
+ assert len(gr.execute(program,html,BOARD))==2
+
+
+def test_malformed_role_link_does_not_hide_valid_jobs():
+ html='<a href="https://[invalid">Data Engineer</a>'+LISTING
+ program=gr.propose(BOARD,html)
+ assert len(gr.execute(program,html,BOARD))==2
+
+
+@pytest.mark.asyncio
+async def test_reader_detail_uses_explicit_visible_job_location(monkeypatch):
+ async def visible(url,**kwargs):
+  return url,'<main><h1>Data Engineer</h1><div data-testid="job-location">Boston, MA</div><p>'+('Build Python data pipelines. '*20)+'</p></main>'
+ monkeypatch.setattr(gr,'read',visible)
+ job=await gr.detail('https://example.org/opportunities/one','Example')
+ assert job['location']=='Boston, MA'
+ assert job['provenance']['location']=='html.job_location'
+
+
+def test_nested_job_card_excludes_navigation_and_ambiguous_cards():
+ html='''<nav><a href="/products/engineering">Software Engineering</a></nav>
+ <main><section><div><h4>Data Engineer</h4><span>Remote</span></div>
+ <div><a href="/opportunities/data">Read Full Description</a></div></section>
+ <section><div><h4>Software Engineer</h4></div><div><a href="/opportunities/one">Read</a><a href="/opportunities/two">Read</a></div></section></main>'''
+ program=gr.propose(BOARD,html)
+ assert gr.execute(program,html,BOARD)==['https://example.org/opportunities/data']
+
+
+@pytest.mark.asyncio
+async def test_flat_html_career_files_validate_without_root_wildcard(monkeypatch):
+ listing='<a href="/careers-data-engineer.html">Data Engineer</a><a href="/careers-software-engineer.html">Software Engineer</a>'
+ async def flat_reader(url,**kwargs):return url,listing if url==BOARD else posting()
+ monkeypatch.setattr(gr,'read',flat_reader)
+ program=await gr.build('Example',BOARD)
+ assert program['rules']==[{'host':'example.org','prefix':'/careers-'}]
+ assert len(program['tests']['sample_urls'])==2
+ assert not gr.execute(program,'<a href="/products-engineer.html">Software Engineer</a>',BOARD)
+ assert not gr.execute(program,listing.replace('href="/','href="https://other.example/'),BOARD)

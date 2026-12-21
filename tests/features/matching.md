@@ -21,9 +21,14 @@ evidence from a confirmed mismatch. A role with both remote and location
 uncertainty gets one explanation. Expand a flag on desktop and mobile to
 check the full reason. Keep the original requirement and fit score intact.
 
-The optional batch grader is disabled by default and has no live-worker wiring.
-`tests/test_batch_grading.py` verifies complete response validation before cache
-writes and reuses the existing qualification controller for every posting.
-`tests/test_grading_pilot.py` checks complete token accounting and rejection of
-duplicate, missing or foreign result IDs. The signed-in synthetic experiment is
-explicitly invoked through `tools.grading_pilot`; it never starts discovery.
+The optional worker batch grader is disabled by default. Run
+`tests/test_batch_grading.py`, `tests/test_worker_batch_grading.py`,
+`tests/test_batch_accounting.py`, `tests/test_grading_pilot.py` and
+`tests/test_experience_preferences.py`. Check all-hit and mixed caches, malformed
+responses before atomic caching, per-job callbacks, concurrent lifecycle edits,
+pause while queued and in flight, claim recovery, budgets, retries and cancelled
+request accounting. Missing counters must never certify the token target.
+The explicit `tools.grading_evaluation` command measures temporary worker sessions
+against frozen synthetic labels; it cannot activate production batching. Keep
+unknown essential qualifications in Review according to the saved policy, and
+report retention separately from automatic qualification.

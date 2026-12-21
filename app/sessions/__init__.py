@@ -65,7 +65,7 @@ def claim_filter(c, kinds=None):
             if (not kinds or 'import' in kinds) and import_capacity(c, batch):
                 cutoff = float(batch['started'])
                 scope+=f" OR (r.kind='import' AND r.created_at<={cutoff} AND r.available_at<={cutoff})"
-            scope+=f""" OR r.kind IN ('scan','company_board','posting_check')
+            scope+=f""" OR r.kind IN ('scan','company_board','posting_check','reader_repair')
                         OR (r.kind='evaluate' AND r.job_id IN ({POOL}))"""
         elif batch['state']=='applying':
             scope+=f""" OR r.kind='contact_email'

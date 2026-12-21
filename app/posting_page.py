@@ -13,19 +13,20 @@ def employer_page(url):
     return not (board_host(url) or board_job_key(url) or wellfound.host(url) or company_boards.aggregate(url))
 
 
-def _postings(soup):
+def job_postings(soup):
     for script in soup.select('script[type="application/ld+json"]'):
         try:
             stack = [json.loads(script.string or script.text)]
         except (ValueError, RecursionError):
             continue
-        while stack:
-            node = stack.pop()
+        visited=0
+        while stack and visited<4096:
+            node = stack.pop();visited+=1
             if isinstance(node, list):
                 stack.extend(node)
             elif isinstance(node, dict):
-                if '@graph' in node:
-                    stack.append(node['@graph'])
+                for field in ('@graph','itemListElement','item'):
+                    if field in node:stack.append(node[field])
                 kind = node.get('@type')
                 if kind == 'JobPosting' or (isinstance(kind, list) and 'JobPosting' in kind):
                     yield node
@@ -57,11 +58,23 @@ def _visible_text(tag):
     return ' '.join(text.split()).casefold()
 
 
+
+def visible_job_location(soup):
+    main=soup.select_one('[itemtype$="/JobPosting"]') or soup.find('main') or soup.find('article')
+    if not main:return ''
+    locations=[]
+    for tag in main.select('[itemprop="jobLocation"],[data-testid="job-location"],.job-location,.posting-location'):
+        text=' '.join(value for value in tag.strings if not any(_excluded(parent) for parent in value.parents))
+        text=' '.join(text.split())
+        if text and len(text)<=500 and text not in locations:locations.append(text)
+    return ' · '.join(locations) if len(locations)<=8 else ''
+
+
 def primary_posting(soup, url, visible_company=''):
     """Keep one coherent set of facts. A tie falls back to the visible page."""
     page = canonical_url(url)
     linked, unlinked = [], []
-    for node in _postings(soup):
+    for node in job_postings(soup):
         organization = node.get('hiringOrganization') or {}
         if not isinstance(organization, dict):
             continue

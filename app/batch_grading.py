@@ -5,18 +5,11 @@ worker retains its single-job path until independent accuracy validation passes.
 """
 import copy
 import math
+import json
+from .store import dump, now
+from .profile import Preferences
 from . import matching
 from .providers import object_schema
-
-
-class RequestCaptured(Exception):
-    pass
-
-
-class Capture:
-    async def decide(self, purpose, prompt, context, schema, job_id=None):
-        self.request = prompt, context, schema
-        raise RequestCaptured()
 
 
 def validate_ids(rows, size):
@@ -58,41 +51,48 @@ def validate_fit(value, schema):
             validate_fit(item, schema['items'])
 
 
-async def grade_batch(store, ai, jobs, profile):
+async def grade_batch(store, ai, jobs, profile, *, defer_networking=True):
     if not store.get('batch_grading_enabled', False):
         raise ValueError('Batch grading is disabled')
     if not 1 <= len(jobs) <= 4:
         raise ValueError('Batch size must be between one and four')
-    requests = []
-    for job in jobs:
-        capture = Capture()
-        try:
-            result = await matching.grade(store, capture, job, profile, defer_networking=True)
-        except RequestCaptured:
-            requests.append(capture.request)
-        else:
-            # Keep cached and uncached jobs separate so cache hits cost no calls.
-            raise ValueError('Batch contains a cached result; use the single-job path')
-    prompt, _, schema = requests[0]
-    if any(request[0] != prompt or request[2] != schema for request in requests):
+    requests=[await matching.prepare_grade(store,job,profile,defer_networking=defer_networking) for job in jobs]
+    first=requests[0]
+    if any(request.prompt!=first.prompt or request.schema!=first.schema for request in requests):
         raise ValueError('Batch requests have incompatible policies')
-    payload = {'profile': requests[0][1]['profile'],
-               'jobs': [{'id': index, 'context': {key: value for key, value in request[1].items()
-                                                if key != 'profile'}}
-                        for index, request in enumerate(requests)]}
-    response_schema = object_schema({'results': {'type': 'array', 'items': object_schema({
-        'id': {'type': 'integer'}, 'fit': schema})}})
-    result = await ai.decide('match', prompt +
-        '\nUse the shared profile and evaluate each job independently. Return each ID exactly once.',
-        payload, response_schema)
-    fits = validate_ids(result['results'], len(jobs))
-    for fit in fits.values():
-        validate_fit(fit, schema)
-    outputs = []
-    for index, job in enumerate(jobs):
-        class Replay:
-            async def decide(self, *args, **kwargs):
-                return copy.deepcopy(fits[index])
-        # Reuse every posting quote, candidate evidence, salary and location gate.
-        outputs.append(await matching.grade(store, Replay(), job, profile, defer_networking=True))
-    return outputs
+    fits={}
+    pending=[]
+    for index,request in enumerate(requests):
+        cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',
+                         (request.cache_key,now()-30*86400))
+        if cached:
+            fits[index]=json.loads(cached['value'])
+        else:
+            pending.append(index)
+    if pending:
+        payload={'profile':first.context['profile'],
+                 'jobs':[{'id':offset,'context':{key:value for key,value in requests[index].context.items()
+                                                if key!='profile'}}
+                         for offset,index in enumerate(pending)]}
+        response_schema=object_schema({'results':{'type':'array','items':object_schema({
+            'id':{'type':'integer'},'fit':first.schema})}})
+        result=await ai.decide('match',first.prompt+
+            '\nUse the shared profile and evaluate each job independently. Return each ID exactly once.',
+            payload,response_schema,evaluation_ids=[jobs[index]['id'] for index in pending] if all(jobs[index].get('id') for index in pending) else None)
+        returned=validate_ids(result['results'],len(pending))
+        for fit in returned.values():
+            validate_fit(fit,first.schema)
+        for offset,index in enumerate(pending):
+            fits[index]=returned[offset]
+        latest=[await matching.prepare_grade(store,job,profile,defer_networking=defer_networking) for job in jobs]
+        if any(old.cache_key!=current.cache_key for old,current in zip(requests,latest,strict=True)):
+            raise matching.GradeContextChanged('Candidate evidence changed during evaluation; retry with current evidence.')
+        for request in requests:
+            if request.cache_key!=matching._match_key(request.prompt,request.context,request.schema,Preferences(**store.get('preferences',{}))):
+                raise matching.GradeContextChanged('Grading settings changed during evaluation; retry with current settings.')
+        with store.connect(True) as con:
+            for index in pending:
+                con.execute('INSERT OR REPLACE INTO result_cache VALUES(?,?,?)',
+                            (requests[index].cache_key,dump(fits[index]),now()))
+    return [matching.finish_grade(store,copy.deepcopy(fits[index]),job,profile,requests[index],job_id=job.get('id'))
+            for index,job in enumerate(jobs)]

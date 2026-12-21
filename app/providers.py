@@ -17,6 +17,28 @@ from . import models
 from .store import dump, now, uid
 
 
+
+def decision_usage(store,start):
+    return store.one(
+        "SELECT count(*) calls,coalesce(sum(CASE WHEN u.purpose='match' "
+        "THEN coalesce(json_extract(d.details,'$.evaluations'),1) ELSE 0 END),0) evaluations "
+        "FROM usage u LEFT JOIN usage_detail d ON d.usage_id=u.id "
+        "WHERE u.purpose!='research' AND u.created_at>=?",(start,))
+
+
+def complete_usage(usage):
+    if not isinstance(usage,dict):return False
+    if any(usage.get(key) is not None and not isinstance(usage[key],dict) for key in ('input_tokens_details','output_tokens_details')):return False
+    if usage.get('_partial'):return False
+    values=[usage.get(key) for key in ('input_tokens','output_tokens')]
+    if any(type(value) is not int or value<0 for value in values) or sum(values)==0:
+        return False
+    cached=(usage.get('input_tokens_details') or {}).get('cached_tokens',0)
+    reasoning=(usage.get('output_tokens_details') or {}).get('reasoning_tokens',0)
+    return (type(cached) is int and 0<=cached<=values[0] and
+            type(reasoning) is int and 0<=reasoning<=values[1])
+
+
 class ProviderUnavailable(RuntimeError):
     def __init__(self,message,usage=None):
         super().__init__(message)
@@ -73,6 +95,17 @@ class CreditExhausted(ProviderUnavailable):
 
 class DailyLimitReached(ProviderUnavailable):
     pass
+
+
+
+def codex_usage(values,*,partial=False):
+    if not values:return {}
+    recorded={'input_tokens':values.get('inputTokens'),
+              'output_tokens':values.get('outputTokens'),
+              'input_tokens_details':{'cached_tokens':values.get('cachedInputTokens',0)},
+              'output_tokens_details':{'reasoning_tokens':values.get('reasoningOutputTokens',0)}}
+    if partial:recorded['_partial']=True
+    return recorded
 
 
 class CodexClient:
@@ -207,7 +240,7 @@ class CodexClient:
                             turn=p.get('turn',{})
                             if turn.get('status')!='completed': raise codex_error(self.store,turn.get('error') or {'message':'Codex turn did not complete'})
                             break
-                recorded={'input_tokens':usage.get('inputTokens',0),'output_tokens':usage.get('outputTokens',0),'input_tokens_details':{'cached_tokens':usage.get('cachedInputTokens',0)},'output_tokens_details':{'reasoning_tokens':usage.get('reasoningOutputTokens',0)}}
+                recorded=codex_usage(usage)
                 try: decision=json.loads(text)
                 except ValueError as exc: raise TemporaryProviderError('Codex returned an unreadable decision',recorded) from exc
                 # A success from a request started before a newer failure cannot
@@ -221,7 +254,12 @@ class CodexClient:
                 try:
                     if turn_id:await self.request('turn/interrupt',{'threadId':tid,'turnId':turn_id})
                 except Exception: pass
-                if isinstance(exc,TimeoutError):raise codex_error(self.store,{'message':'AI connection timed out'}) from exc
+                partial=codex_usage(usage,partial=True)
+                if isinstance(exc,TimeoutError):
+                    error=codex_error(self.store,{'message':'AI connection timed out'})
+                    error.usage=partial
+                    raise error from exc
+                exc.usage=partial
                 raise
             finally:
                 self.notifications.pop(tid,None)
@@ -276,7 +314,7 @@ class AI:
         except ValueError as e: raise TemporaryProviderError('The AI returned an unreadable decision',data.get('usage')) from e
         return decision,data.get('usage',{})
 
-    async def decide(self,purpose,instructions,payload,schema,job_id=None,image=None):
+    async def decide(self,purpose,instructions,payload,schema,job_id=None,image=None,*,evaluation_ids=None):
         def capacity():
             p=Preferences(**self.store.get('preferences',{}))
             if self.store.get('provider_cooldown'):return 1  # One recovery probe, not a retry burst.
@@ -292,17 +330,30 @@ class AI:
                 self.waiting_decisions.remove(ticket)
                 self.decision_gate.notify_all()
         try:
-            return await self._decide(purpose,instructions,payload,schema,job_id,image)
+            if (purpose=='match' and 'results' in schema.get('properties',{})
+                    and self.store.get('batch_grading_enabled',False)
+                    and (self.store.get('preferences',{}).get('paused',True) or self.store.get('application_drain',{}).get('enabled'))):
+                raise ProviderCooldown('Grading paused; queued evaluations are preserved.',now()+60)
+            return await self._decide(purpose,instructions,payload,schema,job_id,image,evaluation_ids=evaluation_ids)
         finally:
             async with self.decision_gate:
                 self.active_decisions-=1
                 self.decision_gate.notify_all()
 
-    async def _decide(self,purpose,instructions,payload,schema,job_id=None,image=None):
+    async def _decide(self,purpose,instructions,payload,schema,job_id=None,image=None,*,evaluation_ids=None):
         p=Preferences(**self.store.get('preferences',{}))
         start=datetime.now(ZoneInfo('America/New_York')).replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
-        count=self.store.one('SELECT count(*) total,sum(CASE WHEN purpose=\'match\' THEN 1 ELSE 0 END) matches FROM usage WHERE purpose!=\'research\' AND created_at>=?',(start,))
-        if (purpose!='research' and p.daily_model_call_limit and count['total']>=p.daily_model_call_limit) or (purpose=='match' and not p.daily_volume_uncapped and (count['matches'] or 0)>=p.daily_match_limit):
+        evaluations=1 if purpose=='match' else 0
+        if purpose=='match' and 'results' in schema.get('properties',{}) and isinstance(payload.get('jobs'),list):
+            evaluations=len(payload['jobs'])
+            if not 1<=evaluations<=4:raise ValueError('Invalid grading batch size')
+        if evaluation_ids is not None:
+            if (purpose!='match' or not isinstance(evaluation_ids,list) or len(evaluation_ids)!=evaluations
+                    or any(not isinstance(value,str) or not value for value in evaluation_ids)
+                    or len(set(evaluation_ids))!=len(evaluation_ids)):
+                raise ValueError('Invalid evaluation attribution')
+        count=decision_usage(self.store,start)
+        if (purpose!='research' and p.daily_model_call_limit and count['calls']>=p.daily_model_call_limit) or (purpose=='match' and not p.daily_volume_uncapped and count['evaluations']+evaluations>p.daily_match_limit):
             raise DailyLimitReached('Today’s model-call limit is reached. Remaining work resumes tomorrow, or raise the limit in Settings.')
         provider='api' if p.provider!='codex_only' and not p.api_exhausted and self.store.secret('openai_key') else 'codex'
         if p.api_session_budget:
@@ -310,40 +361,50 @@ class AI:
             if spent>=p.api_session_budget: provider='codex'
         escalated=False
         for attempt in range(3):
-            count=self.store.one('SELECT count(*) n FROM usage WHERE purpose!=\'research\' AND created_at>=?',(start,))['n']
-            if purpose!='research' and p.daily_model_call_limit and count>=p.daily_model_call_limit: raise DailyLimitReached('Today’s model-call limit is reached. Work resumes tomorrow.')
+            used=decision_usage(self.store,start)
+            if ((purpose!='research' and p.daily_model_call_limit and used['calls']>=p.daily_model_call_limit)
+                    or (purpose=='match' and not p.daily_volume_uncapped and used['evaluations']+evaluations>p.daily_match_limit)):
+                raise DailyLimitReached('Today’s model-call limit is reached. Work resumes tomorrow.')
             if provider=='codex' and p.provider=='api_only': raise ProviderUnavailable('API credits or configured budget exhausted; change provider in Settings')
             model,effort,limit=models.route(p,purpose,provider,escalate=escalated or bool(image))
             if not model: raise ProviderUnavailable('Select an AI model in Settings')
             try:
                 if provider=='api': result,usage=await self.api(model,instructions,payload,schema,image,effort,limit)
                 else: result,usage=await self.codex.decide(model,instructions,payload,schema,image,effort)
+            except asyncio.CancelledError as error:
+                self.record_usage(p,provider,purpose,getattr(error,'usage',{}),job_id,
+                                  model=model,outcome='cancelled',effort=effort,evaluations=evaluations,evaluation_ids=evaluation_ids)
+                raise
             except CreditExhausted:
                 p=Preferences(**self.store.get('preferences',{}));p.api_exhausted=True
                 self.store.set('preferences',p.model_dump())
                 self.store.event('provider','API credits exhausted; switching to the signed-in Codex account')
                 provider='codex';continue
             except ProviderUnavailable as error:
-                if error.usage: self.record_usage(p,provider,purpose,error.usage,job_id,model=model,outcome='failed',effort=effort)
+                self.record_usage(p,provider,purpose,error.usage,job_id,model=model,outcome='failed',effort=effort,evaluations=evaluations,evaluation_ids=evaluation_ids)
                 fallback=models.route(p,purpose,provider,escalate=True)[0]
                 if not escalated and fallback!=model and isinstance(error,TemporaryProviderError) and any(word in str(error) for word in ('incomplete','unreadable','no usable')):
                     escalated=True;continue
                 raise
-            self.record_usage(p,provider,purpose,usage,job_id,model=model,effort=effort)
+            self.record_usage(p,provider,purpose,usage,job_id,model=model,effort=effort,evaluations=evaluations,evaluation_ids=evaluation_ids)
             self.store.set('active_provider',provider)
             return result
         raise ProviderUnavailable('No usable AI decision after the bounded fallback')
 
-    def record_usage(self,p,provider,purpose,usage,job_id,*,model=None,outcome='completed',effort=None):
+    def record_usage(self,p,provider,purpose,usage,job_id,*,model=None,outcome='completed',effort=None,evaluations=None,evaluation_ids=None):
         model=model or (p.model_api if provider=='api' else p.model_codex)
-        inp=usage.get('input_tokens',0);out=usage.get('output_tokens',0)
-        cached=(usage.get('input_tokens_details') or {}).get('cached_tokens',0)
-        writes=(usage.get('input_tokens_details') or {}).get('cache_write_tokens',0)
-        reasoning=(usage.get('output_tokens_details') or {}).get('reasoning_tokens',0)
-        cost=models.estimate(model,inp,out,cached,writes)
+        usage=usage if isinstance(usage,dict) else {}
+        verified_usage=complete_usage(usage)
+        details=lambda key:usage.get(key) if isinstance(usage.get(key),dict) else {}
+        counter=lambda value:value if type(value) is int and value>=0 else 0
+        inp=counter(usage.get('input_tokens'));out=counter(usage.get('output_tokens'))
+        cached=counter(details('input_tokens_details').get('cached_tokens'))
+        writes=counter(details('input_tokens_details').get('cache_write_tokens'))
+        reasoning=counter(details('output_tokens_details').get('reasoning_tokens'))
+        cost=models.estimate(model,inp,out,cached,writes) if verified_usage else None
         ident=uid()
         self.store.execute('INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?)',(ident,provider,model,purpose,inp,out,cost if provider=='api' else None,job_id,now()))
-        self.store.execute('INSERT INTO usage_detail VALUES(?,?,?,?,?,?)',(ident,cached,reasoning,cost,outcome,dump({'effort':effort,'cache_write_tokens':writes,'price_date':models.PRICE_DATE,'rates':models.prices(model)})))
+        self.store.execute('INSERT INTO usage_detail VALUES(?,?,?,?,?,?)',(ident,cached,reasoning,cost,outcome,dump({'effort':effort,'cache_write_tokens':writes,'price_date':models.PRICE_DATE,'rates':models.prices(model),'evaluations':evaluations if evaluations is not None else (1 if purpose=='match' else 0),'usage_complete':verified_usage,'evaluation_ids':evaluation_ids if evaluation_ids is not None else ([job_id] if purpose=='match' and job_id else [])})))
 
 
 def object_schema(properties):

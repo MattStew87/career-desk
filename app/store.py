@@ -225,11 +225,15 @@ class Store:
             c.execute("INSERT INTO run(id,kind,job_id,payload,state,available_at,created_at,updated_at,priority) VALUES (?,?,?,?,?,?,?,?,?)", (run_id, kind, job_id, dump(payload or {}), state, now()+delay, now(), now(), priority))
         return run_id
 
-    def claim(self,kinds=None):
+    def claim(self,kinds=None,*,evaluation_staged=None,first_attempt_only=False):
         with self.connect(True) as c:
             from .company_policy import company_key
             c.create_function('career_company_key',1,company_key,deterministic=True)
             scope=' AND kind IN ('+','.join('?' for _ in kinds)+')' if kinds else ''
+            if first_attempt_only:scope+=' AND r.attempts=0'
+            if evaluation_staged is not None:
+                staged="EXISTS(SELECT 1 FROM job q JOIN batch_item b ON b.job_id=q.id WHERE q.id=r.job_id AND q.archived=1 AND b.position IS NULL)"
+                scope+=" AND r.kind='evaluate' AND "+(staged if evaluation_staged else "NOT "+staged)
             from .sessions import claim_filter
             scope+=claim_filter(c,kinds)
             from .saic_review import SQL
@@ -244,7 +248,7 @@ class Store:
                 scope+=" AND (kind IN ('mail','posting_check','answer') OR (kind='apply' AND job_id IN (SELECT value FROM json_each(?))))"
                 drain_args=(dump(mode.get('job_ids',[])) if not mode.get('completed_at') else '[]',)
             prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
-            if not prefs or json.loads(prefs['value']).get('paused',True):scope+=" AND kind NOT IN ('company_board','contact_email')"
+            if not prefs or json.loads(prefs['value']).get('paused',True):scope+=" AND kind NOT IN ('company_board','contact_email','reader_repair')"
             scope+=" AND (r.kind<>'apply' OR NOT EXISTS(SELECT 1 FROM posting_check p WHERE p.job_id=r.job_id AND p.state IN ('pending','unknown','closed')))"
             employer=" AND (r.kind<>'apply' OR NOT EXISTS(SELECT 1 FROM run other JOIN job active ON active.id=other.job_id JOIN job candidate ON candidate.id=r.job_id WHERE other.kind='apply' AND other.state='running' AND career_company_key(active.company)=career_company_key(candidate.company)))"
             r = c.execute("SELECT * FROM run r WHERE state='queued' AND available_at<=? AND (job_id IS NULL OR NOT EXISTS(SELECT 1 FROM run other WHERE other.job_id=r.job_id AND other.state='running'))"+scope+employer+" ORDER BY CASE kind WHEN 'answer' THEN -1 WHEN 'mail' THEN 0 WHEN 'apply' THEN 1 WHEN 'questions' THEN 2 WHEN 'import' THEN 3 WHEN 'evaluate' THEN 4 ELSE 5 END,priority,created_at LIMIT 1", (now(),*(kinds or ()),*drain_args)).fetchone()
@@ -303,7 +307,7 @@ class Store:
         if referral_label(self,job):ensure_referral(self,job)
         return job_id, True
 
-    def update_job(self, job_id, **fields):
+    def update_job(self, job_id, *, expected=None, **fields):
         allowed={'company','title','url','apply_url','description','location','source','status','salary_min','salary_max','currency','salary_period','fit','requirements','answers','notes','updated_at','applied_at','posted_at','document_id','submission_state','archived'}
         assert fields.keys() <= allowed
         for k in ('fit','requirements','answers'):
@@ -314,7 +318,14 @@ class Store:
                 row = c.execute('SELECT requirements FROM job WHERE id=?', (job_id,)).fetchone()
                 if row:
                     fields['requirements'] = preserve_posting(fields['requirements'], row['requirements'])
-            c.execute(f"UPDATE job SET {','.join(k+'=?' for k in fields)} WHERE id=?", (*fields.values(),job_id))
+            where='id=?';parameters=[job_id]
+            if expected is not None:
+                where+=" AND updated_at=? AND status=? AND submission_state=? AND archived=? AND json_extract(fit,'$.manual_approved') IS ?"
+                parameters.extend((expected['updated_at'],expected['status'],expected['submission_state'],
+                                   expected['archived'],expected['fit'].get('manual_approved')))
+            changed=c.execute(f"UPDATE job SET {','.join(k+'=?' for k in fields)} WHERE {where}",
+                              (*fields.values(),*parameters))
+            if expected is not None:return bool(changed.rowcount)
 
     def backup(self) -> Path:
         target=self.root/'backups'/f"career-{int(now())}.sqlite3"

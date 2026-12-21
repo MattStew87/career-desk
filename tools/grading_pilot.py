@@ -4,16 +4,39 @@ import asyncio
 import json
 from tempfile import TemporaryDirectory
 from app import matching
-from app.providers import CodexClient
+from app.providers import CodexClient, complete_usage
 from tools.replay.opportunities import configure, examples
 
 
 def measured_total(usage):
     values = [usage.get(key) for key in ('input_tokens', 'output_tokens')]
-    if any(type(value) is not int or value < 0 for value in values) or sum(values) == 0:
+    if not complete_usage(usage):
         raise ValueError('Complete provider usage is required')
     return sum(values)
 
+
+
+
+def token_scorecard(calls):
+    identifiers=set();total=0;complete=bool(calls)
+    for call in calls:
+        details=call.get('details') or {}
+        if isinstance(details,str):details=json.loads(details)
+        ids=details.get('evaluation_ids',[])
+        count=details.get('evaluations',1)
+        attributed=(isinstance(ids,list) and len(ids)==count and
+                    all(isinstance(value,str) and value for value in ids) and len(set(ids))==len(ids))
+        complete=complete and bool(details.get('usage_complete')) and attributed
+        if attributed:identifiers.update(ids)
+        for field in ('input_tokens','output_tokens'):
+            value=call.get(field)
+            if type(value) is not int or value<0:
+                complete=False
+            else:total+=value
+    average=total/len(identifiers) if complete and identifiers else None
+    return {'provider_calls':len(calls),'ai_evaluated_jobs':len(identifiers),
+            'known_tokens_lower_bound':total,'usage_complete':bool(complete),
+            'tokens_per_ai_evaluation':average,'token_target_met':average is not None and average<5000}
 
 
 def unreachable_target(rows, positive_population):
@@ -58,7 +81,7 @@ async def pilot(limit, split, offset=0, quiet=False):
             raise ValueError('No examples selected')
         store.set('batch_grading_enabled', True)
         class Measured:
-            async def decide(self, purpose, prompt, payload, schema, job_id=None):
+            async def decide(self, purpose, prompt, payload, schema, job_id=None,**kwargs):
                 self.result, self.usage = await asyncio.wait_for(client.decide(
                     'gpt-6.2-sol', prompt, payload, schema, effort='low'), 90)
                 return self.result

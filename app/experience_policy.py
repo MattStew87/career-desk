@@ -20,13 +20,17 @@ def required_years(job):
         if len(line)<100 and not YEARS.search(line):
             if re.search(r'preferred qualifications|nice.to.have|bonus points|what.*stand out|bonus skills',line,re.I):preferred=True
             elif re.search(r'required|minimum|requirements|qualifications|what.*(?:bring|need|looking)|who you are|about you',line,re.I):preferred=False
+        separators=list(re.finditer(r'(?<=[.!?])\s+(?=[A-Z])|[;,]|(?i:\bbut\b)',line))
+        clauses=list(zip([0]+[part.end() for part in separators],[part.start() for part in separators]+[len(line)]))
         for m in YEARS.finditer(line):
             value=m[1].lower();minimum=float(WORDS[value]) if value in WORDS else float(value)
             if minimum<=3 or minimum>40:continue
             # Split sentences without splitting decimals such as 1.5 years.
-            quote=next((s for s in re.split(r'(?<=[.!?])\s+(?=[A-Z])',line) if m[0] in s),line)
-            prefix=line[:m.start()].rsplit('.',1)[-1]
-            if preferred or re.search(r'(?:\bpreferred\b|\bideally\b|nice.to.have|bonus points)[^,;]{0,35}$',prefix,re.I) or re.search(r'\bpreferred\s*[.;]?$|nice.to.have',quote,re.I):continue
+            start,end=next((a,b) for a,b in clauses if a<=m.start()<b)
+            quote=line[start:end].strip(' ,;')
+            prefix=line[start:m.start()]
+            explicit_required=bool(re.search(r'\b(?:require|requires|required|must)\b',prefix,re.I)) and not re.search(r'\bnot\s+required\b',prefix,re.I)
+            if not explicit_required and (preferred or re.search(r'(?:\bpreferred\b|\bideally\b|nice.to.have|bonus points)[^,;]{0,35}$',prefix,re.I) or re.search(r'\bpreferred\s*[.;]?$|nice.to.have',quote,re.I)):continue
             if not re.search(r'experience|engineering|develop|building|running|operating|working|administer|hands.on',quote,re.I):continue
             # "12 years or more; Masters and 7 years" is not a lower-experience
             # alternative. Do not let "or more" waive the entire requirement.

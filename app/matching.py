@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import hashlib
+from dataclasses import dataclass
 
 from .profile import Profile, Preferences
 from .providers import STR, STRINGS, object_schema
@@ -96,7 +97,10 @@ def review_blockers(result, profile, preferences, job=None):
     return list({flag.casefold():flag for flag in flags}.values()) or ['No current flags. Approval still required.']
 
 
-async def evaluate(store,ai,job_id):
+_UNSET=object()
+
+
+async def evaluate(store,ai,job_id,*,graded_result=_UNSET):
     job=store.job(job_id)
     from . import roles,saic_review
     if job and saic_review.belongs(job):return
@@ -107,13 +111,13 @@ async def evaluate(store,ai,job_id):
     if staged and not roles.plausible(job):
         reason=reason or 'Outside applied automation and data engineering.'
     if reason:
-        store.update_job(job_id,status='skipped',fit={'score':0,'decision':'skip','pay_band':compensation.band(job,profile),'summary':reason,'reasons':[reason],'concerns':[]})
+        if not store.update_job(job_id,expected=job,status='skipped',fit={'score':0,'decision':'skip','pay_band':compensation.band(job,profile),'summary':reason,'reasons':[reason],'concerns':[]}):return
         store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind='review' AND state='open'",(now(),now(),job_id))
         store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind='networking' AND state='open'",(now(),now(),job_id))
         store.execute("UPDATE networking_job SET state='not_eligible',reason=?,updated_at=? WHERE job_id=?",(reason,now(),job_id))
         store.event('evaluated',reason,job_id)
         return
-    result=await grade(store,ai,job,profile,job_id,defer_networking=staged)
+    result=await grade(store,ai,job,profile,job_id,defer_networking=staged) if graded_result is _UNSET else graded_result
     p=Preferences(**store.get('preferences',{}))
     if result is None:return
     from .networking import referral_min_score,referral_label,ensure_referral
@@ -130,7 +134,7 @@ async def evaluate(store,ai,job_id):
     requirements={k:result[k] for k in ('remote','eligible_location','full_time','hours','hours_compatible','on_call','travel','seniority','benefits','evidence')}
     if job['requirements'].get('alert_fields'):
         requirements['alert_fields'] = job['requirements']['alert_fields']
-    store.update_job(job_id,status=status,fit=result,requirements=requirements,salary_min=result['salary_min'],salary_max=result['salary_max'],currency=result['currency'],salary_period=result['salary_period'])
+    if not store.update_job(job_id,expected=job,status=status,fit=result,requirements=requirements,salary_min=result['salary_min'],salary_max=result['salary_max'],currency=result['currency'],salary_period=result['salary_period']):return
     store.event('evaluated',result['summary'],job_id)
     if staged:return
     if referral_label(store,job):
@@ -160,8 +164,20 @@ def _match_key(prompt,context,schema,settings):
     return 'match:'+hashlib.sha256(payload.encode()).hexdigest()
 
 
-async def grade(store,ai,job,profile,job_id=None,*,manual_review=False,defer_networking=False):
-    """Score one screened posting without advancing its application workflow."""
+class GradeContextChanged(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class GradeRequest:
+    prompt: str
+    context: dict
+    schema: dict
+    cache_key: str
+
+
+async def prepare_grade(store,job,profile,*,manual_review=False,defer_networking=False):
+    """Build one evidence-bounded request shared by single and batched grading."""
     alert_location = location_policy.alert_only(job)
     if alert_location:
         job = {**job, 'location': ''}
@@ -194,11 +210,27 @@ is insufficient. For outside roles use an empty quote. Judge location separately
              'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,
              'job':{**posting,'description':description}}
     key=_match_key(prompt,context,schema,Preferences(**store.get('preferences',{})))
-    cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',(key,now()-30*86400))
-    result=json.loads(cached['value']) if cached else await ai.decide('match',prompt,context,schema,job_id)
-    if not cached: store.execute('INSERT OR REPLACE INTO result_cache VALUES(?,?,?)',(key,dump(result),now()))
+    return GradeRequest(prompt,context,schema,key)
+
+
+async def grade(store,ai,job,profile,job_id=None,*,manual_review=False,defer_networking=False):
+    request=await prepare_grade(store,job,profile,manual_review=manual_review,defer_networking=defer_networking)
+    cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',(request.cache_key,now()-30*86400))
+    result=json.loads(cached['value']) if cached else await ai.decide('match',request.prompt,request.context,request.schema,job_id)
+    if request.cache_key!=_match_key(request.prompt,request.context,request.schema,Preferences(**store.get('preferences',{}))):
+        raise GradeContextChanged('Grading settings changed during evaluation; retry with current settings.')
+    if not cached:store.execute('INSERT OR REPLACE INTO result_cache VALUES(?,?,?)',(request.cache_key,dump(result),now()))
+    return finish_grade(store,result,job,profile,request,job_id=job_id,manual_review=manual_review)
+
+
+def finish_grade(store,result,job,profile,request,*,job_id=None,manual_review=False):
+    alert_location=location_policy.alert_only(job)
+    facts=request.context['candidate_evidence']
+    preferences=request.context['profile']
     if job_id:
         current=store.job(job_id)
+        if current and any(current.get(field)!=job.get(field) for field in ('company','title','location','description','salary_min','salary_max','currency','salary_period')):
+            return
         if not current or (current['archived'] and not job['archived']) or current['submission_state']!='none' or current['status']!=job['status'] or current['fit'].get('manual_approved')!=job['fit'].get('manual_approved'):
             return  # A user decision made while the model was working takes priority.
     result['score']=max(0,min(100,result['score']))

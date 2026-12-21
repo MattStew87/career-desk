@@ -45,6 +45,10 @@ try{
  await page.unroute('**/api/jobs/*/interview');
  await modal.getByLabel('Interview stage').selectOption('scheduled');
  await expect(modal.getByLabel('Interview stage')).toHaveValue('scheduled');
+ await modal.getByRole('button',{name:'Messages',exact:true}).click();
+ await expect(modal.getByLabel('Interview stage')).toHaveCount(0);
+ await modal.getByRole('button',{name:'Details',exact:true}).click();
+ await expect(modal.getByLabel('Interview stage')).toHaveValue('scheduled');
  await page.screenshot({path:path.join(directory,'interview-detail.png'),animations:'disabled'});
  await modal.getByRole('button',{name:'Close',exact:true}).click();
  await page.reload();

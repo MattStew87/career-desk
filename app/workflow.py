@@ -46,7 +46,8 @@ def capacity(store):
     start=current.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
     reset=(current+timedelta(days=1)).replace(hour=0,minute=1,second=0,microsecond=0).timestamp()
     p=Preferences(**store.get('preferences',{}))
-    usage=store.one("SELECT count(*) calls,coalesce(sum(purpose='match'),0) evaluations FROM usage WHERE purpose!='research' AND created_at>=?",(start,))
+    from .providers import decision_usage
+    usage=decision_usage(store,start)
     submitted=store.one("SELECT count(DISTINCT job_id) n FROM event WHERE kind='submitting' AND created_at>=?",(start,))['n']
     confirmed=store.one("SELECT count(*) n FROM job WHERE applied_at>=? AND submission_state IN ('confirmed','confirmed_manual')",(start,))['n']
     return {**usage,'evaluation_limit':0 if p.daily_volume_uncapped else p.daily_match_limit,'call_limit':p.daily_model_call_limit,

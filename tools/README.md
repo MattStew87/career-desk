@@ -49,8 +49,25 @@ Run `.venv/bin/python -m tools.failure_report data/career.sqlite3` for a sanitiz
 read-only historical summary. Add `--packets .test-output/new-repair-packets` to
 write synthetic repair templates into a new private directory.
 
-Run `.venv/bin/python -m tools.grading_pilot --jobs 4` for a signed-in-only
-synthetic pilot through the disabled-by-default batch helper. Use `--benchmark`
-only after a valid pilot succeeds to measure the complete 120-example corpus.
-Runtime settings, live queues and sources are unchanged. See
-`docs/adr/2026-12-20-sprint.md` for evidence limits and release requirements.
+The older `tools.grading_pilot` remains available for development. For worker-path
+measurement, run:
+
+```sh
+.venv/bin/python -m tools.grading_evaluation --corpus tools/replay/roles.jsonl --candidate-evidence /private/synthetic-evidence.txt --output .test-output/new-grading-run --complete
+```
+
+This uses temporary daily-session workers and the approved signed-in provider.
+`--single` measures the ordinary grader. Frozen expected labels are excluded from
+model payloads. Reports count local screening in accuracy and count unique AI
+jobs, all attempts and all known input/output tokens in the cost denominator.
+Incomplete usage cannot pass. Each output directory must be new; fixtures and
+reports remain private. This consumes signed-in quota, changes no live settings,
+and never activates batching.
+
+Run `.venv/bin/python -m tools.reader_evaluation data/career.sqlite3 --output
+.test-output/new-reader-run --limit 3` for three public checks from failed
+reader history. Explicit limits from 1 to 100 allow bounded larger checks. The database is opened read-only, no sources are changed, and
+private artifacts retain exact blockers. Passing fixture tests alone does not
+establish that an employer website is supported.
+
+See `docs/adr/2026-12-21-main-update.md` for the current scorecard.

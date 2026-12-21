@@ -8,12 +8,14 @@ stored locally; only validated programs can become discovery sources.
 import asyncio
 import hashlib
 import json
+import re
 from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 from .public_reader import read
 from .store import now, dump
 
 VERSION=1
+PARSER_REVISION=2
 
 
 def code_for(rules):
@@ -21,37 +23,63 @@ def code_for(rules):
 
 
 def validate(program):
+    if not isinstance(program,dict):raise ValueError('Invalid reader program')
     if program.get('version')!=VERSION:raise ValueError('Unsupported reader version')
     rules=program.get('rules')
     if not isinstance(rules,list) or not 1<=len(rules)<=12:raise ValueError('Invalid reader rules')
     for rule in rules:
-        if set(rule)!={'host','prefix'}:raise ValueError('Invalid reader rule')
+        if not isinstance(rule,dict) or set(rule)!={'host','prefix'}:raise ValueError('Invalid reader rule')
         if not isinstance(rule['host'],str) or not rule['host'] or len(rule['host'])>253:raise ValueError('Invalid host')
         if not isinstance(rule['prefix'],str) or not rule['prefix'].startswith('/') or len(rule['prefix'])>300:raise ValueError('Invalid path prefix')
     if program.get('code')!=code_for(rules):raise ValueError('Generated code differs from the approved template')
     return program
 
 
+def _target(tag):
+    return tag.get('data-job-url') or tag.get('href') or tag.get('data-href')
+
+
+def _https_target(base,target):
+    if not isinstance(target,str):return None
+    try:
+        absolute=urljoin(base,target);parsed=urlsplit(absolute)
+        if parsed.scheme=='https' and parsed.hostname and not parsed.username and not parsed.password:
+            return absolute,parsed
+    except ValueError:
+        pass
+    return None
+
+
 def role_links(html, url):
-    """Use direct labels or one unambiguous heading in the nearest job card."""
+    """Read published role URLs and labels without executing page scripts."""
     from .roles import title_candidate
-    for anchor in BeautifulSoup(html[:4_000_000], 'html.parser').select('a[href]'):
-        labels = [anchor.get_text(' ', strip=True), anchor.get('aria-label', '')]
-        if not any(title_candidate(label) for label in labels):
-            for parent in list(anchor.parents)[:2]:
-                if parent.name in ('body', 'html'):
+    from .posting_page import job_postings
+    soup=BeautifulSoup(html[:4_000_000],'html.parser')
+    labels={}
+    for tag in soup.select('[id]'):
+        labels.setdefault(tag['id'],[]).append(tag)
+    for anchor in soup.select('a[href],[data-job-url],[data-href]'):
+        if any(parent.name in ('nav','header','footer') for parent in anchor.parents):continue
+        names=[anchor.get_text(' ',strip=True),anchor.get('aria-label',''),anchor.get('title','')]
+        references=anchor.get('aria-labelledby','').split()
+        if references and all(len(labels.get(key,[]))==1 for key in references):
+            names.append(' '.join(labels[key][0].get_text(' ',strip=True) for key in references))
+        if not any(title_candidate(name) for name in names):
+            for parent in list(anchor.parents)[:3]:
+                if parent.name in ('body','html'):break
+                headings=parent.select('h2,h3,h4')
+                targets={_target(tag) for tag in parent.select('a[href],[data-job-url],[data-href]')}
+                if len(headings)==1 and targets=={_target(anchor)}:
+                    names.append(headings[0].get_text(' ',strip=True))
                     break
-                headings = parent.select('h2,h3,h4')
-                targets = {a.get('href') for a in parent.select('a[href]')}
-                if len(headings) == 1 and targets == {anchor['href']}:
-                    labels.append(headings[0].get_text(' ', strip=True))
-                    break
-        if not any(title_candidate(label) for label in labels):
-            continue
-        target = urljoin(url, anchor['href'])
-        parsed = urlsplit(target)
-        if parsed.scheme == 'https' and not parsed.username and not parsed.password:
-            yield target, parsed
+        if not any(title_candidate(name) for name in names):continue
+        target=_https_target(url,_target(anchor))
+        if target:yield target
+    for posting in job_postings(soup):
+        title=posting.get('title')
+        if not isinstance(title,str) or not title_candidate(title):continue
+        target=_https_target(url,posting.get('url'))
+        if target:yield target
 
 
 def extract(html,url,rules):
@@ -74,7 +102,10 @@ def propose(url,html):
     for target,p in role_links(html,url):
         if p.hostname!=host:continue
         prefix=p.path.rsplit('/',1)[0]+'/'
-        if prefix=='/':continue
+        if prefix=='/':
+            family=re.match(r'/(?:careers?|jobs?|opportunities|positions|vacancies)[-_]',p.path,re.I)
+            if not family:continue
+            prefix=family[0]
         rule={'host':host,'prefix':prefix}
         if rule not in rules:rules.append(rule)
         if len(rules)>=12:break
@@ -122,7 +153,7 @@ async def build(company,url,diagnostics=None):
     fresh=await asyncio.to_thread(execute,program,fresh_html,fresh_url)
     if not set(urls[:2]).issubset(fresh):raise ValueError('Reader did not reproduce its test results')
     if execute(program,'<a href="https://other.example/jobs/1">Software Engineer</a>',final):raise ValueError('Cross-host isolation failed')
-    program['tests']={'checked_at':now(),'sample_urls':urls[:2],'listing_sha256':hashlib.sha256(html.encode()).hexdigest(),'checks':['two_job_details','employer_match','repeat_read','cross_host_isolation']}
+    program['tests']={'parser_revision':PARSER_REVISION,'checked_at':now(),'sample_urls':urls[:2],'listing_sha256':hashlib.sha256(html.encode()).hexdigest(),'checks':['two_job_details','employer_match','repeat_read','cross_host_isolation']}
     return program
 
 

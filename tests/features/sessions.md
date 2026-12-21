@@ -93,3 +93,13 @@ Distinguish a form rejection from a submission stopped before sending.
 
 For a previously approved role on hold, follow the [release check](people.md).
 The hold must prevent an empty batch even if another tab still offers Resume.
+
+## Generated reader repairs
+
+Run `tests/test_generated_readers.py` and `tests/test_reader_repairs.py`. Verify
+fixed-template validation, distinct complete details, semantic location evidence,
+flat-file families, accessible card labels, navigation exclusion and cross-host
+isolation. Test enabled-source eligibility, leases and bounded retries, pause and
+session changes during validation, atomic promotion, and rollback that preserves
+newer source edits. Use temporary stores; public evaluation is read-only and
+must not activate or rename sources.

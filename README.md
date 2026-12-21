@@ -63,15 +63,24 @@ Pauses, application-only batches, and disabled sources remain authoritative.
 
 ### Grading and improvement limits
 
-The ordinary grader remains the live path. The optional batch-grading helper is
-disabled and has no worker integration. Synthetic experiments averaged below
-the token target for completed decisions, but failed the accuracy gate. Interrupted-request
-usage is incomplete, so the complete token target remains unverified.
+The ordinary grader remains the live path. Optional worker batching groups at most
+four compatible evaluations, reuses cached decisions, validates the entire batch
+before caching, and applies the ordinary grading gates to each job. It is disabled
+by default and must stay disabled until the full accuracy and token gates pass.
+Provider accounting includes retries, cancellations and cached input tokens;
+missing counters make the token result unverified.
 
-The failure-report command groups historical issues and creates sanitized repair
-templates. Reproducing, fixing and deploying those repairs still requires a
-development session. Autonomous production rewriting and deployment are unfinished.
-See the [experiment record](docs/adr/2026-12-20-sprint.md) for results and limits.
+Enabled generated sources can repair their fixed reader template after failures.
+Repairs require two complete public job pages, a repeated listing check, a second
+runtime read, unchanged controls, and an atomic promotion. Private prior versions
+support rollback when a promoted reader fails. Pauses, application-only sessions,
+disabled sources, retry limits and a checking lease constrain this loop. This does
+not write arbitrary code, activate sources or solve unsupported portal workflows.
+Set `reader_repairs_enabled` to false to disable these repairs.
+
+The failure-report command also creates sanitized templates for issues requiring
+a developer. See the [current scorecard](docs/adr/2026-12-21-main-update.md) and
+[earlier experiment record](docs/adr/2026-12-20-sprint.md) for measured limits.
 
 ### Dashboard reads
 
