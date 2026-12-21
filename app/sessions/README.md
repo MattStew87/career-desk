@@ -20,16 +20,22 @@ search. Stale actions fail. The normal authenticated session and CSRF controls a
    the configured page and time limits. It rotates titles between batches.
    Large custom boards keep a small recent prefix and rotate remaining detail
    links. A partial scan means some listings could not be inspected this time.
-2. A separate worker reads email links due at Start. It can claim links for
-   two minutes. An active read has 45 seconds to finish. Later and deferred
-   links wait for the next search. The board scan can proceed throughout.
-3. Local eligibility rules and posting identities screen the pool. Staged
-   evaluations wait for the scan, current imports and browser search to settle.
-   Title, job duties, level, work arrangement and recency set their order.
-   A pause retains staged work and the board scan records completed sources.
-4. Release up to 40 grades. After each wave, release at most the number
-   of vacancies until 40 qualify, the pool is exhausted or a daily limit
-   intervenes. The final order reflects the qualified roles actually scored.
+2. A separate worker reads the finite set of alerts queued and due by Start.
+   Each read has 45 seconds. Later arrivals and future retries wait for the
+   next search. The initial estimate is two qualifiers per five grades.
+   As results arrive, divide remaining vacancies by the smoothed yield
+   `(qualified + 2) / (graded + 5)` to estimate the necessary reserve.
+   Pause alert reads at that many pending grades or 160, whichever is lower.
+   This limits how far the alert reader gets ahead. It can refill repeatedly.
+3. Local rules and posting identities screen the pool. Rank staged work by
+   title, duties, level, work arrangement and recency. Once the scan starts,
+   release the strongest available candidates while producers continue.
+   Later arrivals compete for remaining slots. A pause retains staged work.
+4. Each tick checks ownership, pause state, qualifying scores, compensation
+   and pending grades in one write transaction. Release at most the vacant
+   slots after subtracting queued and active grades. Stop reading alerts at
+   40. Wait for running producers to settle before freezing review. The batch
+   reason records a full shortlist, source exhaustion or a grading limit.
    Unused candidates can return on rediscovery. A low score never earns
    eligibility from a date bonus.
 5. Matching reuses a 30-day result only when the job content, grading evidence,

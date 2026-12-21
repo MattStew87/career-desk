@@ -96,6 +96,7 @@ silently returns a successful but stale page may still require manual review.
 - [Dashboard](src/README.md) maps the interface to the API.
 - [Tests](tests/README.md) describes the local verification workflow.
 - [Tools](tools/README.md) covers the local model installer and research browser.
+- [Engine replay](tools/replay/README.md) covers offline evaluation, failure reproduction and release checks.
 
 After installing the Python dependencies, run `.venv/bin/python tools/install_answer_model.py`
 before starting the service to enable local semantic ranking. Without the assets,

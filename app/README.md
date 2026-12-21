@@ -57,6 +57,35 @@ changes and restore only with writers stopped. Never run a second worker on live
 
 ## Daily sessions
 
+### Posting evidence
+
+[Posting pages](posting_page.py) resolve one JobPosting from the final URL,
+visible title, employer and requisition. Ambiguity falls back to visible text.
+Relative links use the original document path. Only explicit, scoped controls
+establish a direct route. An empty application URL leaves navigation unresolved.
+The store keeps publisher identifiers, original links and field sources under
+`requirements.posting` across grading and rediscovery. LinkedIn card fields
+must match the posting ID, title and employer. `requirements.alert_fields`
+marks fallback evidence. An alert location alone cannot authorize remote work.
+
+[Posting identity](job_links.py) excludes shared application forms from intake
+aliases. [Repost checks](reposts.py) compare employer, title, geographic scope,
+requisition, distinctive details and ordered phrases. A provisional association
+expires with the search. Historical messages and listing links remain evidence.
+The separate submission guard still checks prior attempts and reservations.
+
+### Application decisions
+
+The answer bank reads answers and revisions together. The browser rechecks
+citations, conflicts, consent wording and associated descriptions at action
+time. Ambiguity requires review. The submission observer checks delivery from
+the relevant frame and looks for a fresh, consistent receipt. A wrong opening,
+an unfinished form, transport uncertainty or an unrelated page cannot clear a
+pending reservation. Reconcile with authoritative evidence before any retry.
+See the [replay and recovery guide](../tools/replay/README.md).
+
+### Role coverage
+
 [Sessions](sessions/README.md) owns the shortlist, approval and recovery rules.
 [roles.py](roles.py) defines the two target catalogs. Search alternates their
 keywords across batches. Employer boards cover both tracks on every search.

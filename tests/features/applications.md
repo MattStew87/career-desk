@@ -10,6 +10,12 @@ unlinked. Drafts and recorded answers must never start an application.
 
 ## Blocked forms
 
+Run `.venv/bin/python -m tools.isolated replay forms` and the
+`test_submission_receipts.py` and `test_answer_safety.py` suites in the
+same isolation. Verify one accepted mock POST and saved receipt per success.
+Check an unrelated frame, stale banner, mismatched posting, incomplete form,
+changed answer revision and added consent terms. Verify holds after reopening.
+
 Run `tests/test_application_routes.py` and `tests/test_discovery_coverage.py`.
 Check that a Built In redirect to the listing itself cannot become a form.
 An unresolved route stays out of a new daily pool. For an existing approved

@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | Today → Start session, pause, approve, remaining roles and Next 40 lock | [Sessions](../../app/sessions/README.md) | [Batch lifecycle](sessions.md) |
 | Today → board coverage, candidate ranking, backfill and refresh recovery | [Search](../../app/sessions/README.md#how-a-search-fills) | [Search coverage](sessions.md#search-coverage) |
+| Posting identity, eligibility, answer reuse and submission evidence | [Engine](../../app/README.md#posting-evidence) | [Offline replay](../../tools/replay/README.md) |
 | Job preferences → ranking, salary and Review flags | [Role filters](../../app/roles.py) | [Ranking](matching.md) |
 | Applications → SAIC Review, manual reporting and independent daily scan | [SAIC](../../app/README.md#saic-review) | [Schedule and workflow](applications.md#saic-review) |
 | Applications → filters, pagination, selection and adding to a running batch | [Application list](../../src/main.tsx) | [Navigation](applications.md) and [Review](sessions.md) |

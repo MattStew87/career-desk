@@ -9,10 +9,13 @@ new reservations. Confirm that limits and referral holds persist.
 
 ## Search coverage
 
-Run `.venv/bin/python -m pytest -q tests/test_search_waves.py tests/test_discovery_coverage.py tests/test_efficient_grading.py tests/test_handshake.py`.
+Run `.venv/bin/python -m tools.isolated pytest tests/test_refill.py tests/test_search_waves.py tests/test_discovery_coverage.py tests/test_efficient_grading.py tests/test_handshake.py`.
 Use temporary stores and simulated providers. Verify these boundaries.
 
-- Hold the last board open. A fresh late arrival should grade before older
+- Keep the scan running. Grading should start, a last active alert should
+  leave grading free, and new alert claims should stop at 40. Check concurrent
+  ticks and pause. A due alert must survive a ten-minute delay. A later alert
+  must remain queued. Among staged jobs, a fresh posting should precede older
   similar jobs. With 46 available and two first-wave misses, expect 42
   grades, 40 picks and four reusable overflow roles. No application may start.
 - Check checkpoint recovery after a pause, mixed publication dates, bounded

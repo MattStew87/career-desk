@@ -1,5 +1,9 @@
 # Local tools
 
+For changes to discovery, grading queues, browser behavior or receipts, use
+the [isolated replay runner](replay/README.md). It creates separate loopback
+and filesystem namespaces for each run. Application simulations require it.
+
 Run `.venv/bin/python tools/install_answer_model.py` after installing requirements.
 The installer downloads a pinned tokenizer and quantized ONNX model, checks both
 SHA-256 digests and stores them inside the virtual environment. It skips valid

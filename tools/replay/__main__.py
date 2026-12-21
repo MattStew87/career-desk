@@ -1,4 +1,4 @@
-"""Offline evaluation. The separate, opt-in grading pilot uses only fictional examples."""
+"""Offline evaluation of synthetic sources, scripted decisions and mock applications."""
 import argparse
 import asyncio
 from datetime import datetime, timezone
