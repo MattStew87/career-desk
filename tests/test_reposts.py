@@ -166,3 +166,22 @@ def test_soft_identity_is_bound_to_the_original_search(store):
     start(store)
     assert store.upsert_job(role(1)) == (first, True)
     assert existing_job(store, role(2)['url']) is None
+
+@pytest.mark.asyncio
+async def test_import_history_does_not_extend_a_provisional_identity(store):
+    from app.job_import import import_posting
+    setup(store)
+    start(store)
+    first, _ = store.upsert_job(role(1))
+    copy = role(2)
+    page = dict(url=copy['url'], job_data=copy)
+    assert await import_posting(store, None, {'url': copy['url']}, prefetched=page) == first
+    store.update_job(first, status='matched', fit={'score':88})
+    tick(store)
+    sessions.action(store, 'finish', {'id': dashboard(store)['id'], 'skip_all': True})
+    start(store)
+    assert existing_job(store, copy['url']) is None
+    page['job_data'] = role(2, description=TEXT + ' Department: Facilities.')
+    updated = await import_posting(store, None, {'url': copy['url']}, prefetched=page)
+    assert updated and updated != first
+    assert existing_job(store, copy['url']) == updated

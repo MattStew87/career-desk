@@ -80,20 +80,21 @@ def existing_job(store,url,*,refreshed=False):
     url=posting_url(url)
     key=discovery.job_key(url)
     row=store.one("""
-        WITH found(id) AS (
-          SELECT id FROM job WHERE url=?
-          UNION ALL SELECT job_id FROM posting_identity WHERE identity=?
-          UNION ALL SELECT id FROM job WHERE external_key=?
-          UNION ALL SELECT job_id FROM posting_identity WHERE identity=(
+        WITH found(id,origin) AS (
+          SELECT id,'exact' FROM job WHERE url=?
+          UNION ALL SELECT job_id,'exact' FROM posting_identity WHERE identity=?
+          UNION ALL SELECT id,'exact' FROM job WHERE external_key=?
+          UNION ALL SELECT job_id,'copy' FROM posting_identity WHERE identity=(
               SELECT 'copy:'||id||':'||? FROM daily_batch WHERE state='searching')
-          UNION ALL SELECT job_id FROM research_listing WHERE url=? AND job_id IS NOT NULL
-          UNION ALL SELECT job_id FROM event WHERE kind='job_alert_import'
+          UNION ALL SELECT job_id,'history' FROM research_listing WHERE url=? AND job_id IS NOT NULL
+          UNION ALL SELECT job_id,'history' FROM event WHERE kind='job_alert_import'
             AND json_extract(details,'$.source_url')=? AND job_id IS NOT NULL
           LIMIT 1
         )
         SELECT j.id,j.source,j.submission_state,j.applied_at,j.url,j.apply_url,
-          EXISTS(SELECT 1 FROM posting_identity p WHERE p.job_id=j.id AND p.identity=(
-              SELECT 'copy:'||id||':'||? FROM daily_batch WHERE state='searching')) possible_copy,
+          f.origin,
+          f.origin='history' AND EXISTS(SELECT 1 FROM daily_batch b JOIN posting_identity p
+              ON p.identity='copy:'||b.id||':'||? WHERE p.job_id=f.id) past_copy,
           CASE WHEN j.archived AND j.submission_state='none' AND j.applied_at IS NULL
           AND j.status!='skipped' AND (
             (r.job_id IS NOT NULL AND r.replacement IS NULL) OR (
@@ -104,7 +105,7 @@ def existing_job(store,url,*,refreshed=False):
           ) THEN 1 ELSE 0 END reusable
         FROM found f LEFT JOIN retired_job r ON r.job_id=f.id JOIN job j ON j.id=coalesce(r.replacement,f.id)
     """,(url,key,key,key,url,url,key))
-    if row and row['possible_copy'] and refreshed:
+    if row and (row['past_copy'] or (row['origin']=='copy' and refreshed)):
         return None
     return row['id'] if row and not row['reusable'] and not unrelated_ats_alias(row, key) else None
 
