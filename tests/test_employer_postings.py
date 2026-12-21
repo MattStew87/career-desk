@@ -198,6 +198,17 @@ def test_unsupported_or_ambiguous_controls_leave_the_route_unknown(content):
     assert job['url'] == URL
 
 
+@pytest.mark.asyncio
+async def test_relative_link_uses_the_actual_document_path(monkeypatch):
+    import httpx
+    async def fetch(url, **kwargs):
+        return httpx.Response(200, text=detail(POSTING, '<a href="apply">Apply</a>'),
+                              request=httpx.Request('GET', URL + '/'))
+    monkeypatch.setattr(discovery, 'fetch', fetch)
+    job = await discovery.import_url(URL)
+    assert job['url'] == URL and job['apply_url'] == URL + '/apply'
+
+
 def test_unstructured_employer_page_does_not_imply_a_verified_apply_url():
     job = discovery.parse_job_page(URL, f'<h1>Data Engineer</h1><main>{DESCRIPTION}</main>')
     assert job['apply_url'] == ''

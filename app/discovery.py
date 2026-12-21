@@ -203,12 +203,12 @@ async def import_url(url: str):
     if regional_boards.is_builtin(final):
         job=await regional_boards.builtin_posting(final,response.text)
     else:
-        job=await asyncio.to_thread(parse_job_page,final,response.text)
+        job=await asyncio.to_thread(parse_job_page,final,response.text,document_url=str(response.url))
     job['discovery_url']=url
     return job
 
 
-def parse_job_page(url,html,*,visible_company=''):
+def parse_job_page(url,html,*,visible_company='',document_url=None):
     soup=BeautifulSoup(html,'html.parser')
     node=primary_posting(soup,url,visible_company)
     key=job_key(url)
@@ -250,7 +250,7 @@ def parse_job_page(url,html,*,visible_company=''):
                    provenance={'description':'html.text'})
         if title:job['provenance']['title']='html.'+title.name
     if employer_page(url):
-        job['apply_url']=application_url(soup,url,job.get('requisition',''))
+        job['apply_url']=application_url(soup,document_url or url,job.get('requisition',''))
         if job['apply_url']:job['provenance']['apply_url']='html.apply_link'
     return job
 
