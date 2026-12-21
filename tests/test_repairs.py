@@ -95,10 +95,11 @@ def test_unsent_requires_positive_live_evidence_and_a_complete_write_log():
     ('job-boards.greenhouse.io/fixture','Invalid field',['/submit'],'uncertain'),
     ('jobs.lever.co/example/role/apply','Please try again. ⚠️',[HCHALLENGE,'/submit'],'receipt'),
     ('example.org/careers',HUMAN,ANALYTICS,'late-write'),
-    ('example.org/careers','',[],'page-receipt'),
+    ('example.org/careers','',['/submit'],'page-receipt'),
+    ('example.org/careers','',[],'no-write-receipt'),
     ('example.org/careers','',[],'transient-receipt'),
     ('example.org/careers',HUMAN,ANALYTICS,'unclassified-get'),
-],ids=['human','lever','ashby','receipt','ambiguous','field','possible-send','late-receipt','late-write','page-receipt','transient-receipt','unclassified-get'])
+],ids=['human','lever','ashby','receipt','ambiguous','field','possible-send','late-receipt','late-write','page-receipt','no-write-receipt','transient-receipt','unclassified-get'])
 async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,site,message,posts,expected):
     import asyncio
     from app import browser,captcha
@@ -110,7 +111,7 @@ async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,sit
     runner.complete_email_verification=AsyncMock(return_value=False)
     original_evidence=runner.submission_evidence
     async def evidence_with_receipt(job_id,stage,**kwargs):
-        if expected in ('page-receipt','transient-receipt') and stage=='click_returned':
+        if expected in ('page-receipt','no-write-receipt','transient-receipt') and stage=='click_returned':
             await page.set_content('<p>Thank you for applying!</p>')
         if expected=='unclassified-get' and stage=='click_returned':
             await page.evaluate("fetch('/submit').then(r=>r.status)")
@@ -122,7 +123,8 @@ async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,sit
     runner.submission_evidence=evidence_with_receipt
     try:
         page=(await runner.session(jid))['page']
-        html=f"""<form><p role="alert"></p><button type="submit">Submit application</button></form>
+        form='<form method="post" action="/submit">' if expected=='page-receipt' else '<form>'
+        html=f"""{form}<p role="alert"></p><button type="submit">Submit application</button></form>
             <script>document.querySelector('form').onsubmit=e=>{{
                 e.preventDefault();
                 for (const url of {json.dumps(posts)}) fetch(url,{{method:'POST'}});
@@ -141,7 +143,7 @@ async def test_live_submission_outcome(tmp_path,application_site,monkeypatch,sit
         store.update_job(jid,document_id=doc['id'])
         result=await runner.action(jid,{'action':'submit','target':target})
         job=store.job(jid)
-        if expected in ('uncertain','late-write','transient-receipt','unclassified-get'):
+        if expected in ('uncertain','late-write','no-write-receipt','transient-receipt','unclassified-get'):
             if expected in ('uncertain','late-write'):
                 observation=store.one("SELECT details FROM event WHERE kind='submission_observation' ORDER BY created_at DESC LIMIT 1")
                 assert json.loads(observation['details'])['write_requests'][-1]['url'].endswith('/submit')
@@ -406,8 +408,8 @@ async def test_waiting_questions_recheck_changed_facts_once_and_require_sources(
     assert not store.rows("SELECT * FROM task WHERE state='open'")
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('late_receipt', [True, False])
-async def test_paused_one_off_waits_for_site_without_resubmitting(tmp_path,application_site,monkeypatch,late_receipt):
+@pytest.mark.parametrize('late_receipt,deliver', [(True,True),(True,False),(False,False)])
+async def test_paused_one_off_waits_for_site_without_resubmitting(tmp_path,application_site,monkeypatch,late_receipt,deliver):
     from app import captcha
     from test_application import prepared_store
     url,handler=application_site
@@ -418,8 +420,11 @@ async def test_paused_one_off_waits_for_site_without_resubmitting(tmp_path,appli
     monkeypatch.setattr(captcha,'solve',AsyncMock(side_effect=AssertionError))
     try:
         page=(await runner.session(jid))['page']
-        await page.set_content("""<form onsubmit="event.preventDefault();window.clicks=(window.clicks||0)+1">
+        await page.set_content("""<form method="post" action="/submit" onsubmit="event.preventDefault();window.clicks=(window.clicks||0)+1">
             <button type="submit">Submit application</button></form>""")
+        if deliver:
+            await page.evaluate("""document.querySelector('form').addEventListener('submit', e =>
+                fetch(e.target.action,{method:'POST',body:new FormData(e.target)}))""")
         target=next(c['id'] for c in (await runner.observe(jid))['controls'] if c['tag']=='button')
         original=runner.confirmed
         checks=[]
@@ -430,9 +435,11 @@ async def test_paused_one_off_waits_for_site_without_resubmitting(tmp_path,appli
             return await original(job_id)
         runner.confirmed=observe_receipt
         result=await runner.action(jid,{'action':'submit','target':target},human=True)
-        assert len(checks)==(4 if late_receipt else 8)
+        assert len(handler.submissions)==int(deliver)
+        assert len(checks)==(4 if deliver else 9 if late_receipt else 8)
         assert await page.evaluate('window.clicks')==1
         assert db.get('preferences')['paused']
-        assert result==('confirmed' if late_receipt else 'validation')
+        assert result==('confirmed' if deliver else 'uncertain' if late_receipt else 'validation')
+        if late_receipt and not deliver:assert db.job(jid)['submission_state']=='pending'
         captcha.solve.assert_not_awaited()
     finally:await runner.close()

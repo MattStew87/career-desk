@@ -78,6 +78,20 @@ def prepared_store(tmp_path,url):
     return store,jid,row
 
 
+async def submit_without_receipt(runner,jid,handler,monkeypatch):
+    """Leave a real loopback POST pending so a later page check can confirm it."""
+    from app import browser,captcha
+    handler.confirm=False
+    page=(await runner.session(jid))['page']
+    await page.set_content('<form method="post" action="/submit"><button>Submit application</button></form>')
+    target=(await runner.observe(jid))['controls'][0]['id']
+    with monkeypatch.context() as patch:
+        patch.setattr(browser,'asyncio',SimpleNamespace(**{**vars(asyncio),'sleep':lambda _:asyncio.sleep(.05)}))
+        patch.setattr(captcha,'solve',AsyncMock(return_value='blocked'))
+        assert await runner.action(jid,{'action':'submit','target':target})=='uncertain'
+    assert len(handler.submissions)==1
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('accept,expected_kind',[('', 'pdf'),('.docx', 'docx')])
 async def test_browser_fills_uploads_and_verifies_receipt(tmp_path,application_site,accept,expected_kind):
@@ -454,22 +468,28 @@ async def test_local_validation_can_continue_but_wrong_submit_target_never_reser
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('custom_handler',[True,False])
-async def test_site_click_handler_can_validate_checkbox_groups_without_native_precheck(tmp_path,application_site,custom_handler):
+@pytest.mark.parametrize('custom_handler,deliver',[(True,True),(True,False),(False,False)])
+async def test_site_click_handler_can_validate_checkbox_groups_without_native_precheck(tmp_path,application_site,custom_handler,deliver):
     url,handler=application_site;store,jid,_=prepared_store(tmp_path,url)
     browser=BrowserRunner(store,Planner(),Gmail(store),allow_local=True)
     try:
         page=(await browser.session(jid))['page']
         click='event.preventDefault();document.body.innerHTML="Thank you for applying"' if custom_handler else ''
-        await page.set_content(f'''<form><fieldset><legend>Interests</legend><label>Server<input name="interests" type="checkbox" required checked></label><label>Desktop<input name="interests" type="checkbox" required></label></fieldset><button type="submit" onclick='{click}'>Submit application</button></form>''')
+        if deliver:
+            click='event.preventDefault();fetch("/submit",{method:"POST",body:new FormData(this.form)}).then(r=>r.text()).then(html=>document.body.innerHTML=html)'
+        await page.set_content(f'''<form method="post" action="/submit"><fieldset><legend>Interests</legend><label>Server<input name="interests" value="server" type="checkbox" required checked></label><label>Desktop<input name="interests" value="desktop" type="checkbox" required></label></fieldset><button type="submit" onclick='{click}'>Submit application</button></form>''')
         assert not await page.locator('form').evaluate('e=>e.checkValidity()')
         target=next(c['id'] for c in (await browser.observe(jid))['controls'] if c['tag']=='button')
         doc=store.one("SELECT id FROM document WHERE kind='pdf' AND approved=1")
         store.update_job(jid,document_id=doc['id'])
         result=await browser.action(jid,{'action':'submit','target':target})
+        assert len(handler.submissions)==int(deliver)
+        if custom_handler and not deliver:
+            assert result=='uncertain' and store.job(jid)['submission_state']=='pending'
+            return
         assert result==('confirmed' if custom_handler else 'validation')
         assert store.job(jid)['submission_state']==('confirmed' if custom_handler else 'none')
-        assert not handler.submissions
+        if deliver:assert b'server' in handler.submissions[0] and b'desktop' not in handler.submissions[0]
     finally:await browser.close()
 
 

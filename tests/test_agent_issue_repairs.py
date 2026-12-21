@@ -8,7 +8,7 @@ from app.browser import BrowserRunner
 from app.mail import Gmail
 from app.providers import TemporaryProviderError
 from test_core import store
-from test_application import application_site, prepared_store
+from test_application import application_site, prepared_store, submit_without_receipt
 
 
 @pytest.mark.asyncio
@@ -133,10 +133,16 @@ def test_saved_greenhouse_receipt_requires_exact_job_and_current_attempt(store):
     jid=greenhouse_job(store)
     store.update_job(jid,status='uncertain',submission_state='pending')
     store.event('submitting','Started',jid)
+    endpoint='https://job-boards.greenhouse.io/example/jobs/123'
+    delivery={'write_requests':[{'url':endpoint,'method':'POST'}],'responses':[{'url':endpoint,'status':200}]}
     for url in ['https://example.org/example/jobs/123/confirmation','https://job-boards.greenhouse.io/example/jobs/456/confirmation','https://job-boards.greenhouse.io/example/jobs/123']:
-        store.event('submission_observation','Observed',jid,{'stage':'click_returned','url':url,'page_text':'Thanks for applying!','form_errors':[]})
+        store.event('submission_observation','Observed',jid,{'stage':'click_returned','url':url,'page_text':'Thanks for applying!','form_errors':[],**delivery})
         assert not recovery.confirm_saved_receipts(store)
-    store.event('submission_observation','Observed',jid,{'stage':'click_returned','url':'https://job-boards.greenhouse.io/embed/job_app/confirmation?for=example&token=123','page_text':'Thanks for applying!','form_errors':[]})
+    receipt={'stage':'click_returned','url':'https://job-boards.greenhouse.io/embed/job_app/confirmation?for=example&token=123','page_text':'Thanks for applying!','form_errors':[]}
+    store.event('submission_observation','Observed',jid,receipt)
+    assert not recovery.confirm_saved_receipts(store)
+    assert store.job(jid)['submission_state']=='pending'
+    store.event('submission_observation','Observed',jid,{**receipt,**delivery})
     assert recovery.confirm_saved_receipts(store)==[jid]
     assert store.job(jid)['submission_state']=='confirmed'
     assert not recovery.confirm_saved_receipts(store)
@@ -144,12 +150,16 @@ def test_saved_greenhouse_receipt_requires_exact_job_and_current_attempt(store):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('text,pending,expected',[('We received your application.',True,True),('We have received your application.',True,True),('We received your message.',True,False),('Thanks for applying!',True,True),('Thanks for visiting!',True,False),('Thanks for applying!',False,False)])
-async def test_receipt_wording_requires_a_submission(store,application_site,text,pending,expected):
-    url,_=application_site
-    jid,_=store.upsert_job({'company':'Fixture','title':'Engineer','url':url,'submission_state':'pending' if pending else 'none'})
+async def test_receipt_wording_requires_a_submission(tmp_path,application_site,text,pending,expected,monkeypatch):
+    url,handler=application_site
+    store,jid,doc=prepared_store(tmp_path,url)
+    store.update_job(jid,document_id=doc['id'])
     runner=BrowserRunner(store,None,Gmail(store),allow_local=True)
     try:
-        page=(await runner.session(jid))['page'];await page.set_content('<h1>'+text+'</h1>')
+        page=(await runner.session(jid))['page']
+        if pending:await submit_without_receipt(runner,jid,handler,monkeypatch)
+        assert len(handler.submissions)==int(pending)
+        await page.set_content('<h1>'+text+'</h1>')
         assert await runner.confirmed(jid)==expected
     finally:await runner.close()
 

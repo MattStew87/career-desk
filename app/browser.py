@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from bs4 import BeautifulSoup
 from playwright.async_api import Error as PlaywrightError, TimeoutError as BrowserTimeout, async_playwright
 
 from .documents import approved_resume, letter, refresh_application_resume
@@ -181,7 +182,6 @@ OBSERVE_JS=r'''() => {
  }
  const full=document.body.innerText;return {text:full.length>18000?full.slice(0,9000)+'\n[Earlier form text omitted]\n'+full.slice(-9000):full,controls};
 }'''
-CONFIRMED=re.compile(r'(?:thank you|thanks) for (?:applying|your application)|application (?:has been |was )?(?:successfully )?(?:received|submitted|sent)|we(?: have|’ve|\x27ve)? received your application|successfully applied',re.I)
 FINAL_BUTTON=re.compile(r'submit (?:my |your |this )?application|send application|complete application|finish application|^\s*(?:submit|send|apply(?: now)?|finish|complete)\s*$',re.I)
 CREATE_ACCOUNT=re.compile(r'\bcreate (?:an? |your )?account\b|\bsign.?up\b|\bregister\b',re.I)
 CHALLENGE=re.compile(r'verify (?:that )?you(?: are|’re|\x27re) (?:a )?human|complete the captcha|unusual traffic|security verification required',re.I)
@@ -542,18 +542,48 @@ class BrowserRunner:
             if await self.confirmed(job_id):return True
         return self.store.job(job_id)['submission_state']=='confirmed'
 
+    async def receipt_text(self,session,observation):
+        """Compare the same application surface before and after a click."""
+        scope=session.get('scope')
+        page=session['page']
+        if not scope or scope.external:
+            text=observation['text']
+            if 'error' in text.lower() and recovery.CONFIRMED.search(text):
+                footers=page.locator(':is(footer,[role=contentinfo]):visible:not(:has([role=alert],form))')
+                for footer in await footers.all_inner_texts():
+                    if (re.match(r'(?:report|flag|contact|feedback|help)\b',footer,re.I) and text.endswith('\n'+footer)
+                            and not re.search(r'\b(?:application|submit|submission|delivery|failed|server)\b',footer,re.I)):
+                        text=text[:-len(footer)].rstrip()
+            return text
+        if not scope.launched or not scope.native_url(page.url):return ''
+        if scope.blocked_write or scope.auth_blocked:return ''
+        return await scope.receipt_text(page)
+
     async def confirmed(self,job_id,*,retained=False):
         observation=await self.observe(job_id,retained=retained)
-        scope=self.sessions[job_id].get('scope')
-        text=observation['text']
-        if scope and not scope.external:
-            page=self.sessions[job_id]['page']
-            if not scope.launched or not scope.native_url(page.url):return False
-            text=await scope.receipt_text(page)
-        match=CONFIRMED.search(text)
-        if not match: return False
+        session=self.sessions[job_id]
+        scope=session.get('scope')
+        text=await self.receipt_text(session,observation)
+        attempt=session.get('receipt_attempt')
+        if not attempt or not attempt.get('clicked'):return False
+        before,traffic=attempt['before'],attempt['traffic']
+        corroborated=False
+        response=attempt.get('html_response')
+        form_post=any(r.get('form_post') for r in traffic['responses'])
+        mixed=any(r.get('empty_followup') and r['status']>=400 for r in traffic['responses'])
+        if response and (not form_post or mixed) and recovery.CONFIRMED.search(text):
+            # Script-driven forms can omit the action. Require a bounded reply
+            # from the employer that actually contains the displayed receipt.
+            try:
+                body=await asyncio.wait_for(response.text(),1)
+                returned=BeautifulSoup(body,'html.parser').get_text(' ',strip=True)
+                corroborated=returned.split()==text.split()
+            except (PlaywrightError,TimeoutError,UnicodeError):
+                return False
+        match=recovery.receipt_match(text,before,traffic,corroborated=corroborated)
+        if not match or observation.get('validation_errors'):return False
         job=self.store.job(job_id)
-        if job['submission_state']!='pending': return False
+        if job['submission_state']!='pending' or recovery.receipt_conflict(job,observation['url'],text,traffic):return False
         path=self.store.root/'evidence'/f'{job_id}-{uid()}.png'
         screenshot=None
         try:
@@ -561,9 +591,19 @@ class BrowserRunner:
             screenshot=str(path.relative_to(self.store.root))
         except Exception:
             pass  # An optional local image must not invalidate a textual receipt.
-        self.store.update_job(job_id,status='applied',submission_state='confirmed',applied_at=now())
-        self.store.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND state='open' AND kind IN ('browser','resume_review','review','submission_uncertain')",(now(),now(),job_id))
-        self.store.event('submitted','Application receipt confirmed',job_id,{'url':observation['url'],'receipt':match.group(),'page_text':observation['text'][-7000:],'screenshot':screenshot,'document_id':job['document_id'],'answers':job['answers'],'application_method':'quick_apply' if scope and not scope.external else 'employer_site','application_channel':scope.site if scope else urlsplit(observation['url']).hostname})
+        # A failed response or an email receipt can arrive during the screenshot.
+        if session['page'].url!=observation['url'] or not recovery.receipt_match(text,before,traffic,corroborated=corroborated):return False
+        details={'url':observation['url'],'receipt':match.group(),'page_text':text[-7000:],'screenshot':screenshot,'document_id':job['document_id'],'answers':job['answers'],'application_method':'quick_apply' if scope and not scope.external else 'employer_site','application_channel':scope.site if scope else urlsplit(observation['url']).hostname}
+        stamp=now()
+        with self.store.connect(True) as c:
+            changed=c.execute("""UPDATE job SET status='applied',submission_state='confirmed',applied_at=?,updated_at=?
+                WHERE id=? AND submission_state='pending' AND archived=0
+                AND status NOT IN ('rejected','withdrawn','interview','assessment','offer','skipped')
+                AND (SELECT id FROM event WHERE job_id=? AND kind='submitting' ORDER BY created_at DESC LIMIT 1) IS ?""",
+                (stamp,stamp,job_id,job_id,attempt['reservation'])).rowcount
+            if not changed:return False
+            c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND state='open' AND kind IN ('browser','resume_review','review','submission_uncertain')",(stamp,stamp,job_id))
+            c.execute("INSERT INTO event VALUES(?,?,?,?,?,?)",(uid(),job_id,'submitted','Application receipt confirmed',dump(details),stamp))
         self.store.watch_submission_inbox()
         await self.save(job_id,'complete')
         return True
@@ -575,6 +615,11 @@ class BrowserRunner:
             observation=await self.observe(job_id)
             details.update(url=observation['url'],page_text=observation['text'][-7000:])
             session=self.sessions[job_id]
+            text=await self.receipt_text(session,observation)
+            if stage=='before_click':
+                details['receipt_phrases']=sorted(recovery.receipt_phrases(text))
+            elif recovery.new_receipt_phrases(text,session['receipt_attempt']['before']):
+                details['possible_receipt']=True
             errors=[]
             clock=asyncio.get_running_loop().time
             deadline=clock()+CHILD_FRAME_SECONDS
@@ -595,7 +640,6 @@ class BrowserRunner:
         if stage!='before_click':await self.record_screen(job_id)
         if traffic is not None:
             details.update(traffic)
-            if CONFIRMED.search(details.get('page_text','')):details['possible_receipt']=True
         self.store.event('submission_observation','Submission evidence recorded: '+stage.replace('_',' '),job_id,details)
         return details
 
@@ -1016,12 +1060,18 @@ class BrowserRunner:
             from .location_policy import blocker
             location_issue=blocker(self.store.job(job_id),self.store.get('profile',{}),form=await page.locator('body').inner_text(timeout=5000))
             if location_issue:raise ValueError(location_issue)
+            form_action=await element.evaluate("""e => e.hasAttribute('formaction') ? e.formAction :
+                e.form?.hasAttribute('action') ? e.form.action : null""") if element else None
+            form_frame=page.frames[int(target.split(':')[0])] if element else page.main_frame
+            form_origin=urlsplit(form_frame.url)[:2]
             reservation=self.reserve_submission(job_id,page.url,human=human)
             if scope and not scope.external:
                 scope.submitting=True;scope.launched=True
                 self.store.event('application_route','Submitting through '+scope.site.title()+' Quick Apply',job_id,{'application_method':'quick_apply','application_channel':scope.site,'source_url':scope.url})
             submitted_at=now()
             traffic={'network_request_count':0,'responses':[],'write_requests':[]}
+            writes={}
+            attempt={'reservation':reservation,'traffic':traffic}
             evidence={}
             def request_seen(request):
                 traffic['network_request_count']+=1
@@ -1029,19 +1079,40 @@ class BrowserRunner:
                     traffic['unclassified_get']=True
                 if request.method in ('POST','PUT','PATCH','DELETE'):
                     url=urlsplit(request.url)
+                    created=attempt.get('html_response')
+                    writes[request]=bool(created and created.status==201 and request.resource_type in ('xhr','fetch') and request.method=='POST'
+                        and not request.post_data_buffer and url.path!=urlsplit(created.url).path)
                     traffic['write_requests'].append({'url':url.scheme+'://'+url.netloc+url.path,'method':request.method})
             def response_seen(response):
-                if response.request.method in ('POST','PUT','PATCH','DELETE'):
+                if response.request.is_navigation_request() and response.status>=400:
+                    traffic['navigation_error']=response.status
+                if response.request in writes:
                     url=urlsplit(response.url)
-                    traffic['responses'].append({'url':url.scheme+'://'+url.netloc+url.path,'status':response.status})
-            s['context'].on('response',response_seen)
-            s['context'].on('request',request_seen)
+                    record={'url':url.scheme+'://'+url.netloc+url.path,'status':response.status}
+                    if writes[response.request]:record['empty_followup']=True
+                    traffic['responses'].append(record)
+                    if response.request.method!='POST' or (form_action and form_action!=response.url):return
+                    try:
+                        if response.request.frame!=form_frame:return
+                    except PlaywrightError:
+                        return
+                    if form_action or response.request.is_navigation_request():record['form_post']=True
+                    size=response.headers.get('content-length','')
+                    if (len(writes)==1 and 200<=response.status<300 and url[:2]==form_origin
+                            and response.headers.get('content-type','').startswith('text/html')
+                            and size.isdecimal() and len(size)<=5 and 0<int(size)<=65536):
+                        attempt['html_response']=response
             stage='click_started';failure='';before={}
             try:
                 before=await self.submission_evidence(job_id,'before_click')
+                attempt['before']=before
+                s['receipt_attempt']=attempt
+                s['context'].on('response',response_seen)
+                s['context'].on('request',request_seen)
                 if element: await element.click()
                 else: await page.mouse.click(float(action['x']),float(action['y']))
                 stage='click_returned'
+                attempt['clicked']=True
                 self.store.event('submission_click','Submit click completed; checking the site response',job_id,{'control':s.get('controls',{}).get(target,{}).get('label',''),'control_type':s.get('controls',{}).get(target,{}).get('type','')})
                 for delay in (1,2,3):
                     await asyncio.sleep(delay)
@@ -1064,6 +1135,7 @@ class BrowserRunner:
                 finally:
                     s['context'].remove_listener('response',response_seen)
                     s['context'].remove_listener('request',request_seen)
+                    attempt.pop('html_response',None)
             if self.store.job(job_id)['submission_state']!='pending':return 'waiting'
             if evidence.get('possible_receipt'):
                 try:

@@ -8,7 +8,7 @@ from app.mail import Gmail
 from app.providers import TemporaryProviderError
 from app.store import now
 from test_core import client, store
-from test_application import application_site
+from test_application import application_site, prepared_store, submit_without_receipt
 
 
 def test_missing_page_never_reopens_or_queues_application(client):
@@ -99,23 +99,26 @@ async def test_human_view_shares_page_blocks_submit_and_serializes_access(store,
 
 
 @pytest.mark.asyncio
-async def test_finish_reads_receipt_without_new_submission(store,application_site):
+@pytest.mark.parametrize('delivered',[False,True])
+async def test_finish_reads_receipt_without_new_submission(tmp_path,application_site,monkeypatch,delivered):
     url,handler=application_site
-    jid,_=store.upsert_job({'title':'Engineer','company':'Fixture','url':url,'status':'uncertain'})
-    store.update_job(jid,submission_state='pending')
+    store,jid,doc=prepared_store(tmp_path,url)
+    store.update_job(jid,document_id=doc['id'])
     browser=BrowserRunner(store,None,Gmail(store),allow_local=True);view=BrowserView(browser)
     try:
         session=await browser.session(jid)
+        if delivered:await submit_without_receipt(browser,jid,handler,monkeypatch)
+        else:store.update_job(jid,status='uncertain',submission_state='pending')
         screen=await view.handle(jid,'open',{})
         assert not (await view.handle(jid,'finish',screen))['confirmed']
         assert store.job(jid)['submission_state']=='pending'
-        assert not handler.submissions
+        assert len(handler.submissions)==int(delivered)
         await session['page'].set_content('<h1>Your application has been received.</h1>')
         screen=await view.handle(jid,'open',{})
         result=await view.handle(jid,'finish',screen)
-        assert result['confirmed'] and result['released']
-        assert store.job(jid)['submission_state']=='confirmed'
-        assert not browser.manual_active(jid) and not handler.submissions
+        assert result['confirmed']==delivered and result['released']
+        assert store.job(jid)['submission_state']==('confirmed' if delivered else 'pending')
+        assert not browser.manual_active(jid) and len(handler.submissions)==int(delivered)
     finally: await browser.close()
 
 
