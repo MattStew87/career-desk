@@ -70,3 +70,31 @@ def test_qualification_report_keeps_unknown_review_separate_without_mutation():
        {'observed':False,'fit':{}}]
  assert [row['observed'] for row in qualification_rows(rows)]==[False,True,True,False]
  assert rows[0]['observed'] is True
+
+
+def test_reconciled_unknown_stays_in_full_population_and_cannot_count_as_qualified():
+ from tools.grading_evaluation import qualification_rows
+ from tools.replay.metrics import classification
+ rows=[{'expected':True,'expected_qualification':'supported','observed':True,'fit':{'eligibility':[{'kind':'essential','status':'supported'}]}},
+       {'expected':True,'expected_qualification':'unknown','observed':True,'fit':{'eligibility':[{'kind':'essential','status':'unknown'}]}},
+       {'expected':False,'expected_qualification':'unsupported','observed':False,'fit':{}}]
+ scored=qualification_rows(rows)
+ assert [row['expected'] for row in scored]==[True,False,False]
+ assert [row['observed'] for row in scored]==[True,False,False]
+ assert classification(scored)['true_negative']['total']==2
+ assert all(row['observed'] for row in rows[:2])
+
+
+def test_approved_snapshot_uses_real_evidence_kinds_and_source_ids(tmp_path):
+ from app.store import Store
+ from app.profile import Profile
+ from app import knowledge
+ from tools.grading_evaluation import load_evidence
+ store=Store(tmp_path);store.set('profile',Profile().model_dump())
+ snapshot={'documents':[{'id':key,'text':'EXPERIENCE\nExample engineering role. Python and SQL services.','sha256':key} for key in ('resume-ai','resume-general')],
+           'resume_pair':{'ai':'resume-ai','general':'resume-general'},
+           'answers':[{'id':'user-years','question':'How many years of professional software engineering experience do you have?','answer':'2','source':'user'}]}
+ load_evidence(store,'unused text',snapshot)
+ result=knowledge.search(store,'years of professional software engineering experience',limit=14,max_chars=7000)
+ assert any(row['source'].startswith('answer:user-years:') and '2' in row['text'] for row in result['evidence'])
+ assert {doc['id'] for doc in knowledge.approved_resumes(store,'candidate@example.test')}=={'resume-ai','resume-general'}

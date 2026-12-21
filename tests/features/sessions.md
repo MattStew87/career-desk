@@ -103,3 +103,8 @@ isolation. Test enabled-source eligibility, leases and bounded retries, pause an
 session changes during validation, atomic promotion, and rollback that preserves
 newer source edits. Use temporary stores; public evaluation is read-only and
 must not activate or rename sources.
+
+`tests/test_reader_evaluation.py` verifies read-only history deduplication,
+stored-URL selection, complete/distinct native-feed evidence and stopping at
+verification blockers. Diagnostics produce inactive private plans, never live
+source changes.

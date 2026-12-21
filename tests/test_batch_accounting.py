@@ -83,3 +83,17 @@ from app.providers import codex_usage
 @pytest.mark.parametrize('raw',[{'inputTokens':5},{'outputTokens':5}])
 def test_codex_missing_usage_counter_cannot_be_certified(raw):
  assert not complete_usage(codex_usage(raw))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('purpose,model,enabled,expected',[
+ ('match','gpt-6.2-sol',True,True),('match','gpt-6.2-sol',False,False),
+ ('application','gpt-6.2-sol',True,False),('match','different-model',True,False)])
+async def test_compact_base_is_explicit_match_only_approved_model(store,purpose,model,enabled,expected):
+ store.set('preferences',Preferences(provider='codex_only',model_codex=model).model_dump())
+ store.set('grading_decision_only_enabled',enabled)
+ codex=type('Codex',(),{})();codex.decide=AsyncMock(return_value=({'ok':True},{'input_tokens':10,'output_tokens':2}))
+ ai=AI(store,codex=codex);await ai.decide(purpose,'policy',{}, {})
+ assert bool(codex.decide.call_args.kwargs.get('decision_only'))==expected
+ details=json.loads(store.one('SELECT details FROM usage_detail')['details'])
+ assert details['decision_only']==expected

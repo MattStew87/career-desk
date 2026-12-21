@@ -32,3 +32,11 @@ The explicit `tools.grading_evaluation` command measures temporary worker sessio
 against frozen synthetic labels; it cannot activate production batching. Keep
 unknown essential qualifications in Review according to the saved policy, and
 report retention separately from automatic qualification.
+
+`tests/test_tool_tenure.py` checks scoped duration evidence, dated entries,
+alternatives, preferred requirements and project/professional separation.
+`tests/test_answer_search.py` keeps the second employer's dates and project
+boundaries with its own evidence. Office controller tests preserve residence
+requirements and unexplained eligibility rejection. Provider tests keep compact
+base instructions match-only, opt-in, ephemeral and read-only; changing the flag
+must use a distinct match cache namespace and be recorded with usage.

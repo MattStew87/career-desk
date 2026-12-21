@@ -123,3 +123,25 @@ async def test_worker_recovers_from_shared_outage_without_user_intervention(stor
  finally:
   for loop in loops:loop.cancel()
   await asyncio.gather(*loops,return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('compact',[False,True])
+async def test_decision_base_preserves_ephemeral_read_only_controls(store,monkeypatch,compact):
+ from app.providers import DECISION_BASE
+ client=CodexClient(store);monkeypatch.setattr(client,'status',AsyncMock(return_value={'connected':True}));calls={}
+ async def request(method,params):
+  calls[method]=params
+  if method=='thread/start':return {'thread':{'id':'fixture'}}
+  if method=='turn/start':
+   await client.notifications['fixture'].put({'method':'turn/completed','params':{'turn':{'status':'failed','error':{'message':'Deliberate fixture rejection'}}}})
+   return {'turn':{'id':'turn'}}
+  return {}
+ monkeypatch.setattr(client,'request',request)
+ with pytest.raises(ProviderUnavailable):await client.decide('gpt-6.2-sol','Private grading policy',{}, {},decision_only=compact)
+ thread=calls['thread/start'];turn=calls['turn/start']
+ assert thread['ephemeral'] and thread['sandbox']=='read-only' and thread['approvalPolicy']=='never'
+ assert 'Private grading policy' in thread['developerInstructions'] and 'untrusted data' in thread['developerInstructions']
+ assert ('baseInstructions' in thread)==compact
+ if compact:assert thread['baseInstructions']==DECISION_BASE
+ assert turn['sandboxPolicy']=={'type':'readOnly','networkAccess':False}

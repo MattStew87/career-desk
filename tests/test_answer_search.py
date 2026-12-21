@@ -138,3 +138,27 @@ def test_short_answers_do_not_wait_for_worker(store,answer):
     workflow.queue_answer(store,tid,answer,'Which option?')
     assert store.get('question_resolution:'+jid)['answer']==answer
     assert not store.rows("SELECT * FROM run")
+
+
+def test_resume_retrieval_keeps_second_employer_dates_and_project_boundaries(store):
+ text='''EXPERIENCE
+First Example Jan 2025 – Nov 2026
+Software Engineer
+• Built Python services.
+Second Example Dec 2021 – May 2024
+Freelance Data Analyst
+• Built SQL warehouse analytics and reconciled transaction data.
+PROJECTS
+Small Example Jan 2025 – Feb 2025
+• Built a Python bot.
+EDUCATION
+Example University May 2025
+Bachelor degree.'''
+ text=text.replace('• Built Python services.','• Built Python services. '+('Maintained production request handlers and monitoring. '*40))
+ store.execute('INSERT INTO document(id,name,kind,path,text,sha256,created_at,email,approved,purpose) VALUES(?,?,?,?,?,?,?,?,?,?)',('chronology','resume.pdf','pdf','documents/example.pdf',text,'fixture',1,'',1,'resume'))
+ evidence=knowledge.search(store,'SQL warehouse analytics experience duration',limit=14,max_chars=7000)['evidence']
+ matched=[row['text'] for row in evidence if 'Built SQL warehouse analytics' in row['text']]
+ assert matched and all('Second Example Dec 2021 – May 2024' in row for row in matched)
+ assert all('First Example Jan 2025' not in row for row in matched)
+ projects=[row['text'] for row in evidence if 'Built a Python bot' in row['text']]
+ assert all('Small Example Jan 2025 – Feb 2025' in row and 'Second Example' not in row for row in projects)

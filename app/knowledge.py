@@ -213,6 +213,25 @@ def chunks(text,limit=1100):
         if line: yield line
 
 
+RESUME_DATE=re.compile(r'\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+20\d{2}\b',re.I)
+SECTION_HEADING=re.compile(r'(?:work|professional) experience|employment history|experience|(?:personal |selected |technical )?projects|education|(?:technical )?skills|certifications|publications',re.I)
+
+
+def resume_parts(section):
+    """Keep each dated employer or project heading with its own wrapped lines."""
+    heading=' '.join(section.splitlines()[:3])[:300]
+    awaiting_title=False
+    for part in chunks(section):
+        if SECTION_HEADING.fullmatch(part):
+            heading=part;awaiting_title=False
+        elif RESUME_DATE.search(part) and not part.startswith(('•','- ','* ')):
+            heading=part;awaiting_title=True
+        elif awaiting_title:
+            if not part.startswith(('•','- ','* ')) and len(part)<200:heading+='\n'+part
+            awaiting_title=False
+        yield heading,part
+
+
 def approved_resumes(store, email):
     pair=store.get('resume_pair')
     if pair:
@@ -238,7 +257,7 @@ def index(store, *, bank=None):
     answers = list(bank.by_id.values())
     library=store.rows("SELECT * FROM evidence WHERE state='verified' ORDER BY id")
     values={k:v for k,v in profile.items() if k!='primary_email' and not k.startswith('salary_') and v not in ('',None)}
-    signature=hashlib.sha256(json.dumps([values,[(r['id'],r['text']) for r in resumes],answers,library],sort_keys=True).encode()).hexdigest()
+    signature=hashlib.sha256(json.dumps(['resume-context-v2',values,[(r['id'],r['text']) for r in resumes],answers,library],sort_keys=True).encode()).hexdigest()
     key=str(store.path)
     if key in _cache and _cache[key][0]==signature: return _cache[key][1]
     facts=[]
@@ -279,8 +298,8 @@ def index(store, *, bank=None):
             if len(section)<=1300:
                 facts.append({'source':f'resume:{resume["id"]}:{n}','text':section,'priority':0,'terms':terms(section)})
             else:
-                for j,part in enumerate(chunks(section)):
-                    text=heading+'\n'+part
+                for j,(local_heading,part) in enumerate(resume_parts(section)):
+                    text=local_heading+'\n'+part
                     facts.append({'source':f'resume:{resume["id"]}:{n}:{j}','text':text,'priority':0,'terms':terms(text)})
     for row in answers:
         if answer_category(row['question'])=='permission' or compensation.PAY_QUESTION.search(row['question']): continue

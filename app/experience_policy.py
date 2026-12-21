@@ -61,3 +61,67 @@ def skip(store,job,reason,*,policy='experience'):
 
 def policy(store):
     return store.get('experience_policy',POLICY)
+
+
+TENURE_TOOLS={name:re.compile(pattern,re.I) for name,pattern in {
+    'Python':r'\bPython\b','warehouse SQL':r'\bwarehouse\s+SQL\b',
+    'Kubernetes':r'\bKubernetes\b','Flink':r'\bFlink\b','Golang':r'\bGolang\b',
+    'Rust':r'\bRust\b','Java':r'\bJava\b','JavaScript':r'\bJavaScript\b',
+    'TypeScript':r'\bTypeScript\b','Snowflake':r'\bSnowflake\b',
+    'BigQuery':r'\bBigQuery\b','Redshift':r'\bRedshift\b'}.items()}
+DATED_RANGE=re.compile(r'\b([A-Za-z]{3,9})\s+(20\d{2})\s*[-–—]\s*([A-Za-z]{3,9})\s+(20\d{2})\b')
+MONTHS={name:index for index,name in enumerate(('jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'),1)}
+
+
+def source_proves_tenure(text,tool,minimum,professional=False):
+    """Accept explicit scoped claims or one dated entry; never add unrelated jobs."""
+    question,separator,answer=text.partition('\nAnswer: ')
+    if (separator and tool.search(question) and re.search(r'how many.*years',question,re.I)
+            and (not professional or re.search(r'professional|production|paid',question,re.I))):
+        value=re.fullmatch(r'\s*('+NUMBER+r')\s*(?:years?)?\s*[.]?\s*',answer,re.I)
+        if value:
+            number=value[1].lower();return (WORDS[number] if number in WORDS else float(number))>=minimum
+    for clause in re.split(r'[;\n]|(?<=[.!?])\s+',text):
+        if professional and not re.search(r'professional|production|paid',clause,re.I):continue
+        if not tool.search(clause) or re.search(r'\b(?:no|not|never|less than|under)\b',clause,re.I):continue
+        for match in YEARS.finditer(clause):
+            value=match[1].lower();number=WORDS[value] if value in WORDS else float(value)
+            if number>=minimum and any(abs(named.start()-match.start())<100 for named in tool.finditer(clause)):
+                return True
+    dates=list(DATED_RANGE.finditer(text))
+    for index,match in enumerate(dates):
+        first,last=MONTHS.get(match[1][:3].lower()),MONTHS.get(match[3][:3].lower())
+        if not first or not last:continue
+        months=(int(match[4])-int(match[2]))*12+last-first
+        if months<minimum*12:continue
+        start=text.rfind('\n',0,match.start())+1
+        end=text.rfind('\n',0,dates[index+1].start()) if index+1<len(dates) else len(text)
+        entry=text[start:end]
+        if professional and (re.search(r'\bprojects?\b',text[:match.start()],re.I) or not re.search(r'production|engineer|developer',entry,re.I)):continue
+        if tool.search(entry) and not re.search(r'\b(?:not used|never used|no experience|only reading|reading only)\b',entry,re.I):return True
+    return False
+
+
+def tool_tenure_gap(gate,evidence):
+    if gate.get('kind') not in ('essential','level') or gate.get('status') not in ('supported','transferable'):return
+    quote=gate.get('posting_quote','')
+    if re.search(r'\bpreferred\b|desirable|ideally|nice.to.have|bonus',quote,re.I):return
+    matches=list(YEARS.finditer(quote))
+    if len(matches)!=1:return
+    match=matches[0];value=match[1].lower();minimum=WORDS[value] if value in WORDS else float(value)
+    tools=[(name,pattern) for name,pattern in TENURE_TOOLS.items() if pattern.search(quote)]
+    if not tools or minimum<=0:return
+    if re.search(r'\bmonths?|weeks?|days?\b',quote,re.I):return
+    scoped=[(name,pattern) for name,pattern in tools if re.search(r'^\s*(?:(?:of|with|in|working|using|developing|building|writing|production|professional|hands.on|a|an|the)\s+){0,6}'+pattern.pattern,quote[match.end():],re.I)]
+    if not scoped:return
+    tools=scoped
+    cited=[row['text'] for row in evidence if row['source'] in gate.get('candidate_sources',[])]
+    # An explicit broad alternative remains an alternative, not a tool minimum.
+    if re.search(r'\bor\s+(?:(?:equivalent|relevant) experience|(?:(?:a|an|the|similar|comparable|equivalent)\s+){0,3}(?:software|backend|application|programming)\b)',quote,re.I):return
+    professional=bool(re.search(r'\bprofessional|production|paid\b',quote,re.I))
+    if re.search(r'(?:\bor\s+SQL\b|\bPython\s*,\s*SQL\s+or\b)',quote,re.I) and any(source_proves_tenure(text,re.compile(r'\bSQL\b',re.I),minimum,professional) for text in cited):return
+    proved=[any(source_proves_tenure(text,pattern,minimum,professional) for text in cited) for _,pattern in tools]
+    alternative=bool(re.search(r'\bor\b',quote,re.I))
+    if alternative and re.search(r'\bapprenticeship\b',quote,re.I) and any(source_proves_tenure(text,re.compile(r'\bapprentice(?:ship)?\b',re.I),minimum) for text in cited):return
+    if (any(proved) if alternative else all(proved)):return
+    return f'The cited evidence does not establish {minimum:g} years with '+', '.join(name for name,_ in tools)+'. General software tenure does not establish this tool-specific duration.'

@@ -67,6 +67,14 @@ def visible_job_location(soup):
         text=' '.join(value for value in tag.strings if not any(_excluded(parent) for parent in value.parents))
         text=' '.join(text.split())
         if text and len(text)<=500 and text not in locations:locations.append(text)
+    if not locations:
+        for tag in main.select('header .job__meta,header .job-meta,header .job-metadata'):
+            if any(_excluded(parent) for parent in [tag,*tag.parents]):continue
+            text=' '.join(tag.get_text(' ',strip=True).split())
+            for clause in text.split('·'):
+                clause=clause.strip()
+                if re.fullmatch(r'(?:fully |100% )?remote',clause,re.I) and clause not in locations:
+                    locations.append(clause)
     return ' · '.join(locations) if len(locations)<=8 else ''
 
 

@@ -86,6 +86,12 @@ async def test_batch_reuses_cached_jobs_without_repeating_model_calls(store):
  first=await batch_grading.grade_batch(store,ai,jobs,profile)
  second=await batch_grading.grade_batch(store,ai,jobs,profile)
  assert ai.calls==1 and first==second
+ store.set('grading_decision_only_enabled',True)
+ assert await batch_grading.grade_batch(store,ai,jobs,profile)==first
+ assert ai.calls==2
+ store.set('grading_decision_only_enabled',False)
+ assert await batch_grading.grade_batch(store,ai,jobs,profile)==first
+ assert ai.calls==2
 
 
 @pytest.mark.asyncio
@@ -120,3 +126,61 @@ async def test_evaluation_commit_cannot_overwrite_user_withdrawal_race(store,mon
  await matching.evaluate(store,Decisions(),jid)
  assert store.job(jid)['status']=='withdrawn'
  assert not store.rows("SELECT * FROM event WHERE kind='evaluated'")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('city',['College Park, MD','Reston, VA'])
+async def test_known_office_exception_corrects_model_attendance_conflict(store,city):
+ profile=Profile(nonremote_locations=['Washington, DC'],apply_with_missing_terms=True).model_dump()
+ quote=f'Work from our {city} office one day per week.'
+ jid,_=store.upsert_job({'company':'Example','title':'Data Engineer','location':city,'description':quote+' Build Python data pipelines.'})
+ class Probe:
+  async def decide(self,purpose,prompt,context,schema,job_id=None):
+   fit=fit_for(schema);fit.update(remote='no',eligible_location='no')
+   fit['eligibility']=[{'requirement':'Weekly office attendance','posting_quote':quote,'kind':'essential','status':'conflict','candidate_sources':['profile.remote_only','profile.nonremote_locations'],'reason':'Outside the saved office areas.'}]
+   return fit
+ result=await matching.grade(store,Probe(),store.job(jid),profile,defer_networking=True)
+ assert result['eligible_location']=='yes' and result['eligibility'][0]['status']=='supported'
+ assert result['decision']=='match'
+
+
+@pytest.mark.asyncio
+async def test_office_exception_cannot_override_required_local_residence(store):
+ profile=Profile(nonremote_locations=['Washington, DC']).model_dump()
+ jid,_=store.upsert_job({'company':'Example','title':'Data Engineer','location':'Reston, VA','description':'Work from Reston weekly. Must currently reside in Virginia.'})
+ class Probe:
+  async def decide(self,purpose,prompt,context,schema,job_id=None):
+   fit=fit_for(schema);fit.update(remote='no',eligible_location='unclear');return fit
+ result=await matching.grade(store,Probe(),store.job(jid),profile,defer_networking=True)
+ assert result['eligible_location']=='unclear' and result['decision']=='review'
+
+
+@pytest.mark.asyncio
+async def test_office_gate_can_quote_exact_published_location_field(store):
+ profile=Profile(nonremote_locations=['Washington, DC'],apply_with_missing_terms=True).model_dump()
+ location='College Park, MD (hybrid)'
+ jid,_=store.upsert_job({'company':'Example','title':'Data Engineer','location':location,'description':'Build Python pipelines. Weekly office attendance.'})
+ class Probe:
+  async def decide(self,purpose,prompt,context,schema,job_id=None):
+   fit=fit_for(schema);fit.update(remote='no',eligible_location='no')
+   fit['eligibility']=[{'requirement':'College Park hybrid attendance','posting_quote':location,'kind':'essential','status':'conflict','candidate_sources':['profile.remote_only','profile.nonremote_locations'],'reason':'Outside the saved office areas.'}]
+   return fit
+ result=await matching.grade(store,Probe(),store.job(jid),profile,defer_networking=True)
+ assert result['eligible_location']=='yes' and result['decision']=='match'
+
+
+def test_alert_or_headquarters_location_does_not_grant_office_quote_permission():
+ from app import location_policy
+ profile=Profile(nonremote_locations=['Boston, MA']).model_dump()
+ gate={'kind':'essential','requirement':'Office attendance','posting_quote':'Boston, MA','candidate_sources':['profile.remote_only','profile.nonremote_locations']}
+ assert not location_policy.published_office_quote({'location':'Boston, MA','alert_fields':['location']},profile,gate)
+ assert not location_policy.published_office_quote({'location':'New York, NY','description':'Headquarters in Boston, MA'},profile,gate)
+
+
+def test_city_attendance_permission_does_not_prove_commute_radius():
+ from app import location_policy
+ profile=Profile(nonremote_locations=['Washington, DC']).model_dump()
+ quote='Must commute within 45 minutes of the Reston office.'
+ result={'eligible_location':'no','concerns':[], 'eligibility':[{'requirement':'45 minute office commute','posting_quote':quote,'kind':'essential','status':'unknown','candidate_sources':['profile.remote_only','profile.nonremote_locations'],'reason':'Commute unverified.'}]}
+ location_policy.apply_office_permission({'location':'Reston, VA','description':quote},profile,result)
+ assert result['eligible_location']=='no' and result['eligibility'][0]['status']=='unknown'

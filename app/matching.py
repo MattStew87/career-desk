@@ -156,11 +156,11 @@ async def evaluate(store,ai,job_id,*,graded_result=_UNSET):
         if status=='matched' and profile['auto_submit'] and not p.paused: store.enqueue('apply',job_id)
 
 
-def _match_key(prompt,context,schema,settings):
+def _match_key(prompt,context,schema,settings,decision_only=False):
     providers={'api_only':['api'],'codex_only':['codex'],'api_first':['api','codex']}[settings.provider]
     routes={provider:[models.route(settings,'match',provider,escalate=flag) for flag in (False,True)]
             for provider in providers}
-    payload=json.dumps([prompt,context,schema,routes],sort_keys=True,ensure_ascii=False,separators=(',',':'))
+    payload=json.dumps([prompt,context,schema,routes]+([{'decision_base':'v1'}] if decision_only else []),sort_keys=True,ensure_ascii=False,separators=(',',':'))
     return 'match:'+hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -191,6 +191,7 @@ async def prepare_grade(store,job,profile,*,manual_review=False,defer_networking
     preferences={k:v for k,v in profile.items() if not k.startswith('salary_') and k not in excluded}
     prompt=MATCH_PROMPT+'''\nUse candidate_evidence from approved résumés, verified projects and saved answers by meaning. In volume_mode favor relevant jobs despite preferred tool, year or depth gaps. Report these as concerns without requesting permission. Never waive mandatory requirements. Score worthwhile adjacent opportunities 60-74 and poor core-role fit below 60. Cite profile fields as profile.<field> and other evidence by exact source ID.'''
     prompt+='''\nSeparately extract eligibility gates with exact posting quotes and supporting candidate source IDs. Write each requirement as a short, specific noun phrase (2–8 words), retaining thresholds and technology names. Put explanations only in reason. Include essential day-one skills and required level/scope. Distinguish preferred tools and transferable skills from mandatory expertise. If a required tool is explicitly known only through reading or not used at all, mark conflict when hands-on expertise is essential; do not pretend general experience satisfies it. Mark unknown for an important required qualification with insufficient evidence. Apply the explicit required-years policy; do not waive a mandatory experience minimum based on general scope similarity. Omitted employment terms are not qualification gates. A high fit score never overrides an essential or level conflict.'''
+    prompt+='''\nKeep ordinary new job duties in the role assessment. Do not invent a prerequisite for prior specialist experience unless the posting requires that prior experience or a mandatory day-one competency. Transferable implementation skills can support a new duty without claiming past specialist work. A generic saved experience answer establishes only its stated scope; tool mentions plus generic years do not prove tool-specific duration.'''
     prompt+='\n'+experience_policy.policy(store)
     schema=FIT_SCHEMA
     if manual_review or defer_networking:
@@ -209,7 +210,7 @@ is insufficient. For outside roles use an empty quote. Judge location separately
     context={'office_city_allowed':location_policy.allowed_office(job,profile),
              'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,
              'job':{**posting,'description':description}}
-    key=_match_key(prompt,context,schema,Preferences(**store.get('preferences',{})))
+    key=_match_key(prompt,context,schema,Preferences(**store.get('preferences',{})),store.get('grading_decision_only_enabled',False))
     return GradeRequest(prompt,context,schema,key)
 
 
@@ -217,7 +218,7 @@ async def grade(store,ai,job,profile,job_id=None,*,manual_review=False,defer_net
     request=await prepare_grade(store,job,profile,manual_review=manual_review,defer_networking=defer_networking)
     cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',(request.cache_key,now()-30*86400))
     result=json.loads(cached['value']) if cached else await ai.decide('match',request.prompt,request.context,request.schema,job_id)
-    if request.cache_key!=_match_key(request.prompt,request.context,request.schema,Preferences(**store.get('preferences',{}))):
+    if request.cache_key!=_match_key(request.prompt,request.context,request.schema,Preferences(**store.get('preferences',{})),store.get('grading_decision_only_enabled',False)):
         raise GradeContextChanged('Grading settings changed during evaluation; retry with current settings.')
     if not cached:store.execute('INSERT OR REPLACE INTO result_cache VALUES(?,?,?)',(request.cache_key,dump(result),now()))
     return finish_grade(store,result,job,profile,request,job_id=job_id,manual_review=manual_review)
@@ -240,10 +241,13 @@ def finish_grade(store,result,job,profile,request,*,job_id=None,manual_review=Fa
     supplied_sources={f['source'] for f in facts['evidence']} | {'profile.'+k for k in preferences}
     # A gate must be tied to the posting; invented quotes cannot justify rejection.
     for gate in gates:
-        if not gate['posting_quote'].strip() or ' '.join(gate['posting_quote'].split()).casefold() not in ' '.join(job['description'].split()).casefold():
+        if not gate['posting_quote'].strip() or (' '.join(gate['posting_quote'].split()).casefold() not in ' '.join(job['description'].split()).casefold() and not location_policy.published_office_quote(job,profile,gate)):
             gate['status']='unknown';gate['reason']='The required qualification needs verification against the posting: '+gate['requirement']
         elif gate['status'] in ('supported','transferable') and (not gate['candidate_sources'] or not set(gate['candidate_sources'])<=supplied_sources):
             gate['status']='unknown';gate['reason']='Supporting candidate evidence needs verification: '+gate['requirement']
+        tenure_gap=experience_policy.tool_tenure_gap(gate,facts['evidence'])
+        if tenure_gap:gate.update(status='unknown',reason=tenure_gap)
+    location_policy.apply_office_permission(job,profile,result)
     conflicts=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='conflict']
     unknown=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='unknown']
     if conflicts: result['decision']='skip';result['concerns'].extend(g['reason'] for g in conflicts)

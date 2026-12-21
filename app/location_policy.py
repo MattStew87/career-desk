@@ -87,3 +87,38 @@ def commute_review(job):
     return bool(re.search(
         r'\b(?:Annandale|Fairfax|Vienna|Reston|Rockville|College Park|Hyattsville|Waltham|'
         r'Wellesley|Needham|Dedham|Milton|Winthrop|Revere)\b',employer_location(job),re.I))
+
+
+def apply_office_permission(job,profile,result):
+    """Correct attendance permission without deciding residence or legal eligibility."""
+    if not allowed_office(job,profile):return
+    residence=r'\b(?:resid(?:e|es|ing|ence|ency|ent|ents)|citizen(?:ship)?|work authori[sz]ation|sponsorship|must (?:currently )?live|currently (?:based|located)|live within|authori[sz]ed to work|eligible to work|visa|based in|located in|local candidates|local applicants)\b'
+    if re.search(residence,job.get('description') or '',re.I):return
+    gates=result.get('eligibility',[])
+    if any(re.search(residence,gate.get('requirement','')+' '+gate.get('posting_quote',''),re.I) for gate in gates):return
+    policy_sources={'profile.remote_only','profile.nonremote_locations'}
+    corrected=False
+    for gate in gates:
+        if re.search(r'\b(?:within|minutes?|miles?|kilomet(?:er|re)s?|km|radius)\b',gate.get('requirement','')+' '+gate.get('posting_quote',''),re.I):continue
+        if (gate.get('kind') in ('essential','level') and gate.get('status') in ('unknown','conflict')
+                and gate.get('posting_quote','').strip() and (' '.join(gate['posting_quote'].split()).casefold() in ' '.join((job.get('description') or '').split()).casefold() or published_office_quote(job,profile,gate))
+                and gate.get('candidate_sources') and set(gate['candidate_sources'])<=policy_sources
+                and re.search(r'office|on[- ]?site|commut|hybrid',gate.get('requirement','')+' '+gate.get('posting_quote',''),re.I)):
+            old=gate.get('reason','').strip().rstrip('.').casefold()
+            result['concerns']=[text for text in result['concerns'] if text.strip().rstrip('.').casefold()!=old]
+            gate.update(status='supported',reason='The actual office is within a saved city attendance exception.')
+            corrected=True
+    if corrected and result.get('eligible_location') in ('no','unclear'):
+        result['eligible_location']='yes'
+        result['concerns'].append('Office attendance is allowed in this saved city area; other qualifications remain separate.')
+
+
+def published_office_quote(job,profile,gate):
+    if not allowed_office(job,profile) or gate.get('kind') not in ('essential','level'):return False
+    sources=gate.get('candidate_sources') or []
+    if not sources or not set(sources)<={'profile.remote_only','profile.nonremote_locations'}:return False
+    text=gate.get('requirement','')+' '+gate.get('posting_quote','')
+    if not re.search(r'office|on[- ]?site|commut|hybrid|attendance',text,re.I):return False
+    if re.search(r'resid|citizen|authori[sz]|visa|sponsor|\b(?:within|minutes?|miles?|kilomet(?:er|re)s?|km|radius)\b',text,re.I):return False
+    quote=' '.join(gate.get('posting_quote','').split()).casefold()
+    return bool(quote and quote==' '.join(employer_location(job).split()).casefold())

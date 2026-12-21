@@ -15,7 +15,7 @@ from .public_reader import read
 from .store import now, dump
 
 VERSION=1
-PARSER_REVISION=2
+PARSER_REVISION=3
 
 
 def code_for(rules):

@@ -209,3 +209,19 @@ async def test_flat_html_career_files_validate_without_root_wildcard(monkeypatch
  assert len(program['tests']['sample_urls'])==2
  assert not gr.execute(program,'<a href="/products-engineer.html">Software Engineer</a>',BOARD)
  assert not gr.execute(program,listing.replace('href="/','href="https://other.example/'),BOARD)
+
+
+@pytest.mark.asyncio
+async def test_published_remote_job_metadata_is_location_evidence_without_inventing_country(monkeypatch):
+ async def remote(url,**kwargs):return url,'<article><header class="job__header"><h1>Data Engineer</h1><p class="job__meta">Fully remote · $90–120k/yr · 2 yrs experience</p></header><p>'+('Build Python data pipelines. '*20)+'</p></article>'
+ monkeypatch.setattr(gr,'read',remote)
+ job=await gr.detail('https://example.org/opportunities/one','Example')
+ assert job['location']=='Fully remote'
+ assert job['provenance']['location']=='html.job_location'
+
+
+def test_remote_in_unrelated_body_text_is_not_job_location():
+ from app.posting_page import visible_job_location
+ from bs4 import BeautifulSoup
+ html='<article><h1>Data Engineer</h1><p>Our customers have fully remote teams.</p><footer><p class="job__meta">Fully remote</p></footer></article>'
+ assert visible_job_location(BeautifulSoup(html,'html.parser'))==''

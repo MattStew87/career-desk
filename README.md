@@ -68,7 +68,10 @@ four compatible evaluations, reuses cached decisions, validates the entire batch
 before caching, and applies the ordinary grading gates to each job. It is disabled
 by default and must stay disabled until the full accuracy and token gates pass.
 Provider accounting includes retries, cancellations and cached input tokens;
-missing counters make the token result unverified.
+missing counters make the token result unverified. The optional
+`grading_decision_only_enabled` setting uses compact, decision-only base
+instructions only for matching on the approved signed-in model. It also defaults
+off; the qualification and token gates must pass before activation.
 
 Enabled generated sources can repair their fixed reader template after failures.
 Repairs require two complete public job pages, a repeated listing check, a second

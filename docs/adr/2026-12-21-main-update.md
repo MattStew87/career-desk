@@ -97,3 +97,80 @@ only in Details, with an isolated browser regression covering Messages and retur
 to Details. Production controls, model assignments, sources and receipts must be
 preserved through deployment. No batching activation is authorized by a failed or
 incomplete benchmark. Private raw reports and fixtures remain outside Git.
+
+## Source-reconciled follow-up
+
+The user authorized a new audit against current approved facts and saved policy.
+The original corpus and results remain unchanged. A separately versioned private
+corpus keeps all 120 postings, with 52 supported qualifications, 57 unsupported
+qualifications and 11 unknown qualifications. Generic software tenure does not
+prove specialized tool tenure. The ML-title exclusion controls the legacy-title
+case; the approved portfolio supports the project case; warehouse-specific tenure
+remains unknown. Retention and qualification have separate labels and metrics.
+Unknowns remain visible for review and cannot be counted as qualified matches.
+
+A baseline through approved résumé sources and selected saved answers used
+502,178 tokens over 94 AI jobs (5,342.32 each). Qualification precision was 95.45%
+and recall 80.77%; retention precision was 100% and recall 96.83%. This did not
+pass. Source-fidelity review then restored the complete ready user-answer bank,
+with original opaque source IDs and redacted contact details, rather than placing
+answer text inside a synthetic résumé. All expected labels stayed frozen.
+
+A paired four-AI-job experiment kept identical approved facts, policies, postings,
+model, effort and schema. Both variants classified all four cases correctly.
+The default coding-agent base used 20,555 tokens (5,138.75 each); a decision-only
+base used 15,123 (3,780.75 each), a measured 26.43% reduction. The opt-in is limited
+to signed-in matching with the approved model. Developer instructions, ephemeral
+threads, read-only sandbox, disabled network and no-tool rules remain intact.
+Match cache keys and usage metadata distinguish the variant; other purposes keep
+the existing integration. This pilot alone cannot authorize production activation.
+
+The final candidate also keeps each dated employer/project header with its own
+wrapped résumé lines, checks cited specialized-duration evidence conservatively,
+and corrects an office-attendance conflict only with a verified posting quote,
+known city permission and the relevant profile citations. Residence and legal
+restrictions, unexplained location rejection and other eligibility gates remain
+protected. These changes add no candidate qualifications or experience.
+
+## Reader inventory follow-up
+
+Deduplication found 169 companies across 18 reader failures and 165 adapter flags,
+with 14 overlapping. Two had no stored public URL. The evaluator checked all
+167 available URLs, with at most two concurrent employers, one per host and a
+65-second bound each. Two reader plans passed full validation and a second runtime
+read; 165 URLs remained blocked. No sources were changed or activated.
+
+The blocked results were 118 unsupported link structures, 15 boards lacking two
+independent details, 10 missing locations, eight cross-host redirects, seven
+incomplete details, three employer mismatches, three unavailable pages and one
+browser/sign-in blocker. A targeted eight-company native-ATS fallback check added
+no validated plans. These are recorded limitations, not resolved integrations.
+
+Published remote-only metadata in semantic job headers is now extracted without
+inventing a hiring country. This enabled a complete public Bubblehouse validation;
+Cocient also validated in the broader inventory. The earlier canonical Dreamshift
+check remains separate from the stored Taskdesk redirect and does not authorize a
+rename. Parser revision three permits bounded revalidation under the existing
+repair controls. General custom code repair and arbitrary portal support remain
+outside the fixed-template loop.
+
+### Final compact candidate result
+
+The complete frozen 120-case run used 381,242 tokens in 25 calls over 94 AI jobs:
+4,055.77 tokens each, with complete usage and no provider errors. Retention
+precision was 100% (61/61) and recall 96.83% (61/63). Qualification precision was
+97.22% (35/36) and recall 67.31% (35/52). Ten of eleven expected-unknown cases
+remained reviewed; the other was classified as preferred experience from
+"applicants ... are welcome" wording. The fixed label treated that requirement
+as unknown. This ambiguity is preserved, not relabeled into a passing result.
+The qualification recall and unknown-review acceptance gates failed. Both batching
+and the compact base remain disabled in production.
+
+Inspection found four duration-controller regressions involving mixed month/year
+alternatives, a general programming range, a Python/SQL/cloud OR list, and a
+comparable-backend alternative. These were corrected with focused tests after the
+frozen run. A quote from the actual published location field is now accepted
+narrowly for a known office permission; alert-only/HQ evidence, residence, legal
+eligibility, commute-radius constraints and unexplained rejection cannot gain
+that permission. The failed measured report remains immutable; these post-run
+fixes are not presented as a new measured accuracy pass.

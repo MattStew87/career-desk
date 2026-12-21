@@ -88,7 +88,7 @@ async def grade_batch(store, ai, jobs, profile, *, defer_networking=True):
         if any(old.cache_key!=current.cache_key for old,current in zip(requests,latest,strict=True)):
             raise matching.GradeContextChanged('Candidate evidence changed during evaluation; retry with current evidence.')
         for request in requests:
-            if request.cache_key!=matching._match_key(request.prompt,request.context,request.schema,Preferences(**store.get('preferences',{}))):
+            if request.cache_key!=matching._match_key(request.prompt,request.context,request.schema,Preferences(**store.get('preferences',{})),store.get('grading_decision_only_enabled',False)):
                 raise matching.GradeContextChanged('Grading settings changed during evaluation; retry with current settings.')
         with store.connect(True) as con:
             for index in pending:

@@ -194,7 +194,7 @@ class Worker:
                 self.store.execute("UPDATE run SET state='queued',available_at=?,attempts=max(0,attempts-1) WHERE id=?",(now()+60,first['id']))
                 raise discovery.ScanPaused()
             profile=Profile(**self.store.get('profile',{})).model_dump()
-            names=('preferences','application_drain','daily_sessions','batch_grading_enabled')
+            names=('preferences','application_drain','daily_sessions','batch_grading_enabled','grading_decision_only_enabled')
             def controls():
                 values={name:self.store.get(name) for name in names}
                 values['batch']=self.store.one("SELECT id,state FROM daily_batch WHERE state!='finished'")

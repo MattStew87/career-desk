@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from app import discovery,sessions
+from app.profile import Profile
 from app.providers import AI
 from app.sessions.engine import tick
 from app.worker import Worker
@@ -25,15 +26,35 @@ def fixture(case):
     return values
 
 
-async def chunk(cases,evidence,batched):
+def load_evidence(store,evidence,snapshot=None):
+    if snapshot is None:
+        documents=[{'id':'synthetic-candidate','text':evidence,'sha256':'synthetic-only'}]
+    else:
+        documents=snapshot['documents']
+        profile=store.get('profile');profile['email']='candidate@example.test';store.set('profile',profile)
+    for document in documents:
+        relative='documents/'+document['id']+'.pdf'
+        if snapshot is not None:(store.root/relative).write_bytes(b'%PDF-1.0\nBenchmark-only placeholder; no applications permitted.\n')
+        store.execute('INSERT INTO document(id,name,kind,path,text,sha256,created_at,email,approved,purpose) VALUES(?,?,?,?,?,?,?,?,?,?)',
+            (document['id'],'approved-snapshot.pdf','pdf',relative,document['text'],document['sha256'],1,
+             'candidate@example.test' if snapshot is not None else '',1,'resume'))
+    if snapshot is not None:
+        store.set('resume_pair',snapshot['resume_pair'])
+        for answer in snapshot['answers']:
+            store.execute('INSERT INTO answer(id,question,answer,source,updated_at) VALUES(?,?,?,?,?)',
+                (answer['id'],answer['question'],answer['answer'],answer['source'],1))
+
+
+async def chunk(cases,evidence,batched,profile=None,snapshot=None,decision_only=False):
     rows=[];usage=[];errors=[]
     with TemporaryDirectory(prefix='career-evaluation-') as folder:
         store=configure(folder)
-        store.execute('INSERT INTO document(id,name,kind,path,text,sha256,created_at,email,approved,purpose) VALUES(?,?,?,?,?,?,?,?,?,?)',
-            ('synthetic-candidate','synthetic.pdf','pdf','documents/synthetic.pdf',evidence,'synthetic-only',1,'',1,'resume'))
+        if profile is not None:store.set('profile',Profile(**profile).model_dump())
+        load_evidence(store,evidence,snapshot)
         sessions.action(store,'start',{'id':None})
         scan=store.claim(('scan',));store.finish(scan['id'])
         store.set('batch_grading_enabled',batched)
+        store.set('grading_decision_only_enabled',decision_only)
         mapping={}
         for case in cases:
             job=fixture(case)
@@ -80,22 +101,24 @@ async def chunk(cases,evidence,batched):
 
 def qualification_rows(rows):
     """Report qualification separately while preserving every retained review."""
-    return [{**row,'observed':bool(row['observed'] and all(
+    return [{**row,'expected':row.get('expected_qualification','supported' if row.get('expected',False) else 'unsupported')=='supported',
+             'observed':bool(row['observed'] and all(
         gate.get('status') in ('supported','transferable')
         for gate in row['fit'].get('eligibility',[])
         if gate.get('kind') in ('essential','level')))} for row in rows]
 
 
-async def evaluate(cases,evidence,batched=True,complete=False):
+async def evaluate(cases,evidence,batched=True,complete=False,profile=None,snapshot=None,decision_only=False):
     rows=[];calls=[];errors=[];started=time.monotonic()
     positive_population=sum(case['eligible'] for case in cases)
+    reconciled=all('expected_qualification' in case for case in cases)
     for offset in range(0,len(cases),32):
-        part,usage,failed=await chunk(cases[offset:offset+32],evidence,batched)
+        part,usage,failed=await chunk(cases[offset:offset+32],evidence,batched,profile,snapshot,decision_only)
         rows.extend(part);calls.extend(usage);errors.extend(failed)
         partial=classification(rows)
         print(json.dumps({'processed':len(rows),'population':len(cases),'accuracy':partial,
                           'tokens':token_scorecard(calls)}),flush=True)
-        if errors or (not complete and positive_population and unreachable_target(rows,positive_population)):
+        if errors or (not complete and not reconciled and positive_population and unreachable_target(rows,positive_population)):
             break
     seen={row['id'] for row in rows}
     complete_population=len(rows)==len(cases)
@@ -103,16 +126,24 @@ async def evaluate(cases,evidence,batched=True,complete=False):
         rows.extend({'id':case['id'],'expected':case['eligible'],'observed':False,
                      'error':'Evaluation stopped before this case','phase':'unprocessed','fit':{}}
                     for case in cases if case['id'] not in seen)
+    labels={case['id']:case.get('expected_qualification') for case in cases}
+    for row in rows:
+        if labels[row['id']] is not None:row['expected_qualification']=labels[row['id']]
     accuracy=classification(rows);qualified=classification(qualification_rows(rows));tokens=token_scorecard(calls)
     unsafe_matches=sum(row['fit'].get('decision')=='match' and any(
         gate.get('kind') in ('essential','level') and gate.get('status') in ('unknown','conflict')
         for gate in row['fit'].get('eligibility',[])) for row in rows)
-    accepted=(complete_population and not errors and not accuracy['unresolved'] and
+    primary=qualified if reconciled else accuracy
+    unknown_rows=[row for row in rows if row.get('expected_qualification')=='unknown']
+    unknown_reviewed=sum(row['observed'] and row['fit'].get('decision')=='review' for row in unknown_rows)
+    unknown_qualified=sum(row['observed'] for row in qualification_rows(unknown_rows))
+    qualification_population={kind:sum(row.get('expected_qualification')==kind for row in rows) for kind in ('supported','unsupported','unknown')}
+    accepted=(complete_population and not errors and unknown_reviewed==len(unknown_rows) and not unknown_qualified and not primary['unresolved'] and
               tokens['token_target_met'] and not unsafe_matches and
-              accuracy['precision']['rate'] is not None and accuracy['precision']['rate']>=.95 and
-              accuracy['recall']['rate'] is not None and accuracy['recall']['rate']>=.95)
-    return {'population':len(cases),'complete_population':complete_population,'batched':batched,
-            'accuracy':accuracy,'qualification_accuracy':qualified,'tokens':tokens,'unsafe_automatic_matches':unsafe_matches,
+              primary['precision']['rate'] is not None and primary['precision']['rate']>=.95 and
+              primary['recall']['rate'] is not None and primary['recall']['rate']>=.95)
+    return {'population':len(cases),'complete_population':complete_population,'batched':batched,'decision_only':decision_only,
+            'accuracy':accuracy,'qualification_accuracy':qualified,'qualification_population':qualification_population,'unknown_reviewed':unknown_reviewed,'unknown_qualified':unknown_qualified,'tokens':tokens,'unsafe_automatic_matches':unsafe_matches,
             'errors':errors,'acceptance':accepted,'seconds':round(time.monotonic()-started,2),
             'rows':rows,'usage':calls,'production_activation':False}
 
@@ -122,14 +153,25 @@ async def main():
     parser.add_argument('--corpus',type=Path,required=True)
     parser.add_argument('--candidate-evidence',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--source-snapshot',type=Path,help='Private sanitized approved documents and user answers with original opaque source IDs')
+    parser.add_argument('--profile',type=Path,help='Private approved policy snapshot for temporary store')
+    parser.add_argument('--decision-only',action='store_true',help='Opt in to compact match-only Codex base instructions in temporary store')
     parser.add_argument('--single',action='store_true')
     parser.add_argument('--complete',action='store_true',help='Evaluate full corpus despite an unreachable accuracy target')
     args=parser.parse_args()
     cases=[json.loads(line) for line in args.corpus.read_text().splitlines() if line.strip()]
     if not cases or len({case['id'] for case in cases})!=len(cases) or any(type(case['eligible']) is not bool for case in cases):
         raise ValueError('Expected unique independently labelled cases')
+    qualification=[case.get('expected_qualification') for case in cases]
+    if any(value is not None for value in qualification) and any(value not in ('supported','unsupported','unknown') for value in qualification):
+        raise ValueError('Every reconciled case needs an explicit three-state qualification label')
+    profile=json.loads(args.profile.read_text()) if args.profile else None
+    if profile is not None:profile=Profile(**profile).model_dump()
+    snapshot=json.loads(args.source_snapshot.read_text()) if args.source_snapshot else None
     args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
-    report=await evaluate(cases,args.candidate_evidence.read_text(),not args.single,args.complete)
+    report=await evaluate(cases,args.candidate_evidence.read_text(),not args.single,args.complete,profile,snapshot,args.decision_only)
+    if args.source_snapshot:report['source_snapshot_sha256']=hashlib.sha256(args.source_snapshot.read_bytes()).hexdigest()
+    if args.profile:report['profile_sha256']=hashlib.sha256(args.profile.read_bytes()).hexdigest()
     report['corpus_sha256']=hashlib.sha256(args.corpus.read_bytes()).hexdigest()
     report['evidence_sha256']=hashlib.sha256(args.candidate_evidence.read_bytes()).hexdigest()
     report['limitation']='Synthetic corpus measures these scenarios, not universal accuracy or real employer outcomes.'
