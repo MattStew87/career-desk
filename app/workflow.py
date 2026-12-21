@@ -14,7 +14,8 @@ EVALUATING_SQL="EXISTS(SELECT 1 FROM run r WHERE r.job_id=j.id AND r.kind='evalu
 WATCHING_SQL="j.submission_state='pending' AND EXISTS(SELECT 1 FROM event e WHERE e.job_id=j.id AND e.kind='submitting' AND e.created_at>CAST(strftime('%s','now') AS REAL)-300)"
 GROUP_SQL=f"""CASE
  WHEN j.status IN ('skipped','rejected','withdrawn') THEN j.status
- WHEN j.status IN ('applied','interview','assessment','offer') THEN 'applied'
+ WHEN j.status='interview' THEN 'interviews'
+ WHEN j.status IN ('applied','assessment','offer') THEN 'applied'
  WHEN {SAIC} AND j.submission_state='none' AND j.status<>'uncertain' THEN
    CASE WHEN json_type(j.fit,'$.score') IN ('integer','real') AND json_extract(j.fit,'$.score')>=75 AND coalesce(json_extract(j.fit,'$.decision'),'')<>'skip' THEN 'saic_review' ELSE 'skipped' END
  WHEN j.status='applying' THEN 'applying'
@@ -31,7 +32,7 @@ GROUP_SQL=f"""CASE
  WHEN {EVALUATING_SQL} THEN 'scoring'
  WHEN j.status='review' AND json_type(j.fit,'$.score') IN ('integer','real') THEN 'review'
  ELSE 'unscored' END"""
-GROUPS={'saic_review','networking_hold','finding_contacts','unscored','scoring','ready','review','applying','needs_input','agent_issue','unconfirmed','applied','skipped','rejected','withdrawn'}
+GROUPS={'saic_review','networking_hold','finding_contacts','unscored','scoring','ready','review','applying','needs_input','agent_issue','unconfirmed','applied','interviews','skipped','rejected','withdrawn'}
 
 
 def attention_group(task):
@@ -259,3 +260,12 @@ def answer_and_continue(store,task_id,answer,question,*,original_answer=None,rel
     for _,other,q in answers[1:]:
         store.event('answer','Shared answer confirmed by user',other['id'],{'question':q,'answer':value})
     return {'ok':True,**result}
+
+
+INTERVIEW_STAGES=('needs_scheduling','scheduled','awaiting_outcome')
+INTERVIEW_STAGE_SQL="CASE WHEN json_extract(j.requirements,'$.interview.stage') IN ('needs_scheduling','scheduled','awaiting_outcome') THEN json_extract(j.requirements,'$.interview.stage') ELSE 'needs_scheduling' END"
+
+def interview_stage(job):
+    metadata=job.get('requirements',{}).get('interview',{})
+    value=metadata.get('stage') if isinstance(metadata,dict) else None
+    return value if value in INTERVIEW_STAGES else 'needs_scheduling'

@@ -11,7 +11,7 @@ const run=(command,args)=>execFileSync(command,args,{
 });
 const suites=[
   ['overview'],['daily'],['review'],['pagination','pagination-ui'],
-  ['networking','networking-ui'],['proactive'],['portals','portals-ui'],['resume-pair']
+  ['networking','networking-ui'],['proactive'],['portals','portals-ui'],['resume-pair'],['interviews']
 ];
 const names=process.argv.slice(2);
 const selected=names.length?suites.filter(([name])=>names.includes(name)):suites;

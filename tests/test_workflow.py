@@ -106,7 +106,7 @@ def test_workflow_groups_distinguish_answers_technical_issues_and_outcomes(clien
     blocked,_=store.upsert_job({'title':'Backend Engineer','company':'Old label','status':'review'})
     store.task('browser','Answer needed','Education start date',blocked,details={'question':'When did you start college?'})
     groups={r['name']:r['count'] for r in client.get('/api/state').json()['groups']}
-    assert groups=={'unscored':1,'review':1,'ready':1,'applying':1,'agent_issue':1,'needs_input':1,'applied':2,'skipped':1,'rejected':1}
+    assert groups=={'unscored':1,'review':1,'ready':1,'applying':1,'agent_issue':1,'needs_input':1,'applied':1,'interviews':1,'skipped':1,'rejected':1}
     jobs=client.get('/api/jobs',params={'group':'needs_input'}).json()
     assert [j['id'] for j in jobs]==[blocked]
     assert jobs[0]['blocker']=='When did you start college?'

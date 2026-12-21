@@ -106,7 +106,7 @@ function App(){
   const section=['today','applications','people','settings'].includes(scope.split('/')[0])?scope.split('/')[0]:'today',missing=state.readiness.filter((x:Row)=>!x.ok);
   return <Feedback.Provider value={{error,notice:'',clear:()=>setError('')}}><div className="shell">
     {mobile&&<button className="nav-scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}<aside className={mobile?'sidebar open':'sidebar'}><a href="#today" className="brand"><span className="brand-mark">c<span>·</span></span><div>Career Desk</div></a>
-      <nav aria-label="Main navigation"><a href="#today" className={section==='today'?'selected':''}><Inbox size={19}/>Today</a><a href="#applications" className={section==='applications'?'selected':''}><BriefcaseBusiness size={19}/>Applications</a><a href="#people" className={section==='people'?'selected':''}><Search size={19}/>People</a></nav>
+      <nav aria-label="Main navigation"><a href="#today" className={section==='today'?'selected':''}><Inbox size={19}/>Today</a><a href="#applications" className={section==='applications'&&!route.endsWith('/interviews')?'selected':''}><BriefcaseBusiness size={19}/>Applications</a><a href="#applications/interviews" className={route==='applications/interviews'?'selected':''}><Clock3 size={19}/>Interviews</a><a href="#people" className={section==='people'?'selected':''}><Search size={19}/>People</a></nav>
       <div className="workspace-tools">
         <a href="#settings/profile" aria-current={section==='settings'?'page':undefined}><SettingsIcon size={18}/>Settings</a>
         <button title="Sign out" aria-label="Sign out" onClick={async()=>{
@@ -139,8 +139,9 @@ function Login({registered,onLogin}:{registered:boolean,onLogin:(a:Row)=>void}){
   return <div className="login"><div className="login-art"><a className="brand" href="#"><span className="brand-mark">c<span>·</span></span>Career Desk</a><div><div className="eyebrow">A calmer job search</div><h1>More room for<br/>what comes next.</h1><p>A personal desk for opportunities, applications, and the conversations that matter.</p><div className="orbit"><div><BriefcaseBusiness size={30}/></div><span className="orbit-item one"><Check size={20}/></span><span className="orbit-item two"><Bell size={20}/></span><span className="orbit-item three"><FileText size={20}/></span></div></div><small>Private workspace · Running on Pine</small></div><div className="login-form"><div className="eyebrow">Welcome{registered?' back':''}</div><h2>{registered?'Open your desk':'Let’s set up your desk'}</h2><p>{registered?'Sign in to your personal workspace.':'Create a dashboard password. You’ll connect Gmail and your AI account in the next steps.'}</p><form onSubmit={async e=>{e.preventDefault();setError('');if(!registered&&password!==confirm){setError('The passwords don’t match');return}setBusy(true);try{onLogin(await api('/auth/'+(registered?'login':'register'),'POST',{password}))}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}><Field label="Dashboard password" hint={registered?undefined:'Use at least 12 characters.'}><input type="password" autoComplete={registered?'current-password':'new-password'} value={password} minLength={12} required onChange={e=>setPassword(e.target.value)}/></Field>{!registered&&<Field label="Confirm password"><input type="password" autoComplete="new-password" value={confirm} minLength={12} required onChange={e=>setConfirm(e.target.value)}/></Field>}{error&&<p className="inline-error" role="alert">{error}</p>}<button className="primary full" disabled={busy}>{busy?<LoaderCircle className="spin" size={18}/>:null}{registered?'Sign in':'Create workspace'}</button></form><p className="login-note"><ShieldCheck size={16}/>This password protects this dashboard on Pine.</p></div></div>
 }
 
-const groupLabels:Row={saic_review:'SAIC Review',networking_hold:'Networking hold',finding_contacts:'Contact research',unscored:'Unscored',scoring:'Scoring',ready:'Ready',review:'Review',applying:'Applying',needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',applied:'Applied',skipped:'Skipped',rejected:'Rejected',withdrawn:'Withdrawn'};
-const groupStages=[{label:'Pipeline',groups:['unscored','scoring','review','finding_contacts','networking_hold','saic_review','ready','applying']},{label:'Blocked',groups:['needs_input','agent_issue','unconfirmed']},{label:'Outcomes',groups:['applied','rejected','skipped','withdrawn']}];
+const interviewStages:Row={needs_scheduling:'Needs scheduling',scheduled:'Scheduled',awaiting_outcome:'Awaiting outcome'};
+const groupLabels:Row={interviews:'Interviews',saic_review:'SAIC Review',networking_hold:'Networking hold',finding_contacts:'Contact research',unscored:'Unscored',scoring:'Scoring',ready:'Ready',review:'Review',applying:'Applying',needs_input:'Needs answer',agent_issue:'Agent issue',unconfirmed:'Unconfirmed',applied:'Applied',skipped:'Skipped',rejected:'Rejected',withdrawn:'Withdrawn'};
+const groupStages=[{label:'Pipeline',groups:['unscored','scoring','review','finding_contacts','networking_hold','saic_review','ready','applying']},{label:'Blocked',groups:['needs_input','agent_issue','unconfirmed']},{label:'Outcomes',groups:['interviews','applied','rejected','skipped','withdrawn']}];
 const groupOrder=groupStages.flatMap(stage=>stage.groups);
 const orderedGroups=(rows:Row[])=>{const groups=(rows||[]).filter(g=>!g.archived&&g.count>0);return groups.sort((a,b)=>groupOrder.indexOf(a.name)-groupOrder.indexOf(b.name))};
 function GroupBadge({group,previousScore,status,evaluation}:any){return <span className={'badge '+group}>{group==='scoring'&&evaluation?.state==='queued'?(typeof previousScore==='number'?'Re-score queued':'Scoring queued'):group==='scoring'&&typeof previousScore==='number'?'Re-scoring':group==='applied'&&['interview','assessment','offer'].includes(status)?pretty(status):groupLabels[group]||pretty(group)}</span>}
@@ -363,11 +364,13 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
   const [q,setQ]=useState(''),[status,setStatus]=useState(groupOrder.includes(location.hash.split('/')[1])?location.hash.split('/')[1]:''),[sort,setSort]=useState('newest'),[error,setError]=useState('');
   useEffect(()=>{const group=route.split('/')[1];setStatus(groupOrder.includes(group)?group:'')},[route]);
   const statusCounts=orderedGroups(counts);
+  if(!statusCounts.some(g=>g.name==='interviews'))statusCounts.push({name:'interviews',count:0});
+  const [interviewStage,setInterviewStage]=useState('');
   const saicReview=status==='saic_review';
   const hasSaic=statusCounts.some(g=>g.name==='saic_review');
   useEffect(()=>{if(saicReview&&!hasSaic)setStatus('')},[saicReview,hasSaic]);
   const [search,setSearch]=useState('');
-  const query='/jobs?'+new URLSearchParams({q:search,group:status,archived:'false',sort:saicReview?'score':sort,view:'summary',paged:'true',limit:'50'});
+  const query='/jobs?'+new URLSearchParams({q:search,group:status,interview_stage:status==='interviews'?interviewStage:'',archived:'false',sort:saicReview?'score':sort,view:'summary',paged:'true',limit:'50'});
   const [target,setTarget]=useState({query,page:0});
   if(target.query!==query)setTarget({query,page:0});
   const page=target.page;
@@ -439,7 +442,7 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
   const failure=error&&<p role="alert" className="inline-error">{error} <button className="text-button" onClick={()=>changingPage?turnPage(page):setTarget({query,page})}>Retry</button></p>;
   return <>
     <div className="page-title">
-      <h1>Applications</h1>
+      <h1>{status==='interviews'?'Interviews':'Applications'}</h1>
       <div className="page-actions">
         <EmployerPortals api={api} Modal={Modal}/>
         <a className="button subtle" href="/api/export?format=csv" download><Download size={16}/>Export</a>
@@ -453,11 +456,15 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
             <span className="status-stage-label sr-only">{stage.label}</span>
             <div className="status-stage-options">{items.map((c:Row)=>
               <button key={c.name} className={status===c.name?'selected':''} data-status={c.name}
-                aria-pressed={status===c.name} onClick={()=>setStatus(status===c.name?'':c.name)}>
+                aria-pressed={status===c.name} onClick={()=>{const next=status===c.name?'':c.name;setStatus(next);location.hash='applications'+(next?'/'+next:'')}}>
                 <span>{groupLabels[c.name]}</span><strong>{c.count.toLocaleString()}</strong>
               </button>)}</div>
           </div>
         })}
+      </div>}
+      {status==='interviews'&&<div className="tabs" role="group" aria-label="Interview stages">
+        <button className={!interviewStage?'active':''} onClick={()=>setInterviewStage('')}>All interviews</button>
+        {Object.entries(interviewStages).map(([stage,label])=><button key={stage} className={interviewStage===stage?'active':''} onClick={()=>setInterviewStage(stage)}>{label}</button>)}
       </div>}
       <div className="list-toolbar" ref={toolbar}>
         <label className="search"><Search size={18}/><input aria-label="Search applications" placeholder="Search roles, companies or notes" value={q} onChange={e=>setQ(e.target.value)}/></label>
@@ -465,7 +472,7 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
         <select aria-label="Sort applications" value={sort} onChange={e=>setSort(e.target.value)}>
           <option value="newest">Newest first</option><option value="score">Highest score</option>
         </select>}
-        {status&&<button className="text-button" onClick={()=>setStatus('')}>Show all jobs</button>}
+        {status&&<button className="text-button" onClick={()=>{setStatus('');location.hash='applications'}}>Show all jobs</button>}
       </div>
     {canSelect&&<section className="review-toolbar" aria-label="Review approvals">
       <div><strong>{selected.length} selected</strong><p>Open a role to check its flags before approving. {adding?'Selected roles join your running batch.':'Regular limits and holds still apply.'}</p></div>
@@ -490,6 +497,7 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
         <span className="role-identity">
           <strong>{j.title}</strong>
           <span>{[j.company,j.location,salary].filter(Boolean).join(' · ')}</span>
+          {group==='interviews'&&<small>{interviewStages[j.interview_stage]||interviewStages.needs_scheduling}</small>}
           {saic&&<small>Clearance · {j.clearance||'Not specified'}</small>}
           {networking&&<small>{j.fit.networking?.score!==undefined?`${j.fit.networking.score}/100 networking`:group==='networking_hold'?'No networking score':'Networking score pending'}</small>}
           {group==='networking_hold'&&j.networking_reason&&<small>{j.networking_reason}</small>}
@@ -604,7 +612,7 @@ function ReviewFlags({job}:{job:Row}){
 }
 
 function JobDetail({id,onClose,refresh,writes,openMessage}:any){
-  const [failure,setFailure]=useState(''),[notice,setNotice]=useState('');
+  const [failure,setFailure]=useState(''),[notice,setNotice]=useState(''),[interviewSaving,setInterviewSaving]=useState(false);
   const mounted=useRef(false);
   useEffect(()=>{
     if(!notice)return;
@@ -662,7 +670,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
   const issue=job?.workflow_group==='agent_issue';
   const saicReview=job?.workflow_group==='saic_review';
   const awaiting=job?.workflow_group==='unconfirmed'&&job.submission_state==='pending';
-  const manual=job?.daily&&!job.archived&&(issue||job.workflow_group==='applied'||awaiting&&job.reported_manually);
+  const manual=job?.daily&&!job.archived&&(issue||job.workflow_group==='applied'||job.workflow_group==='interviews'&&job.submission_state!=='none'||awaiting&&job.reported_manually);
   const finishing=manual&&issue&&job.submission_state==='none';
   async function reportSubmission(screenshot?:string){
     const body=screenshot?{outcome:'received',screenshot}:{outcome:'pending'};
@@ -670,7 +678,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
       try{return await api('/jobs/'+id+'/reported','POST',body)}
       catch(error){
         const current=await api('/jobs/'+id);
-        if(current.workflow_group==='applied'&&current.submission_state==='confirmed')
+        if(['applied','interviews'].includes(current.workflow_group)&&current.submission_state==='confirmed')
           return {message:'Receipt already confirmed. You can still save screenshots and answers.'};
         throw error;
       }
@@ -709,6 +717,14 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
       </div>}
     </div>
     <div className="tabs">{['details','messages'].map(x=><button className={tab===x?'active':''} onClick={()=>setTab(x)} key={x}>{pretty(x)}</button>)}</div><div className="modal-body">
+    {job.status==='interview'&&<div className="detail-section">
+      <Field label="Interview stage" hint="Update after you book a time or finish the interview.">
+        <select value={job.interview_stage||'needs_scheduling'} disabled={interviewSaving} onChange={async e=>{
+          const stage=e.target.value;setInterviewSaving(true);
+          try{const result=await act(()=>api('/jobs/'+id+'/interview','PUT',{stage}),'Interview stage saved');if(result)await load()}finally{setInterviewSaving(false)}
+        }}>{Object.entries(interviewStages).map(([stage,label])=><option key={stage} value={stage}>{label}</option>)}</select>
+      </Field>
+    </div>}
     {tab==='details'&&manual&&
       <ManualOutcome reason={job.tasks.find((t:Row)=>t.kind==='browser')?.body} clicked={job.progress?.submit_clicks>0}
         formUrl={job.apply_url||job.url} screenshot={manualScreen}
@@ -731,7 +747,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
     {tab==='details'&&!saicReview&&<JobNetworking job={job} api={api} act={act} onClose={onClose}/>}
     {tab==='details'&&job.workflow_group==='review'&&<ReviewFlags job={job}/>}
 
-    {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{!saicReview&&job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{!saicReview&&job.tasks?.filter((t:Row)=>t.kind==='browser'&&!manual&&!['applied','rejected','withdrawn','skipped'].includes(job.workflow_group)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={act} reload={load}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section" open={saicReview}><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&(!saicReview||Object.keys(job.answers).length>0)&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
+    {tab==='details'&&<>{job.company_pacing&&!job.company_pacing.allowed&&job.submission_state==='none'&&['ready','applying'].includes(job.workflow_group)&&<CompanyPacing gate={job.company_pacing}/>}{!saicReview&&job.queue&&<div className="callout"><p>{job.queue.message}{job.queue.resume_at&&<> Resumes {time(job.queue.resume_at)}.</>}</p></div>}{!saicReview&&job.tasks?.filter((t:Row)=>t.kind==='browser'&&!manual&&!['applied','interviews','rejected','withdrawn','skipped'].includes(job.workflow_group)).map((t:Row)=><Task key={t.id} task={t} openMessage={openMessage} act={act} reload={load}/>)}{job.resume_variant?.changes?.length>0&&<details className="detail-section"><summary>Résumé wording used for this application</summary>{job.resume_variant.changes.map((c:Row,i:number)=><div className="resume-change" key={i}><small>Original</small><p>{c.before}</p><small>Used for this role</small><p>{c.after}</p><small>{c.reason}</small></div>)}</details>}{job.notes&&<div className="detail-section"><h3>Your notes</h3><p className="prewrap">{job.notes}</p></div>}<details className="detail-section" open={saicReview}><summary>Full job description</summary><div className="job-description" dangerouslySetInnerHTML={{__html:job.description_html||'<p>No description added.</p>'}}/></details>{!manual&&(!saicReview||Object.keys(job.answers).length>0)&&<ApplicationAnswers answers={job.answers}/>}{job.document_id&&<div className="application-document"><a className="button subtle" target="_blank" rel="noreferrer" href={'/api/documents/'+job.document_id}><FileText size={15}/>Application résumé</a></div>}</>}
     {tab==='messages'&&(job.messages.length?<div className="messages">{job.messages.map((m:Row)=><button className="message" key={m.id} onClick={()=>openMessage(m.id)}><div><strong>{m.subject}</strong><span>{m.sender}</span></div><small>{date(m.received_at)}</small></button>)}</div>:<Empty title="No messages linked yet">Gmail replies will appear here when they can be matched to this application.</Empty>)}
     </div></>}</Modal>{editing&&<JobForm initial={job} onClose={()=>setEditing(false)} onSave={async (data:Row)=>{const r=await act(()=>api('/jobs/'+id,'PUT',data),'Application updated');if(r)setEditing(false)}}/>}</Feedback.Provider>
 }

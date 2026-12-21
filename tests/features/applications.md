@@ -156,3 +156,16 @@ through `npm run verify:ui`. Use simulated time, Oracle responses and grades.
   posting date, pay, location, clearance, scan time and official link. Skip one
   and report another. Verify ordinary Skipped and Unconfirmed presentation,
   duplicate report rejection, receipt reconciliation and empty category removal.
+
+## Interviews
+
+Interviews has its own navigation item and application group. Interview-status
+roles appear there, while Applied retains submitted roles, assessments and offers.
+Interview stages are Needs scheduling, Scheduled and Awaiting outcome. Existing
+invitations default to Needs scheduling. Stage changes are explicit user updates,
+persist in requirements.interview.stage and do not infer dates, mark an application
+received or send messages. The detail selector preserves all other requirements.
+
+Run tests/test_interviews.py for group counts, filtering, persistence and receipt
+state preservation. Run the interviews browser suite for desktop/mobile navigation,
+a failed save followed by retry, durable stage changes and Applied visibility.

@@ -80,3 +80,8 @@ notes. The overview totals count people. Outreach results explains the overlap
 between replies and calls.
 Test with `node tests/proactive-browser.mjs` and `node tests/networking-browser.mjs`
 against an isolated frontend build. Both suites use disposable fixture records.
+
+Interviews is a separate navigation item under the application workspace. Its
+three manual stages are stored in requirements.interview.stage through
+PUT /api/jobs/{id}/interview. The ordinary application edit form preserves this
+metadata. No booking time is inferred and no scheduling action is performed.

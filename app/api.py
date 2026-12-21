@@ -295,16 +295,18 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         return {'ok':True}
 
     @app.get('/api/jobs')
-    def jobs(q:str='',status:str='',archived:bool=False,group:str='',sort:str='newest',view:str='full',paged:bool=False,limit:int=50,offset:int=0):
+    def jobs(q:str='',status:str='',archived:bool=False,group:str='',sort:str='newest',view:str='full',paged:bool=False,limit:int=50,offset:int=0,interview_stage:str=''):
         with store.read_snapshot():
-            return read_jobs(q,status,archived,group,sort,view,paged,limit,offset)
+            return read_jobs(q,status,archived,group,sort,view,paged,limit,offset,interview_stage)
 
-    def read_jobs(q,status,archived,group,sort,view,paged,limit,offset):
+    def read_jobs(q,status,archived,group,sort,view,paged,limit,offset,interview_stage=''):
         if limit<1 or limit>100 or offset<0:raise ValueError('Invalid page size or offset')
         if sort not in ('newest','score'): raise ValueError('Choose newest first or highest score')
         if view not in ('full','summary','choices'):raise ValueError('Unknown job list view')
         if view=='choices':return store.rows('SELECT id,company,title FROM job WHERE archived=? ORDER BY company,title,id',(int(archived),))
         fields='j.*' if view=='full' else "j.id,j.company,j.title,j.status,j.location,j.salary_min,j.salary_max,j.currency,j.salary_period,j.created_at,j.applied_at,j.source,j.archived,j.submission_state,json_extract(j.fit,'$.score') fit_score,json_extract(j.fit,'$.networking.score') networking_score"
+        if view=='summary':
+            fields+=f",{workflow.INTERVIEW_STAGE_SQL} interview_stage"
         if group=='saic_review' and view=='summary':
             fields+=',j.url,j.posted_at,j.description'
         select=f"SELECT {fields},(SELECT reason FROM networking_job n WHERE n.job_id=j.id) networking_reason,{workflow.GROUP_SQL} workflow_group,(SELECT coalesce(nullif(json_extract(t.details,'$.question'),''),t.body) FROM task t WHERE t.job_id=j.id AND t.state='open' AND t.kind IN ({workflow.BLOCKING_KINDS}) ORDER BY t.priority,t.updated_at DESC LIMIT 1) blocker"
@@ -318,7 +320,9 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         if group:
             if group not in workflow.GROUPS: raise ValueError('Unknown application group')
             if group=='applied':
-                where+=" AND j.status IN ('applied','interview','assessment','offer')"
+                where+=" AND j.status IN ('applied','assessment','offer')"
+            elif group=='interviews':
+                where+=" AND j.status='interview'"
             elif group=='skipped':
                 where+=f" AND ({workflow.GROUP_SQL})='skipped'"
             elif group in ('rejected','withdrawn'):
@@ -337,6 +341,11 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 elif group=='unconfirmed':where+=" AND (j.status='uncertain' OR j.submission_state='pending')"
                 elif group=='scoring':where+=" AND j.id IN (SELECT job_id FROM run WHERE kind='evaluate' AND state IN ('queued','running'))"
                 where+=f' AND ({workflow.GROUP_SQL})=?';params.append(group)
+        if interview_stage:
+            if group!='interviews' or interview_stage not in workflow.INTERVIEW_STAGES:
+                raise ValueError('Choose a valid interview stage')
+            where+=f" AND ({workflow.INTERVIEW_STAGE_SQL})=?"
+            params.append(interview_stage)
         order="coalesce(applied_at,created_at) DESC,created_at DESC,id"
         if group=='saic_review':
             order="json_extract(fit,'$.score') DESC,julianday(posted_at) DESC,"+order
@@ -426,6 +435,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
 
     def read_job_detail(jid):
         job=require_job(jid)
+        job['interview_stage']=workflow.interview_stage(job)
         job['networking']=networking.job_info(store,jid)
         job['answers']=display_answers(job['answers'])
         job['daily']=bool(store.get('daily_sessions'))
@@ -495,6 +505,23 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
         store.update_job(jid,**values)
         if values['status']!=old['status']: store.event('status','Status changed to '+values['status'],jid)
         return {'ok':True}
+
+    @app.put('/api/jobs/{jid}/interview')
+    def update_interview(jid:str,body:dict):
+        stage=body.get('stage')
+        if stage not in workflow.INTERVIEW_STAGES:
+            raise ValueError('Choose a valid interview stage')
+        stamp=now()
+        with store.connect(True) as con:
+            row=con.execute("SELECT status,requirements FROM job WHERE id=?",(jid,)).fetchone()
+            if not row or row['status']!='interview':
+                raise ValueError('This role is not in Interviews')
+            requirements=json.loads(row['requirements'])
+            metadata=requirements.get('interview',{})
+            requirements['interview']={**(metadata if isinstance(metadata,dict) else {}),'stage':stage}
+            con.execute('UPDATE job SET requirements=?,updated_at=? WHERE id=?',(dump(requirements),stamp,jid))
+            con.execute('INSERT INTO event VALUES(?,?,?,?,?,?)',(uid(),jid,'interview_stage','Interview stage updated',dump({'stage':stage}),stamp))
+        return {'ok':True,'stage':stage}
 
     @app.post('/api/jobs/{jid}/screenshot')
     def upload_screenshot(jid:str,file:UploadFile,previous:str=Form('')):
