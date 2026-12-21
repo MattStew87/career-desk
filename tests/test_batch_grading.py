@@ -136,12 +136,16 @@ async def test_known_office_exception_corrects_model_attendance_conflict(store,c
  jid,_=store.upsert_job({'company':'Example','title':'Data Engineer','location':city,'description':quote+' Build Python data pipelines.'})
  class Probe:
   async def decide(self,purpose,prompt,context,schema,job_id=None):
-   fit=fit_for(schema);fit.update(remote='no',eligible_location='no')
+   fit=fit_for(schema);fit.update(remote='no',eligible_location='no',decision='skip',summary='The office is outside the approved office areas.')
    fit['eligibility']=[{'requirement':'Weekly office attendance','posting_quote':quote,'kind':'essential','status':'conflict','candidate_sources':['profile.remote_only','profile.nonremote_locations'],'reason':'Outside the saved office areas.'}]
    return fit
  result=await matching.grade(store,Probe(),store.job(jid),profile,defer_networking=True)
  assert result['eligible_location']=='yes' and result['eligibility'][0]['status']=='supported'
- assert result['decision']=='match'
+ assert result['decision']=='review'
+ request=await matching.prepare_grade(store,store.job(jid),profile,defer_networking=True)
+ assert matching.finish_grade(store,copy.deepcopy(result),store.job(jid),profile,request)==result
+ result['full_time']='no'
+ assert matching.finish_grade(store,result,store.job(jid),profile,request)['decision']=='skip'
 
 
 @pytest.mark.asyncio
@@ -184,3 +188,38 @@ def test_city_attendance_permission_does_not_prove_commute_radius():
  result={'eligible_location':'no','concerns':[], 'eligibility':[{'requirement':'45 minute office commute','posting_quote':quote,'kind':'essential','status':'unknown','candidate_sources':['profile.remote_only','profile.nonremote_locations'],'reason':'Commute unverified.'}]}
  location_policy.apply_office_permission({'location':'Reston, VA','description':quote},profile,result)
  assert result['eligible_location']=='no' and result['eligibility'][0]['status']=='unknown'
+
+
+@pytest.mark.asyncio
+async def test_experience_scopes_survive_unrelated_general_retrieval(store,monkeypatch):
+ from app import answers,knowledge
+ answers.save_clean(store,'How much professional production coding experience do you have and where?','Roughly two years of professional production coding at Example Works.')
+ answers.save_clean(store,'How many years have you been coding overall?','Roughly seven years including personal and non-company coding, not seven professional years.')
+ monkeypatch.setattr(knowledge,'search',lambda *args,**kwargs:{'evidence':[]})
+ jid,_=store.upsert_job({'title':'Data Engineer','company':'Example','description':'Two years of backend development.'})
+ request=await matching.prepare_grade(store,store.job(jid),Profile().model_dump(),defer_networking=True)
+ facts=request.context['candidate_evidence']['evidence']
+ assert len(facts)==2 and all(f['user_confirmed_duration'] for f in facts)
+ assert any('seven' in f['text'] and 'not seven professional' in f['text'] for f in facts)
+ assert sum(len(f['text']) for f in facts)<=7000
+
+
+@pytest.mark.asyncio
+async def test_unknown_core_role_proof_uses_approved_bank_and_is_idempotent(store,monkeypatch):
+ from app import answers,knowledge
+ answers.save_clean(store,'How much professional production coding experience and where?','Roughly two years of professional production coding at Example Works.')
+ store.execute('INSERT INTO document(id,name,kind,path,text,sha256,created_at,email,approved,purpose) VALUES(?,?,?,?,?,?,?,?,?,?)',('proof-role','resume.pdf','pdf','documents/example.pdf','EXPERIENCE\nExample Works Apr 2025 – Nov 2026\nSoftware Engineer\nDeveloped Python services and SQL data pipelines.','proof',1,'',1,'resume'))
+ monkeypatch.setattr(knowledge,'search',lambda *args,**kwargs:{'evidence':[]})
+ profile=Profile(apply_with_missing_terms=True).model_dump();store.set('profile',profile)
+ quote='Two years of Python development.'
+ jid,_=store.upsert_job({'title':'Data Engineer','company':'Example','description':quote})
+ job=store.job(jid);request=await matching.prepare_grade(store,job,profile,defer_networking=True)
+ fit=fit_for(request.schema);fit['decision']='review'
+ fit['eligibility']=[{'requirement':'Two years Python','posting_quote':quote,'kind':'level','status':'unknown','candidate_sources':[],'reason':'Duration unknown.'}]
+ result=matching.finish_grade(store,fit,job,profile,request)
+ assert result['eligibility'][0]['status']=='supported' and result['decision']=='review'
+ assert any(s.startswith('resume:proof-role:') for s in result['eligibility'][0]['candidate_sources'])
+ assert matching.finish_grade(store,copy.deepcopy(result),job,profile,request)==result
+ fit['eligibility'][0].update(posting_quote='Two years warehouse SQL and Python.',status='unknown')
+ job={**job,'description':'Two years warehouse SQL and Python.'}
+ assert matching.finish_grade(store,fit,job,profile,request)['eligibility'][0]['status']=='unknown'

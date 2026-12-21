@@ -1,5 +1,6 @@
 """Explicit signed-in grading evaluation through temporary daily-session workers."""
 import argparse
+import copy
 import asyncio
 import hashlib
 import json
@@ -39,6 +40,10 @@ def load_evidence(store,evidence,snapshot=None):
             (document['id'],'approved-snapshot.pdf','pdf',relative,document['text'],document['sha256'],1,
              'candidate@example.test' if snapshot is not None else '',1,'resume'))
     if snapshot is not None:
+        for row in snapshot.get('library',[]):
+            if row['state']!='verified':raise ValueError('Benchmark library facts must be verified')
+            store.execute('INSERT INTO evidence(id,category,text,source,state,updated_at) VALUES(?,?,?,?,?,?)',
+                (row['id'],row['category'],row['text'],row['source'],'verified',1))
         store.set('resume_pair',snapshot['resume_pair'])
         for answer in snapshot['answers']:
             store.execute('INSERT INTO answer(id,question,answer,source,updated_at) VALUES(?,?,?,?,?)',
@@ -46,7 +51,7 @@ def load_evidence(store,evidence,snapshot=None):
 
 
 async def chunk(cases,evidence,batched,profile=None,snapshot=None,decision_only=False):
-    rows=[];usage=[];errors=[]
+    rows=[];usage=[];errors=[];raw_calls=[]
     with TemporaryDirectory(prefix='career-evaluation-') as folder:
         store=configure(folder)
         if profile is not None:store.set('profile',Profile(**profile).model_dump())
@@ -65,7 +70,15 @@ async def chunk(cases,evidence,batched,profile=None,snapshot=None,decision_only=
                 continue
             jid,_=store.upsert_job(job);mapping[jid]=case
             store.enqueue('evaluate',jid)
-        ai=AI(store);worker=Worker(store,ai,None,None,None);tasks=[]
+        ai=AI(store);original_decide=ai.decide
+        async def record_decision(*args,**kwargs):
+            response=await original_decide(*args,**kwargs)
+            ids=kwargs.get('evaluation_ids') or ([args[4]] if len(args)>4 and args[4] else [])
+            raw_calls.append({'purpose':args[0],'case_ids':[mapping[ident]['id'] for ident in ids],
+                              'evaluation_ids':ids,'response':copy.deepcopy(response)})
+            return response
+        ai.decide=record_decision
+        worker=Worker(store,ai,None,None,None);tasks=[]
         try:
             if mapping:
                 status=await asyncio.wait_for(ai.codex.status(),30)
@@ -96,7 +109,7 @@ async def chunk(cases,evidence,batched,profile=None,snapshot=None,decision_only=
         assert not store.one("SELECT count(*) n FROM run WHERE kind='apply'")['n']
         assert not store.one("SELECT count(*) n FROM job WHERE submission_state!='none' OR applied_at IS NOT NULL")['n']
         assert not store.one('SELECT count(*) n FROM delivery')['n']
-    return rows,usage,errors
+    return rows,usage,errors,raw_calls
 
 
 def qualification_rows(rows):
@@ -109,12 +122,12 @@ def qualification_rows(rows):
 
 
 async def evaluate(cases,evidence,batched=True,complete=False,profile=None,snapshot=None,decision_only=False):
-    rows=[];calls=[];errors=[];started=time.monotonic()
+    rows=[];calls=[];errors=[];raw_calls=[];started=time.monotonic()
     positive_population=sum(case['eligible'] for case in cases)
     reconciled=all('expected_qualification' in case for case in cases)
     for offset in range(0,len(cases),32):
-        part,usage,failed=await chunk(cases[offset:offset+32],evidence,batched,profile,snapshot,decision_only)
-        rows.extend(part);calls.extend(usage);errors.extend(failed)
+        part,usage,failed,raw=await chunk(cases[offset:offset+32],evidence,batched,profile,snapshot,decision_only)
+        rows.extend(part);calls.extend(usage);errors.extend(failed);raw_calls.extend(raw)
         partial=classification(rows)
         print(json.dumps({'processed':len(rows),'population':len(cases),'accuracy':partial,
                           'tokens':token_scorecard(calls)}),flush=True)
@@ -145,7 +158,7 @@ async def evaluate(cases,evidence,batched=True,complete=False,profile=None,snaps
     return {'population':len(cases),'complete_population':complete_population,'batched':batched,'decision_only':decision_only,
             'accuracy':accuracy,'qualification_accuracy':qualified,'qualification_population':qualification_population,'unknown_reviewed':unknown_reviewed,'unknown_qualified':unknown_qualified,'tokens':tokens,'unsafe_automatic_matches':unsafe_matches,
             'errors':errors,'acceptance':accepted,'seconds':round(time.monotonic()-started,2),
-            'rows':rows,'usage':calls,'production_activation':False}
+            'rows':rows,'usage':calls,'raw_model_calls':raw_calls,'production_activation':False}
 
 
 async def main():

@@ -516,3 +516,16 @@ async def revisit_waiting(store,ai,limit=5):
         store.event('answer_reused','Existing candidate evidence resolved the question; application queued',job['id'],{'question':question,'answer':result['answer'],'sources':result['sources']})
         resumed+=1
     return resumed
+
+
+def experience_facts(store):
+    """Keep explicit user duration/scope answers available to every grading request."""
+    from .experience_policy import YEARS
+    bank=AnswerBank(store);facts=[]
+    for row in bank.by_id.values():
+        if row['source']!='user':continue
+        if not re.search(r'\b(?:coding|programming|software engineering|production)\b',row['question'],re.I):continue
+        if not re.search(r'\byears?\b|experience',row['question'],re.I):continue
+        if not YEARS.search(row['answer']) and not re.fullmatch(r'\s*\d+(?:\.\d+)?\s*',row['answer']):continue
+        facts.append({'source':bank.citation(row,0),'text':row['question']+'\nAnswer: '+row['answer'],'user_confirmed_duration':True})
+    return facts

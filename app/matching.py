@@ -185,13 +185,18 @@ async def prepare_grade(store,job,profile,*,manual_review=False,defer_networking
     query=job['title']+' '+(description or PRIORITIES)
     found=await asyncio.to_thread(knowledge.search,store,query,limit=14,max_chars=7000)
     # Profile facts are already in the payload. Keep only independent evidence and its source IDs.
-    facts={'evidence':[f for f in found['evidence'] if not f['source'].startswith('profile:')]}
+    selected=[];seen=set();budget=7000
+    for fact in knowledge.experience_facts(store)+found['evidence']:
+        if fact['source'].startswith('profile:') or fact['source'] in seen or len(fact['text'])>budget:continue
+        selected.append(fact);seen.add(fact['source']);budget-=len(fact['text'])
+    facts={'evidence':selected}
     excluded={'name','email','primary_email','phone','linkedin','github','portfolio','demographic_policy',
               'cover_letters','auto_submit','auto_create_accounts'}
     preferences={k:v for k,v in profile.items() if not k.startswith('salary_') and k not in excluded}
     prompt=MATCH_PROMPT+'''\nUse candidate_evidence from approved résumés, verified projects and saved answers by meaning. In volume_mode favor relevant jobs despite preferred tool, year or depth gaps. Report these as concerns without requesting permission. Never waive mandatory requirements. Score worthwhile adjacent opportunities 60-74 and poor core-role fit below 60. Cite profile fields as profile.<field> and other evidence by exact source ID.'''
     prompt+='''\nSeparately extract eligibility gates with exact posting quotes and supporting candidate source IDs. Write each requirement as a short, specific noun phrase (2–8 words), retaining thresholds and technology names. Put explanations only in reason. Include essential day-one skills and required level/scope. Distinguish preferred tools and transferable skills from mandatory expertise. If a required tool is explicitly known only through reading or not used at all, mark conflict when hands-on expertise is essential; do not pretend general experience satisfies it. Mark unknown for an important required qualification with insufficient evidence. Apply the explicit required-years policy; do not waive a mandatory experience minimum based on general scope similarity. Omitted employment terms are not qualification gates. A high fit score never overrides an essential or level conflict.'''
     prompt+='''\nKeep ordinary new job duties in the role assessment. Do not invent a prerequisite for prior specialist experience unless the posting requires that prior experience or a mandatory day-one competency. Transferable implementation skills can support a new duty without claiming past specialist work. A generic saved experience answer establishes only its stated scope; tool mentions plus generic years do not prove tool-specific duration.'''
+    prompt+='''\nSeparate relevance, mandatory qualification and review. Current explicit user-confirmed experience statements control within their stated scope, including approximate whole-year descriptions; do not replace them with a shorter estimate obtained by subtracting resume month labels. A named-employer professional-production duration can be read with the approved primary duties of that same role. Do not convert overall personal/non-company coding years into professional tenure, infer exact dates, or assign the role's full duration to every listed specialty, product or tool. Missing mandatory facts require visible review, not invented qualification or removal solely for uncertainty.'''
     prompt+='\n'+experience_policy.policy(store)
     schema=FIT_SCHEMA
     if manual_review or defer_networking:
@@ -239,15 +244,33 @@ def finish_grade(store,result,job,profile,request,*,job_id=None,manual_review=Fa
     minimum=75 if manual_review else p.min_score
     gates=result.get('eligibility',[])
     supplied_sources={f['source'] for f in facts['evidence']} | {'profile.'+k for k in preferences}
-    # A gate must be tied to the posting; invented quotes cannot justify rejection.
+    # Typed fact checks may use the full approved bank without enlarging model input.
+    proof_evidence=[];seen=set()
+    for fact in knowledge.experience_facts(store)+knowledge.index(store):
+        if fact['source'] not in seen:proof_evidence.append(fact);seen.add(fact['source'])
+    resolved_requirement=False
     for gate in gates:
-        if not gate['posting_quote'].strip() or (' '.join(gate['posting_quote'].split()).casefold() not in ' '.join(job['description'].split()).casefold() and not location_policy.published_office_quote(job,profile,gate)):
+        quote=' '.join(gate['posting_quote'].split()).casefold()
+        verified=bool(quote and (quote in ' '.join(job['description'].split()).casefold() or location_policy.published_office_quote(job,profile,gate)))
+        proof=experience_policy.core_tenure_sources(gate,proof_evidence) if verified else []
+        bad_sources=not set(gate['candidate_sources'])<=supplied_sources|set(proof)
+        if not verified:
             gate['status']='unknown';gate['reason']='The required qualification needs verification against the posting: '+gate['requirement']
-        elif gate['status'] in ('supported','transferable') and (not gate['candidate_sources'] or not set(gate['candidate_sources'])<=supplied_sources):
+        elif gate['status'] in ('supported','transferable') and (not gate['candidate_sources'] or bad_sources):
             gate['status']='unknown';gate['reason']='Supporting candidate evidence needs verification: '+gate['requirement']
-        tenure_gap=experience_policy.tool_tenure_gap(gate,facts['evidence'])
+        if verified and proof and not bad_sources and gate['status'] in ('unknown','supported','transferable'):
+            resolved_requirement=resolved_requirement or gate['status']=='unknown'
+            gate.update(status='supported',candidate_sources=list(dict.fromkeys(gate['candidate_sources']+proof)),
+                reason='The user-confirmed approximate production duration and approved primary work at the same named employer support this core-role requirement.')
+        if verified and experience_policy.unproven_employer_conflict(gate,proof_evidence):
+            old_reason=gate['reason']
+            result['concerns']=[text for text in result['concerns'] if text!=old_reason]
+            gate.update(status='unknown',reason='General employment history does not directly establish whether this employer-specific prerequisite is met; verify the missing specialty.')
+        tenure_gap=experience_policy.tool_tenure_gap(gate,proof_evidence)
         if tenure_gap:gate.update(status='unknown',reason=tenure_gap)
-    location_policy.apply_office_permission(job,profile,result)
+    location_policy.apply_office_permission(job,profile,result,minimum)
+    if resolved_requirement and result['decision']=='skip' and result['score']>=minimum:
+        result['decision']='review'
     conflicts=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='conflict']
     unknown=[g for g in gates if g['kind'] in ('essential','level') and g['status']=='unknown']
     if conflicts: result['decision']='skip';result['concerns'].extend(g['reason'] for g in conflicts)
@@ -285,4 +308,5 @@ def finish_grade(store,result,job,profile,request,*,job_id=None,manual_review=Fa
     if alert_location and result['decision'] != 'skip':
         result.update(decision='review', eligible_location='unclear')
         result['concerns'].append('Confirm the hiring location shown only in the email alert.')
+    result['concerns']=list(dict.fromkeys(result['concerns']))
     return result

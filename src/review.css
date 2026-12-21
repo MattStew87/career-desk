@@ -73,3 +73,11 @@
 .review-flags details summary {cursor:pointer;font-weight:600}
 .review-flags details div {margin-top:12px}
 .review-flags details p {color:var(--ink);margin:4px 0 0;line-height:1.5}
+
+.application-directory .status-summary button {background:var(--status-bg);color:var(--status-color);border:1px solid color-mix(in srgb,var(--status-color) 25%,transparent)}
+.status-summary button[data-status=interviews] {--status-bg:var(--purple-bg);--status-color:var(--purple-ink)}
+.application-directory .status-summary button.selected {outline:2px solid var(--status-color);outline-offset:1px;box-shadow:inset 0 -2px var(--status-color)}
+.badge.interview-needs_scheduling {background:var(--amber-bg);color:var(--amber-ink);box-shadow:inset 0 0 0 1px var(--amber-line)}
+.badge.interview-scheduled {background:var(--purple-bg);color:var(--purple-ink);box-shadow:inset 0 0 0 1px #d4c9eb}
+.badge.interview-awaiting_outcome {background:var(--info-bg);color:var(--info-ink);box-shadow:inset 0 0 0 1px #ccdaf0}
+.interview-filters button.active {background:var(--purple-bg);border-color:var(--purple-ink);color:var(--purple-ink);border-radius:6px 6px 0 0}

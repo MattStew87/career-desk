@@ -143,7 +143,7 @@ const groupLabels:Row={interviews:'Interviews',saic_review:'SAIC Review',network
 const groupStages=[{label:'Pipeline',groups:['unscored','scoring','review','finding_contacts','networking_hold','saic_review','ready','applying']},{label:'Blocked',groups:['needs_input','agent_issue','unconfirmed']},{label:'Outcomes',groups:['interviews','applied','rejected','skipped','withdrawn']}];
 const groupOrder=groupStages.flatMap(stage=>stage.groups);
 const orderedGroups=(rows:Row[])=>{const groups=(rows||[]).filter(g=>!g.archived&&g.count>0);return groups.sort((a,b)=>groupOrder.indexOf(a.name)-groupOrder.indexOf(b.name))};
-function GroupBadge({group,previousScore,status,evaluation}:any){return <span className={'badge '+group}>{group==='scoring'&&evaluation?.state==='queued'?(typeof previousScore==='number'?'Re-score queued':'Scoring queued'):group==='scoring'&&typeof previousScore==='number'?'Re-scoring':group==='applied'&&['interview','assessment','offer'].includes(status)?pretty(status):groupLabels[group]||pretty(group)}</span>}
+function GroupBadge({group,previousScore,status,evaluation,interviewStage}:any){const stage=interviewStages[interviewStage]?interviewStage:'needs_scheduling';return <span className={'badge '+group+(group==='interviews'?' interview-'+stage:'')}>{group==='interviews'?interviewStages[stage]:group==='scoring'&&evaluation?.state==='queued'?(typeof previousScore==='number'?'Re-score queued':'Scoring queued'):group==='scoring'&&typeof previousScore==='number'?'Re-scoring':group==='applied'&&['interview','assessment','offer'].includes(status)?pretty(status):groupLabels[group]||pretty(group)}</span>}
 
 const activityLabels:Record<string,string>={
   apply:'Applying',evaluate:'Grading',scan:'Finding jobs',import:'Importing jobs',
@@ -461,9 +461,9 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
           </div>
         })}
       </div>}
-      {status==='interviews'&&<div className="tabs" role="group" aria-label="Interview stages">
+      {status==='interviews'&&<div className="tabs interview-filters" role="group" aria-label="Interview stages">
         <button className={!interviewStage?'active':''} onClick={()=>setInterviewStage('')}>All interviews</button>
-        {Object.entries(interviewStages).map(([stage,label])=><button key={stage} className={interviewStage===stage?'active':''} onClick={()=>setInterviewStage(stage)}>{label}</button>)}
+        {Object.entries(interviewStages).map(([stage,label])=><button key={stage} className={interviewStage===stage?'active':''} data-stage={stage} aria-pressed={interviewStage===stage} onClick={()=>setInterviewStage(stage)}>{label}</button>)}
       </div>}
       <div className="list-toolbar" ref={toolbar}>
         <label className="search"><Search size={18}/><input aria-label="Search applications" placeholder="Search roles, companies or notes" value={q} onChange={e=>setQ(e.target.value)}/></label>
@@ -496,7 +496,6 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
         <span className="role-identity">
           <strong>{j.title}</strong>
           <span>{[j.company,j.location,salary].filter(Boolean).join(' · ')}</span>
-          {group==='interviews'&&<small>{interviewStages[j.interview_stage]||interviewStages.needs_scheduling}</small>}
           {saic&&<small>Clearance · {j.clearance||'Not specified'}</small>}
           {networking&&<small>{j.fit.networking?.score!==undefined?`${j.fit.networking.score}/100 networking`:group==='networking_hold'?'No networking score':'Networking score pending'}</small>}
           {group==='networking_hold'&&j.networking_reason&&<small>{j.networking_reason}</small>}
@@ -504,7 +503,7 @@ function Jobs({route,openJob,refreshKey,counts,batch,paused,act,busy,saicLastSuc
         {saic?<span className="role-date">{postingDate(j.posted_at)}</span>:
         <span className="role-date" title={(j.applied_at?'Applied ':'Added ')+time(j.applied_at||j.created_at)}>{date(j.applied_at||j.created_at)}</span>}
         <span className="role-stage">
-          <GroupBadge group={group} previousScore={j.fit.score} evaluation={j.evaluation} status={j.status}/>
+          <GroupBadge group={group} previousScore={j.fit.score} evaluation={j.evaluation} status={j.status} interviewStage={j.interview_stage}/>
           {j.fit.score!==undefined&&<small>{group==='scoring'?'Previous score '+j.fit.score:j.fit.score+'/100 fit'}</small>}
         </span>
         <ChevronRight className="role-chevron" size={18}/>
@@ -695,7 +694,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
     <div className={issue||job.workflow_group==='unconfirmed'?'completion-heading':'job-heading'}>
       <div className="detail-title">
         <div>
-          <GroupBadge group={job.workflow_group} previousScore={job.fit.score} evaluation={job.evaluation} status={job.status}/>
+          <GroupBadge group={job.workflow_group} previousScore={job.fit.score} evaluation={job.evaluation} status={job.status} interviewStage={job.interview_stage}/>
           <h2>{job.title}</h2>
           <p>{[job.location,pay(job)].filter(Boolean).join(' · ')}</p>
           {saicReview&&<p><strong>{job.fit.score}/100 fit</strong> · Clearance · {job.clearance||'Not specified'} · {postingDate(job.posted_at)}</p>}

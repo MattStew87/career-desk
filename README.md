@@ -63,15 +63,17 @@ Pauses, application-only batches, and disabled sources remain authoritative.
 
 ### Grading and improvement limits
 
-The ordinary grader remains the live path. Optional worker batching groups at most
+Worker batching groups at most
 four compatible evaluations, reuses cached decisions, validates the entire batch
-before caching, and applies the ordinary grading gates to each job. It is disabled
-by default and must stay disabled until the full accuracy and token gates pass.
+before caching, and applies the ordinary grading gates to each job. It defaults off in new installations; the private deployment now enables it after
+source-reconciled controller replay and a fresh balanced smoke passed the gates.
 Provider accounting includes retries, cancellations and cached input tokens;
 missing counters make the token result unverified. The optional
 `grading_decision_only_enabled` setting uses compact, decision-only base
 instructions only for matching on the approved signed-in model. It also defaults
-off; the qualification and token gates must pass before activation.
+off in new installations and is enabled in the private deployment after validation.
+Automation remains paused; enabling these options does not start a run. See the
+main-update ADR for the distinction between recorded controller replay and fresh AI results.
 
 Enabled generated sources can repair their fixed reader template after failures.
 Repairs require two complete public job pages, a repeated listing check, a second

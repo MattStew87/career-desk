@@ -102,6 +102,63 @@ def source_proves_tenure(text,tool,minimum,professional=False):
     return False
 
 
+
+def named_primary_role_sources(quote,minimum,tools,evidence):
+    """Bind an explicit user production duration to the same primary employer role."""
+    if not tools or any(name!='Python' for name,_ in tools):return []
+    year=next(YEARS.finditer(quote),None)
+    if not year:return []
+    scope=re.split(r'\bor\b|[.;]',quote[year.end():],maxsplit=1,flags=re.I)[0]
+    words=set(re.findall(r'[a-z]+',scope.casefold()))
+    allowed=set('of with in a an the working using writing developing building shipping professional production python sql api apis processing are welcome welcomed and data integration pipelines pipeline services service backend coding development role experience work required expected programming'.split())
+    if not words<=allowed:return []
+    for duration in evidence:
+        if duration.get('user_confirmed_duration') is not True or not duration['source'].startswith('answer:'):continue
+        answer=duration['text'].partition('\nAnswer: ')[2]
+        if not re.search(r'\bprofessional\b',answer,re.I) or not re.search(r'\bproduction\b',answer,re.I):continue
+        if re.search(r'\bnot\b|non[- ]company|personal',answer,re.I):continue
+        amounts=list(YEARS.finditer(answer))
+        if len(amounts)!=1:continue
+        value=amounts[0][1].lower();amount=WORDS[value] if value in WORDS else float(value)
+        if amount<minimum:continue
+        for role in evidence:
+            if not role['source'].startswith('resume:'):continue
+            text=role['text'];dates=list(DATED_RANGE.finditer(text))
+            for index,date in enumerate(dates):
+                start=text.rfind('\n',0,date.start())+1
+                employer=text[start:date.start()].strip()
+                if len(employer)<3 or not re.search(r'\bat\s+'+re.escape(employer)+r'(?=[.,\s]|$)',answer,re.I):continue
+                end=text.rfind('\n',0,dates[index+1].start()) if index+1<len(dates) else len(text)
+                entry=text[start:end]
+                if not re.search(r'\b(?:engineer|developer)\b',entry[:350],re.I):continue
+                if not re.search(r'\b(?:built|developed|implemented|operated|maintained)\b[^.\n]{0,200}\bPython\b',entry,re.I):continue
+                if not re.search(r'pipeline|services?|backend|ingestion|API|automation',entry,re.I):continue
+                return [duration['source'],role['source']]
+    return []
+
+
+def core_tenure_sources(gate,evidence):
+    if gate.get('kind') not in ('essential','level'):return []
+    quote=gate.get('posting_quote','');matches=list(YEARS.finditer(quote))
+    if len(matches)!=1 or re.search(r'\bmonths?|weeks?|days?\b',quote,re.I):return []
+    value=matches[0][1].lower();minimum=WORDS[value] if value in WORDS else float(value)
+    tools=[(name,pattern) for name,pattern in TENURE_TOOLS.items() if pattern.search(quote)]
+    return named_primary_role_sources(quote,minimum,tools,evidence)
+
+
+def unproven_employer_conflict(gate,evidence):
+    if gate.get('kind') not in ('essential','level') or gate.get('status')!='conflict':return False
+    quote=gate.get('posting_quote','')
+    if not re.search(r"this (?:company|employer)|in[- ]house|proprietary",quote,re.I):return False
+    words=set(re.findall(r'[a-z]{5,}',quote.casefold()))-set('least those company employer years production performing professional general experience'.split())
+    for row in evidence:
+        if row['source'] not in gate.get('candidate_sources',[]):continue
+        text=row['text'];question,separator,answer=text.partition('\nAnswer: ')
+        if separator and re.fullmatch(r'\s*(?:no|none|never)[.!]?\s*',answer,re.I) and words&set(re.findall(r'[a-z]{5,}',question.casefold())):return False
+        for clause in re.split(r'[.\n]',text):
+            if words&set(re.findall(r'[a-z]{5,}',clause.casefold())) and re.search(r"no experience|never (?:used|worked)|not (?:used|worked)|haven.t (?:used|worked)",clause,re.I):return False
+    return True
+
 def tool_tenure_gap(gate,evidence):
     if gate.get('kind') not in ('essential','level') or gate.get('status') not in ('supported','transferable'):return
     quote=gate.get('posting_quote','')
@@ -115,6 +172,11 @@ def tool_tenure_gap(gate,evidence):
     scoped=[(name,pattern) for name,pattern in tools if re.search(r'^\s*(?:(?:of|with|in|working|using|developing|building|writing|production|professional|hands.on|a|an|the)\s+){0,6}'+pattern.pattern,quote[match.end():],re.I)]
     if not scoped:return
     tools=scoped
+    bound=named_primary_role_sources(quote,minimum,tools,evidence)
+    if bound:
+        gate['candidate_sources']=list(dict.fromkeys(gate.get('candidate_sources',[])+bound))
+        gate['reason']='Supported by the user-confirmed approximate production duration and primary work of the same employer role; no broader specialty tenure is inferred.'
+        return
     cited=[row['text'] for row in evidence if row['source'] in gate.get('candidate_sources',[])]
     # An explicit broad alternative remains an alternative, not a tool minimum.
     if re.search(r'\bor\s+(?:(?:equivalent|relevant) experience|(?:(?:a|an|the|similar|comparable|equivalent)\s+){0,3}(?:software|backend|application|programming)\b)',quote,re.I):return

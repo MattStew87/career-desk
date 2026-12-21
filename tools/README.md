@@ -87,3 +87,14 @@ credentials, limits each employer to 65 seconds and serializes shared hosts.
 `--company NAME` selects stored companies; `--resolve-official-feeds` can validate
 existing native ATS adapters discovered through official pages. Verification
 blockers stop alternative access attempts. Plans remain private and inactive.
+
+
+`python -m tools.grading_replay --recorded /private/report.json --corpus
+/private/roles.jsonl --profile /private/policy.json --source-snapshot
+/private/sources.json --input-functions /private/frozen-functions.json --output
+/private/replay` reconstructs all frozen requests and replays captured
+post-controller fits without model calls. It checks source/policy/corpus and
+input-preparation hashes, repeats postprocessing for idempotence, and preserves
+the original token accounting. It cannot recover missing raw provider responses
+or establish fresh model accuracy. New grading runs retain opaque per-call case
+IDs and raw decisions in private reports, never in published documentation.

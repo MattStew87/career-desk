@@ -34,7 +34,10 @@ try{
  await page.getByRole('button',{name:'Create workspace'}).click();
  await page.getByRole('link',{name:'Interviews',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Interviews',exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:/Example interview role/})).toContainText('Needs scheduling');
+ await expect(page.getByRole('button',{name:/Example interview role/}).locator('.badge')).toHaveText('Needs scheduling');
+ const interviewFilter=page.getByRole('group',{name:'Application groups'}).locator('[data-status=interviews]');
+ await expect(interviewFilter).toHaveAttribute('aria-pressed','true');
+ expect(await interviewFilter.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
  await page.getByRole('button',{name:/Example interview role/}).click();
  const modal=page.getByRole('dialog');
  await expect(modal.getByLabel('Interview stage')).toHaveValue('needs_scheduling');
@@ -52,7 +55,7 @@ try{
  await page.screenshot({path:path.join(directory,'interview-detail.png'),animations:'disabled'});
  await modal.getByRole('button',{name:'Close',exact:true}).click();
  await page.reload();
- await expect(page.getByRole('button',{name:/Example interview role/})).toContainText('Scheduled');
+ await expect(page.getByRole('button',{name:/Example interview role/}).locator('.badge')).toHaveText('Scheduled');
  await page.getByRole('group',{name:'Interview stages'}).getByRole('button',{name:'Needs scheduling',exact:true}).click();
  await expect(page.getByRole('button',{name:/Example interview role/})).toHaveCount(0);
  await page.getByRole('group',{name:'Interview stages'}).getByRole('button',{name:'Scheduled',exact:true}).click();
@@ -62,6 +65,7 @@ try{
  await modal.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('group',{name:'Interview stages'}).getByRole('button',{name:'Awaiting outcome',exact:true}).click();
  await expect(page.getByRole('button',{name:/Example interview role/})).toBeVisible();
+ await expect(page.getByRole('button',{name:/Example interview role/}).locator('.badge')).toHaveText('Awaiting outcome');
  await page.screenshot({path:path.join(directory,'interviews-desktop.png'),animations:'disabled'});
  await page.getByRole('button',{name:'Applied',exact:false}).filter({has:page.locator('strong')}).click();
  for(const status of ['applied','assessment','offer'])await expect(page.getByRole('button',{name:new RegExp('Example '+status+' role')})).toBeVisible();

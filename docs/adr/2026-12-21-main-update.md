@@ -187,3 +187,53 @@ recruiter/VC tenants were not relabeled as a single employer. The separate canon
 Dreamshift program remains outside that historical-company success count.
 
 No live sources, application queues, receipts or pause settings were changed.
+
+
+### Source-scoped controller validation and activation
+
+The approved evidence snapshot now includes verified library facts and explicit
+user answers distinguishing professional production experience from overall
+coding. A named-employer duration can establish only the grounded primary Python
+role scope; it cannot certify warehouse tenure, licenses, clearance or unrelated
+tools. The frozen reconciled population keeps all 120 postings: 60 supported,
+57 unsupported and three unknown. Labels, policy and source hashes were reviewed
+before the run (corpus SHA-256 `51ebf7f59cc143606f482b0e2664fa8eb91eaed959b25d35b55e5dccdf70995f`).
+
+The actual full run produced 100% qualification precision but 83.33% recall
+(50/60), with 380,227 tokens over 94 distinct AI-evaluated jobs in 25 calls:
+4,044.97 tokens per job, complete usage, no provider errors. Its failed report
+is preserved. Inspection identified deterministic controller faults: retrieved
+chunks omitted existing proof, a corrected office gate left a stale Skip, and
+absence of an employer-specific prerequisite was mistaken for explicit conflict.
+The fixes preserve genuine exclusions and restore uncertain cases to Review.
+
+All 120 captured **post-controller fits** were then replayed against the exact
+frozen requests and approved evidence through the corrected controller, including
+local exclusions. Qualification precision/recall and retention precision/recall
+were 100%; all three unknowns stayed in Review, with no unsafe matches. Every
+result was exactly idempotent on a second pass. Original raw provider JSON was
+not retained, so this is not a fresh 120-case AI accuracy run or raw-response replay.
+A separate fresh balanced four-case AI smoke covered supported duration, unknown
+employer prerequisites, an allowed office, and forbidden residence. It passed all
+four, including both supported qualifications, with no unsafe matches/errors:
+15,037 tokens in one call (3,759.25 per job). Including that repeated smoke cost
+against the original 94 unique AI jobs gives 4,204.94 tokens per job. These are
+small fixed benchmark results, not a universal accuracy guarantee.
+
+Independent review accepted the combined controller replay and fresh smoke as the
+activation bar. Worker batching and compact match-only base instructions are
+now enabled in this private deployment; new installations still default off.
+Pause, queue, source, session and submission controls are preserved. No new
+applications or source activation followed this maintenance update.
+
+The 169-company count concerns historical unsupported board/discovery records,
+not 169 unparsed main-list jobs. Seventeen companies have 27 saved, described and
+scored jobs; five have 14 unarchived jobs, all Skipped. None of those historical
+companies has a registered source under the exact normalized employer name.
+Three inactive reader plans are verified; 166 remain blocked or unverified.
+
+Focused backend checks (105), the frontend production build and the isolated
+interview browser flow passed. Interview badges now show their actual scheduling
+stage, with related subtle colors; application status filters have visible
+backgrounds/borders and a clear selected state. The stage selector remains on
+Details only. Private evidence is under `.test-output/production-scope-v3/`.

@@ -56,3 +56,34 @@ def test_mixed_units_general_experience_and_comparable_alternatives_are_not_pyth
 
 def test_sql_in_enumerated_or_list_can_satisfy_the_alternative():
  assert not gap('Two years of Python, SQL or cloud data work.',['Example Dec 2021 – May 2024\nFreelance Data Analyst\nBuilt SQL analytics.'])
+
+
+def test_named_user_production_duration_binds_primary_role_without_every_tool_claim():
+ facts=[{'source':'answer:duration:0','text':'Professional production experience?\nAnswer: Roughly two years of professional production coding at Example Works.','user_confirmed_duration':True},
+        {'source':'resume:one:0','text':'Example Works Apr 2025 – Nov 2026\nSoftware Engineer\nDeveloped Python services and SQL data pipelines.'}]
+ gate={'kind':'level','status':'supported','posting_quote':'Two years in a Python/SQL role.','candidate_sources':['resume:one:0']}
+ assert not tool_tenure_gap(gate,facts)
+ assert 'answer:duration:0' in gate['candidate_sources']
+ gate['posting_quote']='Two years warehouse SQL and Python.'
+ assert tool_tenure_gap(gate,facts)
+
+
+@pytest.mark.parametrize('duration,role',[
+ ('Roughly seven years overall coding, not professional production experience at Example Works.','Example Works Apr 2025 – Nov 2026\nSoftware Engineer\nDeveloped Python services.'),
+ ('Roughly two years of professional software engineering at Example Works.','Example Works Apr 2025 – Nov 2026\nSoftware Engineer\nDeveloped Python services.'),
+ ('Roughly two years of professional production coding at Another Employer.','Example Works Apr 2025 – Nov 2026\nSoftware Engineer\nDeveloped Python services.'),
+ ('Roughly two years of professional production coding at Example Works.','Example Works Apr 2025 – Nov 2026\nSoftware Engineer\nLanguages: Python, SQL.'),
+])
+def test_role_binding_rejects_overall_generic_other_employer_and_skills_only(duration,role):
+ evidence=[{'source':'answer:duration:0','text':'Experience?\nAnswer: '+duration,'user_confirmed_duration':True},{'source':'resume:one:0','text':role}]
+ gate={'kind':'level','status':'supported','posting_quote':'Two years using Python.','candidate_sources':['answer:duration:0','resume:one:0']}
+ assert tool_tenure_gap(gate,evidence)
+
+
+def test_employer_specific_absence_is_unknown_but_actual_negative_is_preserved():
+ from app.experience_policy import unproven_employer_conflict
+ gate={'kind':'essential','status':'conflict','posting_quote':"One year on this company's in-house transport.",'candidate_sources':['answer:one:0']}
+ assert unproven_employer_conflict(gate,[{'source':'answer:one:0','text':'I worked only at Example Works.'}])
+ assert not unproven_employer_conflict(gate,[{'source':'answer:one:0','text':'Have you used this proprietary transport?\nAnswer: No'}])
+ gate['posting_quote']='Active Secret clearance required.'
+ assert not unproven_employer_conflict(gate,[])
