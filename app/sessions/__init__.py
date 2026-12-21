@@ -38,13 +38,17 @@ def import_capacity(c, batch):
     waiting = c.execute("""SELECT count(*) FROM batch_item i JOIN run r ON i.job_id=r.job_id
         WHERE i.batch_id=? AND i.approved=0 AND r.kind='evaluate'
         AND r.state IN ('staged','queued','running')""", (batch['id'],)).fetchone()[0]
-    if not waiting:
-        return True
     floor = c.execute("SELECT json_extract(value,'$.min_score') FROM setting WHERE key='preferences'").fetchone()[0]
     graded, good = c.execute("""SELECT count(*),count(*) FILTER (WHERE j.status IN ('review','matched')
         AND json_extract(j.fit,'$.score')>=?) FROM batch_item i JOIN job j ON i.job_id=j.id
         WHERE i.batch_id=? AND i.approved=0 AND json_extract(j.fit,'$.score') IS NOT NULL""",
         (floor if floor is not None else 75, batch['id'])).fetchone()
+    if good >= SIZE:
+        from .engine import _ranked
+        profile = c.execute("SELECT value FROM setting WHERE key='profile'").fetchone()
+        good = len(_ranked(c, now(), floor if floor is not None else 75, json.loads(profile[0]) if profile else {}))
+        if good >= SIZE:
+            return False
     # Smoothed 40% initial yield. This limits read-ahead only, never the number graded.
     demand = math.ceil(max(0, SIZE-good) * (graded+5)/(good+2))
     return waiting < min(SIZE*4, max(1, demand))

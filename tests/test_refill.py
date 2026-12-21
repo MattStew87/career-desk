@@ -62,3 +62,45 @@ def test_stop_before_more_imports_after_target(store):
     assert dashboard(store)['state']=='review'
     assert not store.claim(('import',))
     assert dashboard(store)['deferred_alerts']==1
+
+
+def test_target_already_met_stops_new_import_claims_during_scan(store):
+    setup(store)
+    store.enqueue("import", payload={"url": "https://example.test/queued"})
+    sessions.action(store, "start", {"id": None})
+    scan = store.claim(("scan",))
+    assert scan
+    for index in range(40):
+        candidate(store, index)
+    tick(store)
+    assert dashboard(store)["state"] == "searching"
+    assert store.claim(("import",)) is None
+
+
+def test_last_active_import_does_not_block_grading_already_staged_jobs(store):
+    setup(store)
+    store.enqueue("import", payload={"url": "https://example.test/queued"})
+    start(store)
+    active = store.claim(("import",))
+    assert active
+    jid = stage(store, 1)
+    tick(store)
+    assert dashboard(store)["state"] == "searching"
+    run = store.claim(("evaluate",))
+    assert run and run["job_id"] == jid
+
+
+def test_pause_blocks_concurrent_refill_and_preserves_ready_work(store):
+    setup(store)
+    due = store.enqueue("import", payload={"url": "https://example.test/queued"})
+    start(store)
+    jid = stage(store, 1)
+    tick(store)
+    sessions.action(store, "pause", {"id": dashboard(store)["id"]})
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(tick, [store, store]))
+    assert store.get("preferences")["paused"]
+    assert not store.claim(("evaluate", "import", "scan", "apply"))
+    assert not store.enqueue("apply", jid)
+    assert store.one("SELECT state FROM run WHERE id=?", (due,))["state"] == "queued"
+    assert store.one("SELECT state FROM run WHERE job_id=? AND kind='evaluate'", (jid,))["state"] == "queued"

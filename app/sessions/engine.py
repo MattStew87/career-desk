@@ -56,8 +56,9 @@ def freeze(store,batch,*,limited=False):
         due=c.execute("""SELECT 1 FROM run WHERE kind='import' AND state='queued'
             AND created_at<=? AND available_at<=? LIMIT 1""",(batch['started'],batch['started'])).fetchone()
         running=c.execute("SELECT 1 FROM run WHERE state='running' AND kind IN ('scan','import') LIMIT 1").fetchone()
-        if not due and running and not c.execute("SELECT 1 FROM run WHERE state='running' AND kind='scan'").fetchone():
-            return  # Include the last in-flight alert in the final ranking.
+        if running and c.execute("""SELECT 1 FROM run WHERE state='running' AND kind='import'
+                                   AND created_at>? LIMIT 1""", (batch['started'],)).fetchone():
+            return  # Drain work that does not belong to this search before releasing grades.
         vacancies=SIZE-len(eligible)-active
         if not limited and vacancies>0:
             released=c.execute(f"""UPDATE run SET state='queued',updated_at=? WHERE id IN (
