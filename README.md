@@ -15,6 +15,7 @@ The optional research browser is started with `tools/research_browser.py serve` 
 - **Next 40** unlocks after processing stops and every pick reaches Networking Hold, Unconfirmed, Applied, Rejected or Skipped. Today keeps the whole shortlist across retries and midnight. Pause stops new work and blocks new submission reservations. An application already sent may still receive a receipt.
 - In Agent Issues, open **Form answers** to copy a recorded answer or paste a question for a draft. Save what you actually used to the application.
 - After submitting on the employer site, choose **I submitted this myself**. Check **Unconfirmed** for the receipt or use **Record outcome** with an explicit employer response.
+- **Interviews** has its own navigation item. Use **Needs scheduling**, **Scheduled** and **Awaiting outcome** to track invitations. Update the stage in the role details after booking or finishing an interview. Stages do not infer dates or confirm an application receipt. Applied retains submitted roles, assessments and offers.
 - Open an application’s **Messages** tab for its linked email. People → Job contacts contains referral conversations and copy-only drafts. Settings and Sign out are at the bottom of the sidebar.
 - Posting checks retain exact source URLs, skip confirmed closed roles and retry uncertain results with backoff. An unavailable generic page alone is not proof of closure.
 - Company-board discovery validates linked ATS feeds, deduplicates sources and preserves disabled entries. Board discovery and contact email research respect pauses and application-only batches.
@@ -31,7 +32,11 @@ The optional research browser is started with `tools/research_browser.py serve` 
 
 ## Checks
 
-Run `.venv/bin/python -m pytest`, `npm run build`, `npm run test:ui` and `node tests/daily-browser.mjs`. The daily browser test runs isolated workers with synthetic jobs and simulated external services. Other UI checks use temporary stores and a separate local server. Never point tests at production data.
+Start with the [feature map](tests/features/README.md). Run backend checks through
+`.venv/bin/python -m tools.isolated pytest tests` and browser checks through
+`.venv/bin/python -m tools.isolated ui`. The launcher builds the frontend and
+uses temporary stores, synthetic records and restricted networking. Use
+`npm run build` for the production bundle. Never point tests at production data.
 
 ### Generated public-board readers
 
@@ -43,8 +48,9 @@ and browser reads use the existing restricted reader. This supports link-based
 boards with readable job details, not arbitrary site APIs or authenticated portals.
 
 Promotion requires two distinct complete job pages, matching employers, published
-locations, a repeat listing check, and cross-host isolation. A failed generated
-source can be regenerated under the same checks. Old versions and test evidence
+locations, a repeat listing check, and cross-host isolation. Temporary failures
+can retry under the same checks. Definitive unsupported results stop further
+automatic attempts. Old versions and test evidence
 remain in the private `data/evidence/generated-readers/` directory.
 
 Generation has a 65-second deadline. A completed check that finds no usable board
@@ -54,6 +60,18 @@ board discovery stops after the first definitive missing or unsupported result.
 The worker retains company check history privately. Sources shows registered
 boards and separate automatic reader test results.
 Pauses, application-only batches, and disabled sources remain authoritative.
+
+### Grading and improvement limits
+
+The ordinary grader remains the live path. The optional batch-grading helper is
+disabled and has no worker integration. Synthetic experiments averaged below
+the token target for completed decisions, but failed the accuracy gate. Interrupted-request
+usage is incomplete, so the complete token target remains unverified.
+
+The failure-report command groups historical issues and creates sanitized repair
+templates. Reproducing, fixing and deploying those repairs still requires a
+development session. Autonomous production rewriting and deployment are unfinished.
+See the [experiment record](docs/adr/2026-12-20-sprint.md) for results and limits.
 
 ### Dashboard reads
 

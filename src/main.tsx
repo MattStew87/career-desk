@@ -36,7 +36,6 @@ const pretty=(s:string)=>s?.replaceAll('_',' ').replace(/^./,x=>x.toUpperCase())
 const date=(t:number|null)=>t?new Date(t*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'—';
 const time=(t:number|null)=>t?new Date(t*1000).toLocaleString(): 'Not yet';
 const manualStatuses:Row={saved:'Unscored',applied:'Submitted',interview:'Interview',assessment:'Assessment',offer:'Offer',rejected:'Rejected',withdrawn:'Withdrawn',skipped:'Skipped'};
-function Badge({status}:{status:string}){return <span className={'badge '+status}>{pretty(status)}</span>}
 function Empty({icon:Icon=Inbox,title,children}:{icon?:any,title:string,children?:ReactNode}){return <div className="empty"><Icon size={32}/><h3>{title}</h3><p>{children}</p></div>}
 function Field({label,hint,children}:{label:string,hint?:string,children:ReactNode}){const id=React.useId();return <div className="field"><label htmlFor={id}>{label}</label>{React.isValidElement(children)?React.cloneElement(children as React.ReactElement<any>,{id,'aria-describedby':hint?id+'-hint':undefined}):children}{hint&&<small id={id+'-hint'}>{hint}</small>}</div>}
 function Toggle({checked,onChange,children,hint}:{checked:boolean,onChange:(v:boolean)=>void,children:ReactNode,hint?:string}){return <label className="toggle-row"><span><strong>{children}</strong>{hint&&<small>{hint}</small>}</span><input type="checkbox" role="switch" checked={!!checked} onChange={e=>onChange(e.target.checked)}/></label>}

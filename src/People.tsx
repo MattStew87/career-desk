@@ -1,5 +1,5 @@
 import {GraduationCap, UsersRound, UserRoundCheck, ExternalLink} from 'lucide-react';
-import React,{useEffect,useState} from 'react';
+import {useState} from 'react';
 type Props={state:any;api:any;act:any;openJob?:any};
 export function ResearchAccess({state,api,act,always=false}:Props&{always?:boolean}){
  const [busy,setBusy]=useState(false);const data=state.networking||{};const connections=data.connections||[];

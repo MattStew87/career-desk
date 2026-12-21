@@ -1,12 +1,11 @@
 """Authenticated dashboard routes; website account actions are never exposed."""
-import asyncio,json,hmac
+import asyncio,json
 from urllib.parse import urlsplit
-from fastapi import Request,WebSocket,HTTPException
+from fastapi import WebSocket,HTTPException
 from fastapi.responses import Response
 import httpx
-from . import networking as n,knowledge,outreach
-from .store import now,dump
-from .providers import object_schema,STR
+from . import networking as n,outreach
+from .store import now
 
 def install(app,store,worker,ai,session):
     from .proactive import api as proactive, conversations

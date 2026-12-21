@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from .discovery import seed_sources
 from .profile import Preferences, Profile
 

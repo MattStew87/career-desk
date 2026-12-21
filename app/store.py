@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 from contextvars import ContextVar
-import hashlib
 import json
 import os
 import secrets

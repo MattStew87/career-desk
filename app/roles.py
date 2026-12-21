@@ -48,7 +48,6 @@ ROLE_GUIDANCE = (
 )
 
 AI_TITLE = re.compile(r'\b(?:ai|artificial intelligence|agentic|llm|generative ai)\b', re.I)
-CRYPTO_DOMAIN = re.compile(r'\b(?:crypto(?:currency|currencies)?|blockchain|on[- ]?chain|web3|defi|solana|ethereum|bitcoin)\b', re.I)
 
 
 ML_TITLE = re.compile(
@@ -119,11 +118,6 @@ def title_candidate(title, *, adjacent=True):
     ) or (re.search(r'\b(?:AI|data|automation|integration)\b',title,re.I) and re.search(r'\b(?:architect|consultant)\b', title, re.I))
         or (adjacent and _ADJACENT.search(title) and re.search(
             r'\b(?:analyst|associate|specialist|consultant|architect|programmer|new grad(?:uate)?)\b',title,re.I)))
-
-
-def crypto_related(job):
-    # Employer/job evidence only: candidate history must not boost every posting.
-    return any(CRYPTO_DOMAIN.search(job.get(field) or '') for field in ('title', 'company', 'description'))
 
 
 DATA_TITLE = re.compile(

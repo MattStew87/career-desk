@@ -1,7 +1,7 @@
 """Restricted research browser: no general click, fill, upload, or script API."""
 from __future__ import annotations
 import asyncio,re
-from urllib.parse import urlsplit,quote,unquote
+from urllib.parse import urlsplit,unquote
 from pathlib import Path
 import httpx
 from .net import public_url, free_contact_source

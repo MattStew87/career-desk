@@ -2,7 +2,6 @@
 import asyncio
 import httpx
 import re
-from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from .net import fetch, public_url
 

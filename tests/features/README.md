@@ -25,7 +25,7 @@
 | Applications → employer portals and history | [Dashboard](../../src/README.md) | [History](history.md) |
 | Settings → profile, résumés, permissions, connections, discovery, usage and backups | [Settings](../../src/main.tsx) | [Settings and evidence](history.md) |
 
-Run `npm run verify:ui` for all eight desktop and phone browser suites and
+Run `npm run verify:ui` for all registered desktop and phone browser suites and
 `.venv/bin/python -m pytest -q tests` for the backend. Use temporary data only.
 The runner builds once, checks fixture health and verifies that each suite
 left new captures in `.test-output`. Inspect both widths for affected paths.

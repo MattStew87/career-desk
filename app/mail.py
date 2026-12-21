@@ -16,7 +16,7 @@ import httpx
 
 from . import alert_import
 from .net import plain
-from .providers import BOOL, STR, STRINGS, object_schema
+from .providers import STR, STRINGS, object_schema
 from .store import dump, now, uid
 
 GMAIL='https://gmail.googleapis.com/gmail/v1/users/me'

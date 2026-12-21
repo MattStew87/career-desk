@@ -2,7 +2,6 @@
 import asyncio
 import json
 import re
-from urllib.parse import urlsplit
 import httpx
 from .net import fetch, plain
 from .store import now

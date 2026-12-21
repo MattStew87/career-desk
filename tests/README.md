@@ -4,7 +4,7 @@ Start with the [feature map](features/README.md). Run `npm run build` before
 `node tests/daily-browser.mjs`. This scenario exercises live local worker loops
 against a temporary store with synthetic forms, matching and board responses.
 
-Run `npm run verify:ui` for an isolated build and all seven UI suites.
+Run `npm run verify:ui` for an isolated build and all registered browser suites.
 Run commands from the repository root. Python fixtures create temporary stores.
 The other browser scripts launch loopback servers without a live worker and put screenshots
 in the ignored test output directory.

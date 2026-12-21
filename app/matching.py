@@ -6,7 +6,7 @@ import re
 import hashlib
 
 from .profile import Profile, Preferences
-from .providers import BOOL, STR, STRINGS, object_schema
+from .providers import STR, STRINGS, object_schema
 from .store import dump, now
 from .roles import PRIORITIES, family, title_candidate, evaluation_priority
 from . import compensation, knowledge, models

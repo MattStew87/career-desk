@@ -7,7 +7,6 @@ import argparse
 import asyncio
 import contextlib
 import hmac
-import json
 import os
 from pathlib import Path
 import secrets

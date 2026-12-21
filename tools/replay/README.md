@@ -18,7 +18,7 @@ environment, creates a new network namespace and verifies loopback isolation.
 Each run has private temporary storage and its own writable evidence directory.
 The mock form server and browser restrict destinations and requests independently.
 Never run the inner transport directly, attach real profiles or use employer
-submissions as a check. The UI command builds and exercises all eight suites.
+submissions as a check. The UI command builds and exercises all registered browser suites.
 
 ## Interpret the results
 

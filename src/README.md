@@ -22,6 +22,12 @@ and [People.tsx](People.tsx) handle networking. Settings uses [ResumePairSetting
 [ModelRoutes.tsx](ModelRoutes.tsx) and [UsageCharts.tsx](UsageCharts.tsx).
 Shared styles live in style.css and theme.css.
 
+Interviews has separate navigation and three manual stages, Needs scheduling,
+Scheduled and Awaiting outcome. The detail selector saves
+`requirements.interview.stage` through `PUT /api/jobs/{id}/interview`.
+Application edits preserve that metadata. Booking times and receipts remain
+separate. Applied still includes assessments and offers.
+
 Build with `npm run build`. Run `npm run test:browser` for desktop and mobile
 coverage using temporary records. Never put real application records in fixtures.
 
@@ -80,8 +86,3 @@ notes. The overview totals count people. Outreach results explains the overlap
 between replies and calls.
 Test with `node tests/proactive-browser.mjs` and `node tests/networking-browser.mjs`
 against an isolated frontend build. Both suites use disposable fixture records.
-
-Interviews is a separate navigation item under the application workspace. Its
-three manual stages are stored in requirements.interview.stage through
-PUT /api/jobs/{id}/interview. The ordinary application edit form preserves this
-metadata. No booking time is inferred and no scheduling action is performed.

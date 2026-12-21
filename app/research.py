@@ -5,8 +5,8 @@ from itertools import zip_longest
 import httpx
 from urllib.parse import quote,urlsplit,parse_qs
 from . import networking as n
-from .store import now,uid,dump
-from .research_access import ResearchClient,ResearchUnavailable,board_host,connection_state
+from .store import now,uid
+from .research_access import ResearchClient,ResearchUnavailable,connection_state
 from .providers import object_schema,STR
 
 CONTACT_SCHEMA=object_schema({'contacts':{'type':'array','items':object_schema({**{k:STR for k in ('name','role','company','url','reason','angle','quote')},'hiring_manager_evidence':STR,'school_evidence':STR,'priority':{'type':'integer','minimum':1,'maximum':5}})}})

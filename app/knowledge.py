@@ -161,21 +161,9 @@ def privacy_permission(store):
     return AnswerBank(store).permission(PRIVACY_PERMISSION)
 
 
-def optional_contact_permission(store):
-    return AnswerBank(store).permission(OPTIONAL_CONTACT)
-
-
 def optional_contact_question(text):
     # Ordinary application-data privacy consent is separate from subscriptions.
     return bool(re.search(r'whatsapp|\bsms\b|text messages?|newsletter|marketing|job alerts?|talent (?:community|network)|subscribe',text,re.I) and re.search(r'opt.?in|consent|receive|subscribe|join|sign.?up|would you like',text,re.I))
-
-
-def source_default(store):
-    return AnswerBank(store).permission(SOURCE_DEFAULT)
-
-
-def subjective_permission(store):
-    return AnswerBank(store).permission(SUBJECTIVE_PERMISSION)
 
 
 def is_source_question(text,company=''):

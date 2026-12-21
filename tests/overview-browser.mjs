@@ -179,7 +179,7 @@ async function checkReferrals(page){
  await applications.click();
  await expect(page.locator('.status-stage-label')).toHaveText(['Pipeline','Blocked','Outcomes']);
  const applicationGroups=await page.locator('.status-summary button[data-status]').evaluateAll(nodes=>nodes.map(n=>({status:n.dataset.status,background:getComputedStyle(n).backgroundColor})));
- expect(applicationGroups.map(g=>g.status)).toEqual(['unscored','review','networking_hold','saic_review','needs_input','applied','rejected','skipped']);
+ expect(applicationGroups.map(g=>g.status)).toEqual(['unscored','review','networking_hold','saic_review','needs_input','applied','rejected','skipped','interviews']);
  expect(new Set(applicationGroups.map(g=>g.background)).size).toBeGreaterThanOrEqual(3);
  await checkSaicReview(page);
  await page.getByRole('link',{name:'Today',exact:true}).click();

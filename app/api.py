@@ -3,16 +3,13 @@ from __future__ import annotations
 import asyncio
 import csv
 import hashlib
-import hmac
 import io
 import json
 import os
 import secrets
-import sqlite3
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile

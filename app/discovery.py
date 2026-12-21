@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
 from pathlib import Path
-from urllib.parse import urlsplit, urljoin, parse_qs
+from urllib.parse import urlsplit, urljoin
 from xml.etree import ElementTree as ET
 
 from bs4 import BeautifulSoup
