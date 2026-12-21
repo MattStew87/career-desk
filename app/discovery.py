@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 from bs4 import BeautifulSoup
 
 from .net import canonical_url, fetch, plain
+from .posting_page import employer_page, primary_posting, requisition
 from .store import now, uid
 from .matching import hard_exclusion, evaluation_priority
 from .roles import title_candidate
@@ -196,25 +197,25 @@ async def import_url(url: str):
     else:
         response=await fetch(url,accept='text/html')
     from . import regional_boards
-    if regional_boards.is_builtin(url):
-        return await regional_boards.builtin_posting(url,response.text)
-    return await asyncio.to_thread(parse_job_page,url,response.text)
+    final=canonical_url(str(response.url))
+    if regional_boards.is_builtin(url) and not regional_boards.is_builtin(final):
+        raise ValueError('Built In redirected away from the requested listing')
+    if regional_boards.is_builtin(final):
+        job=await regional_boards.builtin_posting(final,response.text)
+    else:
+        job=await asyncio.to_thread(parse_job_page,final,response.text)
+    job['discovery_url']=url
+    return job
 
 
-def parse_job_page(url,html):
+def parse_job_page(url,html,*,visible_company=''):
     soup=BeautifulSoup(html,'html.parser')
-    candidates=[]
-    for script in soup.select('script[type="application/ld+json"]'):
-        try: data=json.loads(script.string or script.text)
-        except ValueError: continue
-        stack=data if isinstance(data,list) else [data]
-        while stack:
-            node=stack.pop()
-            if not isinstance(node,dict): continue
-            stack.extend(node.get('@graph',[]))
-            if node.get('@type')=='JobPosting' or 'JobPosting' in (node.get('@type') or []): candidates.append(node)
-    if candidates:
-        node=candidates[0]
+    node=primary_posting(soup,url,visible_company)
+    key=job_key(url)
+    job={'url':url,'discovery_url':url,'apply_url':url,'external_key':key,'source':'link'}
+    if key.startswith(('linkedin:', 'indeed:', 'handshake:')):
+        job['platform'],job['posting_id']=key.split(':',1)
+    if node:
         org=node.get('hiringOrganization') or {}
         loc=node.get('jobLocation') or []
         locations=[]
@@ -233,12 +234,22 @@ def parse_job_page(url,html):
             if isinstance(region,dict) and region.get('name'):locations.append('Applicants: '+str(region['name']))
         location=' · '.join(dict.fromkeys(locations))
         if node.get('jobLocationType')=='TELECOMMUTE': location='Remote'+(' · '+location if location else '')
-        return {'title':plain(node.get('title','')),'company':org.get('name',''),'description':plain(node.get('description','')),'url':url,'apply_url':url,'external_key':job_key(url),'source':'link','location':location,'posted_at':node.get('datePosted'),**salary_from_json(node.get('baseSalary'))}
+        job.update(title=plain(node.get('title','')),company=org.get('name',''),description=plain(node.get('description','')),
+                   location=location,posted_at=node.get('datePosted'),**salary_from_json(node.get('baseSalary')))
+        if employer_page(url) and job['company'] and (number:=requisition(node)):
+            job['requisition']=number
+        sources={'title':'title','company':'hiringOrganization','description':'description','location':'jobLocation',
+                 'posted_at':'datePosted','requisition':'identifier','salary_min':'baseSalary','salary_max':'baseSalary'}
+        job['provenance']={k:'jsonld.'+field for k,field in sources.items() if job.get(k)}
+        return job
     title=soup.find('h1') or soup.find('title')
     main=soup.find('main') or soup.body or soup
     description=plain(str(main))[:45000]
     if len(description)<100: raise ValueError('This page needs a browser or sign-in. Paste the job description instead.')
-    return {'title':plain(str(title))[:200] if title else 'Imported role','company':'','url':url,'apply_url':url,'description':description,'external_key':job_key(url),'source':'link'}
+    job.update(title=plain(str(title))[:200] if title else 'Imported role',company='',description=description,
+               provenance={'description':'html.text'})
+    if title:job['provenance']['title']='html.'+title.name
+    return job
 
 
 def _published(value):

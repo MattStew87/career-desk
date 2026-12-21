@@ -47,7 +47,7 @@ def browser_posting(page,*,message=None,source=None):
         description=data.get('description') or page.get('text','')
     html=''.join('<script type="application/ld+json">'+raw+'</script>' for raw in data.get('json_ld',[]))
     html+='<h1>'+escape(title)+'</h1><main>'+escape(description)+'</main>'
-    try:job=discovery.parse_job_page(url,html)
+    try:job=discovery.parse_job_page(url,html,visible_company=company)
     except ValueError:
         raise ResearchUnavailable('The job page did not expose a full description') from None
     job['company']=job['company'] or company

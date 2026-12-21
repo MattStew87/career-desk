@@ -91,17 +91,6 @@ def parse(url,html):
         if apply:
             target=canonical_url(urljoin(url,apply['href']))
             if urlsplit(target).hostname==urlsplit(url).hostname:result['apply_url']=target
-        # parse_job_page currently selects the first office; retain every advertised location.
-        import json
-        for script in soup.select('script[type="application/ld+json"]'):
-            try:data=json.loads(script.get_text())
-            except ValueError:continue
-            for node in data.get('@graph',[]) if isinstance(data,dict) else []:
-                if node.get('@type')!='JobPosting':continue
-                locations=node.get('jobLocation') or []
-                if isinstance(locations,dict):locations=[locations]
-                result['location']=' · '.join(', '.join(str(v) for k in ('addressLocality','addressRegion','addressCountry') if (v:=(loc.get('address') or {}).get(k))) for loc in locations)
-                if node.get('jobLocationType')=='TELECOMMUTE':result['location']='Remote · '+result['location']
     if len(result.get('description',''))<100:raise ValueError('Incomplete job description')
     return result
 
