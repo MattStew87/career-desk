@@ -76,9 +76,12 @@ def linkedin_fields(msg, source, title, company):
             lines = []
         elif line:
             lines.append(line)
-    if len(cards) != 1:
-        return {}
-    lines = cards[0]
+    # Plain and HTML alternatives may render the very same link twice.
+    fields = [_card_fields(lines, title, company) for lines in cards]
+    return fields[0] if fields and all(item == fields[0] for item in fields) else {}
+
+
+def _card_fields(lines, title, company):
     hits = [index for index, value in enumerate(lines) if value.casefold() == title.casefold()]
     if len(hits) != 1 or len(lines) < hits[0] + 3:
         return {}

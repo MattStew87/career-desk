@@ -111,6 +111,8 @@ def test_email_rendering_preserves_the_exact_click_target():
     encoded = base64.urlsafe_b64encode(markup.encode()).decode()
     body = mail.body_text({'mimeType': 'text/html', 'body': {'data': encoded}})
     assert parse(body, company=ORG)['location'] == 'Boston, MA'
+    assert parse(card() + body, company=ORG)['location'] == 'Boston, MA'
+    assert not parse(card('Austin, TX') + body, company=ORG).get('location')
 
 
 @pytest.mark.asyncio
