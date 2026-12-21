@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 from bs4 import BeautifulSoup
 
 from .net import canonical_url, fetch, plain
-from .posting_page import employer_page, primary_posting, requisition
+from .posting_page import application_url, employer_page, primary_posting, requisition
 from .store import now, uid
 from .matching import hard_exclusion, evaluation_priority
 from .roles import title_candidate
@@ -212,7 +212,7 @@ def parse_job_page(url,html,*,visible_company=''):
     soup=BeautifulSoup(html,'html.parser')
     node=primary_posting(soup,url,visible_company)
     key=job_key(url)
-    job={'url':url,'discovery_url':url,'apply_url':url,'external_key':key,'source':'link'}
+    job={'url':url,'discovery_url':url,'apply_url':'','external_key':key,'source':'link'}
     if key.startswith(('linkedin:', 'indeed:', 'handshake:')):
         job['platform'],job['posting_id']=key.split(':',1)
     if node:
@@ -241,14 +241,17 @@ def parse_job_page(url,html,*,visible_company=''):
         sources={'title':'title','company':'hiringOrganization','description':'description','location':'jobLocation',
                  'posted_at':'datePosted','requisition':'identifier','salary_min':'baseSalary','salary_max':'baseSalary'}
         job['provenance']={k:'jsonld.'+field for k,field in sources.items() if job.get(k)}
-        return job
-    title=soup.find('h1') or soup.find('title')
-    main=soup.find('main') or soup.body or soup
-    description=plain(str(main))[:45000]
-    if len(description)<100: raise ValueError('This page needs a browser or sign-in. Paste the job description instead.')
-    job.update(title=plain(str(title))[:200] if title else 'Imported role',company='',description=description,
-               provenance={'description':'html.text'})
-    if title:job['provenance']['title']='html.'+title.name
+    else:
+        title=soup.find('h1') or soup.find('title')
+        main=soup.find('main') or soup.body or soup
+        description=plain(str(main))[:45000]
+        if len(description)<100: raise ValueError('This page needs a browser or sign-in. Paste the job description instead.')
+        job.update(title=plain(str(title))[:200] if title else 'Imported role',company='',description=description,
+                   provenance={'description':'html.text'})
+        if title:job['provenance']['title']='html.'+title.name
+    if employer_page(url):
+        job['apply_url']=application_url(soup,url,job.get('requisition',''))
+        if job['apply_url']:job['provenance']['apply_url']='html.apply_link'
     return job
 
 

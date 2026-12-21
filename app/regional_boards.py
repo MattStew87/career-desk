@@ -88,6 +88,7 @@ def parse(url,html):
         if not result.get('company'):raise ValueError('Built In did not provide a structured posting')
         # Some public listings omit an application route. Preserve the posting for
         # employer-board research; never invent a destination or mark it applied.
+        result['apply_url']=url  # Built In marker, resolved separately by builtin_destination.
         if apply:
             target=canonical_url(urljoin(url,apply['href']))
             if urlsplit(target).hostname==urlsplit(url).hostname:result['apply_url']=target

@@ -1,7 +1,7 @@
 """Resolve an employer detail page using only evidence from that page."""
 import json
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from . import company_boards, wellfound
 from .job_links import board_job_key
@@ -47,6 +47,7 @@ _REQ = re.compile(r'\breq(?:uisition)?\b(?:\s+(?:id|number|no\.?))?(?:\s*[:#])?\
 
 def _excluded(tag):
     return (tag.name in ('aside', 'nav', 'footer', 'template', 'noscript') or tag.has_attr('hidden')
+            or tag.has_attr('inert') or tag.has_attr('disabled') or tag.get('aria-disabled') == 'true'
             or tag.get('aria-hidden') == 'true'
             or re.search(r'(?:display\s*:\s*none|visibility\s*:\s*hidden)', tag.get('style', ''), re.I))
 
@@ -89,3 +90,34 @@ def primary_posting(soup, url, visible_company=''):
     if title:
         choices = [node for node in choices if ' '.join(str(node.get('title')).split()).casefold() == title]
     return choices[0] if len(choices) == 1 else None
+
+
+def application_url(soup, url, number):
+    """Only accept a published control for this exact HTTPS posting or its form."""
+    page = urlsplit(canonical_url(url))
+    if page.scheme != 'https' or page.port not in (None, 443) or page.path == '/':
+        return ''
+    base = soup.find('base', href=True)
+    try:
+        origin = urljoin(url, base['href']) if base else url
+    except ValueError:
+        return ''
+    main = soup.find('main') or soup.body or soup
+    routes = set()
+    for anchor in main.find_all('a', href=True):
+        href = anchor['href'].strip()
+        if not href or href.startswith(('#', '?')) or anchor.has_attr('download'):
+            continue
+        label = _visible_text(anchor)
+        specific = number and label == 'apply to ' + number.casefold()
+        if not specific and label not in ('apply', 'apply now', 'apply for this job'):
+            continue
+        try:
+            target = urlsplit(canonical_url(urljoin(origin, href)))
+        except ValueError:
+            continue
+        if target._replace(path=page.path) != page:
+            continue
+        if target.path in (page.path + '/apply', page.path + '/application') or (specific and target == page):
+            routes.add(target.geturl())
+    return routes.pop() if len(routes) == 1 else ''

@@ -154,3 +154,142 @@ async def test_redirect_keeps_original_discovery_url_and_final_identity(monkeypa
     assert job['discovery_url'] == alias
     assert job['provenance']['requisition'] == 'jsonld.identifier'
     assert job['provenance']['posted_at'] == 'jsonld.datePosted'
+
+
+@pytest.mark.parametrize(('href', 'label', 'expected'), [
+    ('/positions/741/apply', 'Apply', URL + '/apply'),
+    (URL + '/application?utm_medium=posting', 'Apply now', URL + '/application'),
+    (URL, 'Apply to DATA-741', URL),
+])
+def test_only_explicit_apply_links_for_this_posting_are_routes(href, label, expected):
+    content = (
+        '<a href="https://elsewhere.example.org/positions/741/apply">Apply to DATA-741</a>'
+        '<a href="/positions/7410/apply">Apply to DATA-7410</a>'
+        f'<a href="{href}">{label}</a>'
+    )
+    job = discovery.parse_job_page(URL, detail(POSTING, content))
+    assert job['apply_url'] == expected
+    assert job['url'] == URL
+
+
+@pytest.mark.parametrize('content', [
+    '',
+    '<a href="/careers">Apply</a>',
+    '<a href="#">Apply to DATA-741</a>',
+    '<a href="/positions/741">Apply</a>',
+    '<a href="/positions/741/apply">Apply to DATA-7410</a>',
+    '<a href="/positions/7410/apply">Apply to DATA-741</a>',
+    '<a href="/positions/741/apply">How to apply</a>',
+    '<a href="/positions/741/apply?job=7410">Apply</a>',
+    '<a href="/positions/741/apply?next=https://click.example.com">Apply</a>',
+    '<a href="//click.example.com/positions/741/apply">Apply to DATA-741</a>',
+    '<a href="https://careers.example.org:8443/positions/741/apply">Apply</a>',
+    '<a href="https://other@careers.example.org/positions/741/apply">Apply</a>',
+    '<a href="javascript:alert(1)">Apply</a>',
+    '<a href="https://[invalid">Apply</a>',
+    '<aside><a href="/positions/741/apply">Apply</a></aside>',
+    '<a href="/positions/741/apply" aria-hidden="true">Apply</a>',
+    '<a href="/positions/741/apply" style="display:none">Apply</a>',
+    '<a href="/positions/741/apply">Apply</a><a href="/positions/741/application">Apply</a>',
+])
+def test_unsupported_or_ambiguous_controls_leave_the_route_unknown(content):
+    job = discovery.parse_job_page(URL, detail(POSTING, content))
+    assert job['apply_url'] == ''
+    assert job['url'] == URL
+
+
+def test_unstructured_employer_page_does_not_imply_a_verified_apply_url():
+    job = discovery.parse_job_page(URL, f'<h1>Data Engineer</h1><main>{DESCRIPTION}</main>')
+    assert job['apply_url'] == ''
+    assert job['url'] == URL
+
+
+@pytest.mark.parametrize(('url', 'button', 'method'), [
+    ('https://www.linkedin.com/jobs/view/741', 'Easy Apply', 'quick_apply'),
+    ('https://www.indeed.com/viewjob?jk=1234567890abcdef', 'Apply', 'unknown'),
+    ('https://app.joinhandshake.com/stu/jobs/741', 'Apply', 'unknown'),
+    ('https://wellfound.com/jobs/741-data-engineer', 'Apply', 'employer_site'),
+])
+def test_explicit_native_controls_preserve_board_entry_without_expanding_access(url, button, method):
+    data = {'title': 'Data Engineer', 'company': 'Workshop', 'description': DESCRIPTION, 'buttons': [button]}
+    job, observed = browser_posting({'url': url, 'job_data': data})
+    assert job['apply_url'] == url
+    assert observed == method
+
+
+@pytest.mark.parametrize(('url', 'buttons'), [
+    (URL, ['Apply']),
+    ('https://wellfound.com/company/workshop', ['Apply']),
+    ('https://www.linkedin.com/jobs/view/741', ['How to apply']),
+    ('https://www.linkedin.com/jobs/view/741', []),
+])
+def test_browser_without_a_verified_posting_control_preserves_only_the_entry_url(url, buttons):
+    data = {'title': 'Data Engineer', 'company': 'Workshop', 'description': DESCRIPTION, 'buttons': buttons}
+    job, _ = browser_posting({'url': url, 'job_data': data})
+    assert job['apply_url'] == ''
+    assert job['url'] == url
+
+
+@pytest.mark.parametrize('control', [
+    '<base href="https://tracking.example.org"><a href="/positions/741/apply">Apply</a>',
+    '<a href="/positions/741/apply" aria-disabled="true">Apply</a>',
+    '<a href="/positions/741/apply" download>Apply</a>',
+    '<a href="/positions/741/apply"><span hidden>Apply</span></a>',
+])
+def test_disabled_hidden_or_rebased_control_is_not_an_application_destination(control):
+    assert not discovery.parse_job_page(URL, detail(POSTING, control))['apply_url']
+
+
+def test_board_help_control_does_not_prove_a_native_route():
+    data = {'title': 'Data Engineer', 'company': 'Workshop', 'description': DESCRIPTION,
+            'buttons': ['How does Easy Apply work?']}
+    job, method = browser_posting({'url': 'https://www.linkedin.com/jobs/view/741', 'job_data': data})
+    assert not job['apply_url']
+    assert method == 'unknown'
+
+
+def test_published_same_posting_route_without_metadata():
+    html = f'<main><h1>Data Engineer</h1>{DESCRIPTION}<a href="/positions/741/apply">Apply</a></main>'
+    assert discovery.parse_job_page(URL, html)['apply_url'] == URL + '/apply'
+
+
+def test_inert_control_is_not_a_route():
+    html = detail(POSTING, '<div inert><a href="/positions/741/apply">Apply</a></div>')
+    assert not discovery.parse_job_page(URL, html)['apply_url']
+
+
+def test_foreign_board_marker_does_not_prove_a_native_route():
+    data = {'title': 'Data Engineer', 'company': 'Workshop', 'description': DESCRIPTION, 'quick_apply': True}
+    job, method = browser_posting({'url': 'https://www.linkedin.com/jobs/view/741', 'job_data': data})
+    assert method == 'unknown'
+    assert not job['apply_url']
+
+
+@pytest.mark.asyncio
+async def test_read_only_browser_scopes_controls_to_current_posting(tmp_path, monkeypatch):
+    import os
+    from unittest.mock import AsyncMock
+    from playwright.async_api import async_playwright
+    from tools.isolated import require_isolation
+    from app import research_access
+
+    if not os.environ.get('CAREER_PARENT_NETWORK'):
+        pytest.skip('Use the isolated offline browser')
+    require_isolation()
+    monkeypatch.setattr(research_access, 'public_url', AsyncMock())
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path='/usr/bin/google-chrome')
+        try:
+            reader = research_access.GuardedBrowser(tmp_path, {})
+            reader.auth_blocked = {}
+            reader.context = await browser.new_context(service_workers='block')
+            document = f'''<article><h1>Data Engineer</h1><div id="job-details">{DESCRIPTION}</div>
+                <button>Apply</button><button disabled>Easy Apply</button>
+                <section inert><button>Quick Apply</button></section></article>
+                <aside><button data-indeed-apply-jobid="999">Apply on Indeed</button></aside>'''
+            await reader.context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=document))
+            page = await reader.read('https://www.linkedin.com/jobs/view/741')
+            assert page['job_data']['buttons'] == ['Apply']
+            assert not page['job_data'].get('quick_apply')
+        finally:
+            await browser.close()

@@ -8,7 +8,7 @@ from .job_links import posting_url,board_job_key,unrelated_ats_alias
 from .regional_boards import unresolved_builtin
 from .research_access import board_host,ResearchUnavailable
 from .store import dump, now
-from .wellfound import safe_postings
+from .wellfound import host as wellfound_host, safe_postings
 
 
 def _linkedin_details(page,data):
@@ -61,10 +61,17 @@ def browser_posting(page,*,message=None,source=None):
     missing=[name for name in ('title','company','description') if not job[name] or (name=='description' and len(job[name])<100)]
     if missing:
         raise ResearchUnavailable('The job page did not expose a reliable '+', '.join(missing))
-    buttons=' '.join(data.get('buttons',[]))
+    buttons={' '.join(label.split()).casefold() for label in data.get('buttons',[])}
     method='unknown' if board_host(url) or key.startswith('handshake:') else 'employer_site'
-    if board_host(url) and (data.get('quick_apply') or re.search(r'\b(?:easy apply|quick apply|apply on indeed)\b',buttons,re.I)):
+    if key.startswith('linkedin:') and 'easy apply' in buttons:
         method='quick_apply'
+    if key.startswith('indeed:') and (buttons & {'quick apply','apply on indeed'} or
+                                     data.get('indeed_job_id')==key.split(':',1)[1]):
+        method='quick_apply'
+    native=key or (wellfound_host(url) and re.fullmatch(r'/jobs/\d+(?:-[\w-]+)?',urlsplit(url).path))
+    if native and url.startswith('https://') and (method=='quick_apply' or buttons & {'apply','apply now'}):
+        job['apply_url']=url
+        job['provenance']['apply_url']='browser.apply_control'
     return job,method
 
 

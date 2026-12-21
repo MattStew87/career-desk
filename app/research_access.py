@@ -144,14 +144,20 @@ class GuardedBrowser:
                 links=await page.locator('a[href]').evaluate_all("els => els.map(e=>({url:e.href,label:(e.innerText||'').slice(0,200)})).filter(x=>x.url.startsWith('http')).slice(0,160)")
                 job_data=await page.evaluate('''() => {
                     const textOf=selector=>(document.querySelector(selector)?.innerText||'').trim();
+                    const title=document.querySelector('.job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, .top-card-layout__title') || document.querySelector('h1');
+                    const region=title?.closest('.job-details-jobs-unified-top-card, .jobs-unified-top-card, .top-card-layout, .jobsearch-JobComponent, [data-testid="jobsearch-JobComponent"], article, [data-job-id]');
+                    const active=e=>!e.closest('aside, nav, footer, [inert], [hidden], [aria-hidden="true"], [aria-disabled="true"], :disabled')
+                        && e.getClientRects().length && getComputedStyle(e).visibility==='visible';
+                    const controls=Array.from(region?.querySelectorAll('button, [data-indeed-apply-jobid]') || []).filter(active);
+                    const indeed=controls.find(e=>e.hasAttribute('data-indeed-apply-jobid'));
                     return {
-                        quick_apply:!!document.querySelector('[data-indeed-apply-jobid], .indeed-apply-button'),
-                        title:textOf('.job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, .top-card-layout__title') || textOf('h1'),
+                        indeed_job_id:indeed?.getAttribute('data-indeed-apply-jobid') || '',
+                        title:(title?.innerText || '').trim(),
                         company:textOf('[data-testid="inlineHeader-companyName"], [data-testid="company-name"], .job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link, .topcard__flavor a[href*="/company/"]'),
                         location:textOf('[data-testid="job-location"], .job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet'),
                         description:textOf('#jobDescriptionText, #job-details, .jobs-description-content__text, .jobs-box__html-content, .description__text .show-more-less-html__markup'),
                         json_ld:Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0,10).map(e=>e.textContent.slice(0,64000)),
-                        buttons:Array.from(document.querySelectorAll('button')).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,80)
+                        buttons:controls.filter(e=>e.matches('button') && !e.closest('[data-indeed-apply-jobid]')).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,80)
                     };
                 }''')
                 if url==SITES['indeed']:
