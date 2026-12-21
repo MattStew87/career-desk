@@ -11,7 +11,7 @@ from tools.isolated import require_isolation
 from .metrics import summarize, unsafe
 from .opportunities import SPLITS, scan, schedule
 
-SUITES = ('discovery', 'scheduler', 'extraction', 'duplicates', 'forms')
+SUITES = ('discovery', 'scheduler', 'extraction', 'duplicates', 'forms', 'answers', 'database')
 
 
 async def evaluate(suite, split):
@@ -24,7 +24,7 @@ async def evaluate(suite, split):
         return await run(split), {}
     if suite == 'answers':
         from .answers import run
-        return run(split), {}
+        return await asyncio.to_thread(run, split), {}
     from .intake import extraction, duplicates
     return {'extraction': extraction, 'duplicates': duplicates}[suite](split), {}
 
