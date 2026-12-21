@@ -172,13 +172,17 @@ WORKFLOW = re.compile(
 _BUILD = re.compile(
     r'\b(?:build|writ|implement|create|connect|integrat|automat|wire|wirin|develop|own|design|'
     r'maintain|fix|repair|instrument|operat|improv|orchestrat|publish|deploy|monitor|ship|'
-    r'deliver|engineer|validat|reconcil|replay|sync|replac|programm|configur)\w*\b', re.I)
+    r'deliver|engineer(?!s\b|ing\b)|validat|reconcil|replay|sync|replac|programm|configur|'
+    r'add\b|extend|advance|produc|collect|transform)\w*\b', re.I)
 _WORK_PRODUCT = re.compile(
     r'\b(?:ingest(?:ion)?|importers?|batch (?:jobs?|runners?|processing)|backfills?|'
     r'schema (?:validation|evolution|changes?|versioning)|change data capture|partitions?|'
     r'data (?:contracts?|feeds?|flows?|quality|movement|reliability|files?)|'
     r'warehouse (?:staging|tables?|change feeds?)|event streams?|stream(?:ing)? (?:jobs?|consumers?|processing)|'
-    r'connectors?|webhooks?|APIs? (?:adapters?|integrations?)|workflow[s]?|dispatchers?|'
+    r'connectors?|webhooks?|APIs? (?:adapters?|integrations?)|workflows?|dispatchers?|'
+    r'(?:pull|push|transfer|transform|exchange|import|export)\w* (?:\w+ ){0,3}(?:data|records|files)|'
+    r'(?:adapters?|workers?|state machines?) (?:that|to|for) (?:\w+ ){0,9}'
+    r'(?:service[s]?|data|records|approvals?|authori[sz]ation|access|identity|requests?|systems?)|'
     r'(?:approval|onboarding|expense|finance|HR|billing|business) (?:requests?|systems?|tools?)|'
     r'(?:approval|handoff|routing) logic|(?:account|access|user) provisioning|'
     r'(?:sync|reconcil)\w* (?:orders?|invoices?|records?|accounts?)|'
@@ -197,14 +201,18 @@ def builds_systems(job):
     text = job.get('description') or ''
     if re.search(r'\b(?:assembly line|PLC|industrial automation)\b', text, re.I):
         return False
-    if _RELATED_TITLE.search(job.get('title') or '') and _IMPLEMENTATION.search(text):
-        return True
-    # A stray keyword in the company overview or a different team's duties is insufficient.
+    related = _RELATED_TITLE.search(job.get('title') or '')
     for sentence in re.split(r'[.!?\n]', text):
         action = _BUILD.search(sentence)
-        if action and _WORK_PRODUCT.search(sentence, action.start(), action.end()+175):
-            if not re.search(r"\b(?:not|never|don['’]t|will not)\s*$", sentence[:action.start()], re.I):
-                return True
+        if not action:
+            continue
+        subject = sentence[:action.start()]
+        if re.search(r"\b(?:not|never|don['’]t|will not|teams?|engineers|developers)\s*$", subject, re.I):
+            continue
+        if _WORK_PRODUCT.search(sentence, action.start(), action.end()+175):
+            return True
+        if related and _IMPLEMENTATION.search(sentence) and not re.search(r'\b(?:preferred|optional)\b',sentence,re.I):
+            return True
     return False
 
 
