@@ -68,7 +68,7 @@ def browser_posting(page,*,message=None,source=None):
     return job,method
 
 
-def existing_job(store,url):
+def existing_job(store,url,*,refreshed=False):
     """Resolve aliases by indexed identity. Only unpicked overflow can re-enter."""
     url=posting_url(url)
     key=discovery.job_key(url)
@@ -77,12 +77,16 @@ def existing_job(store,url):
           SELECT id FROM job WHERE url=?
           UNION ALL SELECT job_id FROM posting_identity WHERE identity=?
           UNION ALL SELECT id FROM job WHERE external_key=?
+          UNION ALL SELECT job_id FROM posting_identity WHERE identity=(
+              SELECT 'copy:'||id||':'||? FROM daily_batch WHERE state='searching')
           UNION ALL SELECT job_id FROM research_listing WHERE url=? AND job_id IS NOT NULL
           UNION ALL SELECT job_id FROM event WHERE kind='job_alert_import'
             AND json_extract(details,'$.source_url')=? AND job_id IS NOT NULL
           LIMIT 1
         )
         SELECT j.id,j.source,j.submission_state,j.applied_at,j.url,j.apply_url,
+          EXISTS(SELECT 1 FROM posting_identity p WHERE p.job_id=j.id AND p.identity=(
+              SELECT 'copy:'||id||':'||? FROM daily_batch WHERE state='searching')) possible_copy,
           CASE WHEN j.archived AND j.submission_state='none' AND j.applied_at IS NULL
           AND j.status!='skipped' AND (
             (r.job_id IS NOT NULL AND r.replacement IS NULL) OR (
@@ -92,7 +96,9 @@ def existing_job(store,url):
             )
           ) THEN 1 ELSE 0 END reusable
         FROM found f LEFT JOIN retired_job r ON r.job_id=f.id JOIN job j ON j.id=coalesce(r.replacement,f.id)
-    """,(url,key,key,url,url))
+    """,(url,key,key,key,url,url,key))
+    if row and row['possible_copy'] and refreshed:
+        return None
     return row['id'] if row and not row['reusable'] and not unrelated_ats_alias(row, key) else None
 
 
@@ -101,7 +107,7 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
     if mid:
         msg=store.one('SELECT sender,body FROM message WHERE id=?',(mid,))
         if not msg or source not in msg['body']:raise ValueError('The job link is not present in its source email')
-    jid=existing_job(store,url)
+    jid=existing_job(store,url,refreshed=bool(prefetched))
     method='already_recorded';job=None;new=False
     identity=board_job_key(url) or ''
     handshake=identity.startswith('handshake:')
@@ -156,7 +162,7 @@ async def import_posting(store,research,payload,*,reader=None,prefetched=None):
         if belongs(job):return None
         if unresolved_builtin(job):
             raise ResearchUnavailable('Built In did not provide a verified employer application link')
-        jid=existing_job(store,job['url'])
+        jid=existing_job(store,job['url'],refreshed=True)
         if not jid:
             from .location_policy import blocker
             from . import compensation

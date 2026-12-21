@@ -98,6 +98,9 @@ def _check(store,job_id,con,reserve,slots):
             others=con.execute("SELECT url,apply_url FROM job WHERE id<>? AND id IN (SELECT value FROM json_each(?))",(job_id,dump(list(slots))))
             duplicate=any(identities & _preview_keys(r['url'],r['apply_url']) for r in others)
         if duplicate:return {'allowed':False,'reason':'This role already has an application or submission attempt. Reconcile that record before applying again.','until':None}
+    from . import reposts
+    if reposts.find(con, dict(job), submitted=True):
+        return {'allowed':False,'reason':'A matching repost already has an application or submission attempt. Reconcile it before applying.','until':None}
     if slots is None:
         slot=con.execute('SELECT created_at FROM company_slot WHERE job_id=?',(job_id,)).fetchone()
         continuing=slot and start<=slot[0]<end

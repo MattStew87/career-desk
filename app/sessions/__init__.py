@@ -108,6 +108,13 @@ def collect(c, values, key, found, fields):
             existing = found if found and found['id'] != prior['id'] else None
             if prior['external_key'] == key and not existing:
                 fields['external_key'] = fields['url']
+    if not existing:
+        from .. import reposts
+        existing = reposts.find(c, fields)
+        if existing:
+            # Cache a repeated detail read for this search, never a permanent exact identity.
+            c.executemany('INSERT OR REPLACE INTO posting_identity VALUES(?,?)',
+                          (('copy:' + batch['id'] + ':' + identity, existing['id']) for identity in keys))
     if existing:
         jid=existing['id']
         retired=c.execute('SELECT * FROM retired_job WHERE job_id=?',(jid,)).fetchone()
