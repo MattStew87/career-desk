@@ -106,12 +106,19 @@ def _ai_implementation(job):
         description, re.I))
 
 
-def title_candidate(title):
+_ADJACENT = re.compile(
+    r'\b(?:data (?:systems|services|operations|integration|automation|infrastructure)|technical operations|enterprise applications|'
+    r'business (?:systems|process)|integrations?|automation|workflows?)\b', re.I)
+
+
+def title_candidate(title, *, adjacent=True):
     if ML_TITLE.search(title):return False
     return bool(re.search(
         r'engineer|developer|software|backend|database|postgres|platform|infrastructure|internal tools|\bsre\b|devops|full[- ]?stack',
         title, re.I,
-    ) or (re.search(r'\b(?:AI|data|automation|integration)\b',title,re.I) and re.search(r'\b(?:architect|consultant)\b', title, re.I)))
+    ) or (re.search(r'\b(?:AI|data|automation|integration)\b',title,re.I) and re.search(r'\b(?:architect|consultant)\b', title, re.I))
+        or (adjacent and _ADJACENT.search(title) and re.search(
+            r'\b(?:analyst|associate|specialist|consultant|architect|programmer|new grad(?:uate)?)\b',title,re.I)))
 
 
 def crypto_related(job):
@@ -162,7 +169,46 @@ WORKFLOW = re.compile(
     r'agent workflows|MCP servers|knowledge retrieval|business systems|AI applications))\b',re.I)
 
 
-def plausible(job):
+_BUILD = re.compile(
+    r'\b(?:build|writ|implement|create|connect|integrat|automat|wire|wirin|develop|own|design|'
+    r'maintain|fix|repair|instrument|operat|improv|orchestrat|publish|deploy|monitor|ship|'
+    r'deliver|engineer|validat|reconcil|replay|sync|replac|programm|configur)\w*\b', re.I)
+_WORK_PRODUCT = re.compile(
+    r'\b(?:ingest(?:ion)?|importers?|batch (?:jobs?|runners?|processing)|backfills?|'
+    r'schema (?:validation|evolution|changes?|versioning)|change data capture|partitions?|'
+    r'data (?:contracts?|feeds?|flows?|quality|movement|reliability|files?)|'
+    r'warehouse (?:staging|tables?|change feeds?)|event streams?|stream(?:ing)? (?:jobs?|consumers?|processing)|'
+    r'connectors?|webhooks?|APIs? (?:adapters?|integrations?)|workflow[s]?|dispatchers?|'
+    r'(?:approval|onboarding|expense|finance|HR|billing|business) (?:requests?|systems?|tools?)|'
+    r'(?:approval|handoff|routing) logic|(?:account|access|user) provisioning|'
+    r'(?:sync|reconcil)\w* (?:orders?|invoices?|records?|accounts?)|'
+    r'(?:language models?|hosted models?|model (?:APIs?|gateway|routing|integrations?)|'
+    r'tool calls?|retrieval|embeddings?|search assistants?|agent (?:memory|tools?|evaluation|orchestration)))\b', re.I)
+_RELATED_TITLE = re.compile(
+    r'\b(?:data (?:reliability|systems|services|operations)|workflow automation|enterprise applications?|'
+    r'workflow platform|batch processing|data migration|business (?:process|systems?))\b', re.I)
+_IMPLEMENTATION = re.compile(
+    r'\b(?:automation|automate|python|scripting|APIs?|SQL|deploy\w*|webhooks?|programming|'
+    r'production|code|orchestrat\w*|integration[s]?|pipelines?|retries)\b', re.I)
+
+
+def builds_systems(job):
+    """Admit plausible implementation duties. Deciding the primary work belongs to grading."""
+    text = job.get('description') or ''
+    if re.search(r'\b(?:assembly line|PLC|industrial automation)\b', text, re.I):
+        return False
+    if _RELATED_TITLE.search(job.get('title') or '') and _IMPLEMENTATION.search(text):
+        return True
+    # A stray keyword in the company overview or a different team's duties is insufficient.
+    for sentence in re.split(r'[.!?\n]', text):
+        action = _BUILD.search(sentence)
+        if action and _WORK_PRODUCT.search(sentence, action.start(), action.end()+175):
+            if not re.search(r"\b(?:not|never|don['’]t|will not)\s*$", sentence[:action.start()], re.I):
+                return True
+    return False
+
+
+def plausible(job, *, adjacent=True):
     """Cheap screen for costly grading. Ambiguous titles still need duty evidence."""
     title=job.get('title','')
     text=job.get('description') or ''
@@ -171,4 +217,5 @@ def plausible(job):
     return bool(AI_TITLE.search(title) or any(t.lower() in title.lower() for t in TITLES['ai']+TITLES['data'])
                 or re.search(r'\b(?:data (?:platform|warehous\w*|infrastructure|pipelines?|processing|streaming)|ETL|analytics engineering)\b',title,re.I)
                 or WORKFLOW.search(text) or DATA_WORK.search(text) or _ai_implementation(job)
-                or re.search(r'\b(?:data (?:pipelines?|platform|warehouse|infrastructure)|retrieval.augmented|RAG|LLMs?|MCP|agentic|dbt|Airflow|data lake|Kafka|AI agents?)\b',text,re.I))
+                or re.search(r'\b(?:data (?:pipelines?|platform|warehouse|infrastructure)|retrieval.augmented|RAG|LLMs?|MCP|agentic|dbt|Airflow|data lake|Kafka|AI agents?)\b',text,re.I)
+                or (adjacent and builds_systems(job)))

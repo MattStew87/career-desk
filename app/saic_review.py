@@ -85,7 +85,8 @@ async def screen(store,ai,jobs):
             raise ValueError('Invalid official SAIC posting')
         if number in seen or number in known:continue
         seen.add(number)
-        if (requires_clearance(job['description']) or not roles.plausible(job)
+        if (requires_clearance(job['description']) or not roles.title_candidate(job['title'], adjacent=False)
+                or not roles.plausible(job, adjacent=False)
                 or matching.hard_exclusion(job,profile)):
             continue
         # The private cache retains below-threshold decisions without adding them to Applications.
