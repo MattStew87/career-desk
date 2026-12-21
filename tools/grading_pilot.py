@@ -76,15 +76,15 @@ async def pilot(limit, split, offset=0, quiet=False):
 
 
 
-async def benchmark():
+async def benchmark(splits):
     from tools.replay.metrics import classification
     results = []
     rows = []
     tokens = 0
     graded = 0
-    positive_population = sum(case['eligible'] for split in ('development', 'validation', 'heldout')
+    positive_population = sum(case['eligible'] for split in splits
                               for case, _ in examples(split))
-    for split in ('development', 'validation', 'heldout'):
+    for split in splits:
         total = 0
         with TemporaryDirectory() as folder:
             profile = configure(folder).get('profile')
@@ -121,8 +121,9 @@ async def benchmark():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--benchmark', action='store_true')
+    parser.add_argument('--benchmark-split', choices=('all', 'development', 'validation', 'heldout'), default='all')
     parser.add_argument('--jobs', type=int, choices=range(1,5), default=4)
     parser.add_argument('--offset', type=int, default=0)
     parser.add_argument('--split', choices=('development', 'validation', 'heldout'), default='development')
     args = parser.parse_args()
-    asyncio.run(benchmark() if args.benchmark else pilot(args.jobs, args.split, args.offset))
+    asyncio.run(benchmark(('development', 'validation', 'heldout') if args.benchmark_split == 'all' else (args.benchmark_split,)) if args.benchmark else pilot(args.jobs, args.split, args.offset))

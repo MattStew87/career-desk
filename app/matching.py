@@ -189,7 +189,9 @@ passage from the description establishing that responsibility as core_duty_quote
 when neither track is a primary responsibility. Merely using vendor AI or mentioning company technology
 is insufficient. For outside roles use an empty quote. Judge location separately.'''
     posting={k:job[k] for k in ('company','title','location','salary_min','salary_max','currency','salary_period')}
-    context={'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,
+    prompt+='\nThe office_city_allowed flag is computed from saved office-area preferences. When true, the posting city is within an allowed office area. It establishes willingness to attend that area only. Independently verify required residence, citizenship, authorization, office schedule and commute limits; an allowed city cannot waive those gates.'
+    context={'office_city_allowed':location_policy.allowed_office(job,profile),
+             'role_family_hint':family(job),'profile':preferences,'candidate_evidence':facts,
              'job':{**posting,'description':description}}
     key=_match_key(prompt,context,schema,Preferences(**store.get('preferences',{})))
     cached=store.one('SELECT value FROM result_cache WHERE key=? AND created_at>?',(key,now()-30*86400))

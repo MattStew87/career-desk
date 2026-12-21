@@ -49,3 +49,20 @@ async def test_batch_is_disabled_without_explicit_setting(store):
    raise AssertionError('No model call authorized')
  with pytest.raises(ValueError, match='disabled'):
   await batch_grading.grade_batch(store, Unused(), [], Profile().model_dump())
+
+
+@pytest.mark.asyncio
+async def test_grading_supplies_office_policy_without_waiving_residence(store):
+ profile = Profile(nonremote_locations=['Washington, DC']).model_dump()
+ job_id, _ = store.upsert_job({'company': 'Example', 'title': 'Data Engineer',
+  'location': 'Silver Spring, MD', 'description': 'Build Python pipelines. Must reside in Maryland.'})
+ job = store.job(job_id)
+ class Probe:
+  async def decide(self, purpose, prompt, context, schema, job_id=None):
+   assert context['office_city_allowed'] is True
+   assert 'Independently verify required residence' in prompt
+   result = fit_for(schema)
+   result['eligible_location'] = 'unclear'
+   return result
+ result = await matching.grade(store, Probe(), job, profile, defer_networking=True)
+ assert result['decision'] == 'review' and result['eligible_location'] == 'unclear'
