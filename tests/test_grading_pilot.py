@@ -26,3 +26,15 @@ from app.batch_grading import validate_fit
 def test_batch_fit_rejects_invalid_shape_before_replay(value):
  with pytest.raises(ValueError):
   validate_fit(value, {'type': 'object', 'properties': {'score': {'type': 'integer'}}})
+
+from tools.grading_pilot import unreachable_target
+
+def test_benchmark_stops_when_remaining_population_cannot_repair_precision():
+ rows = [{'expected': False, 'observed': True}] * 2
+ assert unreachable_target(rows, 22) == ('precision', 22 / 24)
+ assert unreachable_target(rows[:1], 22) is None
+
+def test_benchmark_stops_when_remaining_population_cannot_repair_recall():
+ rows = [{'expected': True, 'observed': False}] * 4
+ assert unreachable_target(rows, 62) == ('recall', 58 / 62)
+ assert unreachable_target(rows[:3], 62) is None

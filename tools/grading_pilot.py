@@ -15,6 +15,18 @@ def measured_total(usage):
     return sum(values)
 
 
+
+def unreachable_target(rows, positive_population):
+    misses = sum(row['expected'] and not row['observed'] for row in rows)
+    false_positives = sum(not row['expected'] and row['observed'] for row in rows)
+    maximum_true = positive_population - misses
+    if maximum_true / positive_population < .95:
+        return 'recall', maximum_true / positive_population
+    if false_positives and maximum_true / (maximum_true + false_positives) < .95:
+        return 'precision', maximum_true / (maximum_true + false_positives)
+    return None
+
+
 async def pilot(limit, split, offset=0, quiet=False):
     with TemporaryDirectory(prefix='career-grading-') as folder:
         store = configure(folder)
@@ -105,10 +117,11 @@ async def benchmark(splits):
             print(json.dumps({'split': split, 'completed_jobs': graded,
                               'tokens_per_job': tokens / graded,
                               'accuracy': classification(rows), 'batch': result}), flush=True)
-            misses = sum(row['expected'] and not row['observed'] for row in rows)
-            if (positive_population - misses) / positive_population < .95:
-                print(json.dumps({'stopped': 'Qualification recall target is unreachable',
-                                  'positive_population': positive_population, 'misses': misses,
+            failure = unreachable_target(rows, positive_population)
+            if failure:
+                print(json.dumps({'stopped': 'Qualification target is unreachable',
+                                  'metric': failure[0], 'best_possible_rate': failure[1],
+                                  'positive_population': positive_population,
                                   'evaluated_population': len(rows), 'graded': graded,
                                   'tokens_per_job': tokens / graded,
                                   'production_activation': False}), flush=True)
