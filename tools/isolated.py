@@ -103,7 +103,7 @@ def launch(command, output, port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('suite', choices=('check', 'pytest', 'ui', 'replay', '_inside'))
+    parser.add_argument('suite', choices=('check', 'pytest', 'ui', 'replay', 'history', '_inside'))
     parser.add_argument('args', nargs=argparse.REMAINDER)
     options = parser.parse_args()
     if options.suite == '_inside':
@@ -117,14 +117,20 @@ def main():
         'pytest': [PYTHON, '-m', 'pytest', '-q', '-p', 'no:cacheprovider'],
         'ui': ['npm', 'run', 'verify:ui', '--'],
         'replay': [PYTHON, '-m', 'tools.replay'],
+        'history': [PYTHON, '-m', 'tools.replay.history'],
     }
-    if options.suite == 'check' and options.args:
-        parser.error('The isolation check takes no arguments')
+    if options.suite in ('check', 'history') and options.args:
+        parser.error('This check takes no arguments')
     output_root = ROOT / '.test-output'
     output_root.mkdir(mode=0o700, exist_ok=True)
     if output_root.is_symlink():
         parser.error('Use a local output directory')
     output = Path(tempfile.mkdtemp(dir=output_root, prefix='isolated-'))
+    if options.suite == 'history':
+        source = output_root / 'history.jsonl'
+        if source.is_symlink() or not source.is_file() or source.stat().st_size > 128*1024*1024:
+            parser.error('Supply a sanitized local .test-output/history.jsonl up to 128 MiB')
+        (output / 'history.jsonl').write_bytes(source.read_bytes())
     print('Evidence:', output, flush=True)
     with socket.socket() as sentinel:
         sentinel.bind(('127.0.0.1', 0))

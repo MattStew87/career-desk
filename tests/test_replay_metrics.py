@@ -12,6 +12,17 @@ def test_no_data_is_inconclusive():
         metrics.summarize('discovery', [])
 
 
+def test_history_does_not_invent_labels_or_accept_identifiers():
+    from tools.replay.history import load
+    jobs, labels = load(['{"title":"Engineer","description":"No label"}',
+                         '{"title":"Associate","description":"Build workflows","eligible":true}'])
+    assert labels == {1: True} and len(jobs) == 2 and 'eligible' not in jobs[1]
+    for line in ('{"title":"Job","description":"Text","email":"x@example.test"}',
+                 '{"title":"Job","description":"Text","eligible":2}'):
+        with pytest.raises(ValueError):
+            load([line])
+
+
 def test_unresolved_pairs_count_in_population():
     rows = [dict(id='a', expected=True, observed=True),
             dict(id='b', expected=True, observed=None, error='failed'),
