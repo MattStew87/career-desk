@@ -4,7 +4,7 @@ from html import escape
 from urllib.parse import urlsplit
 import httpx
 from . import discovery,matching
-from .job_links import posting_url,board_job_key
+from .job_links import posting_url,board_job_key,unrelated_ats_alias
 from .regional_boards import unresolved_builtin
 from .research_access import board_host,ResearchUnavailable
 from .store import dump, now
@@ -74,15 +74,16 @@ def existing_job(store,url):
     key=discovery.job_key(url)
     row=store.one("""
         WITH found(id) AS (
-          SELECT job_id FROM posting_identity WHERE identity=?
+          SELECT id FROM job WHERE url=?
+          UNION ALL SELECT job_id FROM posting_identity WHERE identity=?
           UNION ALL SELECT id FROM job WHERE external_key=?
-          UNION ALL SELECT id FROM job WHERE url=?
           UNION ALL SELECT job_id FROM research_listing WHERE url=? AND job_id IS NOT NULL
           UNION ALL SELECT job_id FROM event WHERE kind='job_alert_import'
             AND json_extract(details,'$.source_url')=? AND job_id IS NOT NULL
           LIMIT 1
         )
-        SELECT j.id,CASE WHEN j.archived AND j.submission_state='none' AND j.applied_at IS NULL
+        SELECT j.id,j.source,j.submission_state,j.applied_at,j.url,j.apply_url,
+          CASE WHEN j.archived AND j.submission_state='none' AND j.applied_at IS NULL
           AND j.status!='skipped' AND (
             (r.job_id IS NOT NULL AND r.replacement IS NULL) OR (
               EXISTS(SELECT 1 FROM batch_item WHERE job_id=j.id) AND NOT EXISTS(
@@ -91,8 +92,8 @@ def existing_job(store,url):
             )
           ) THEN 1 ELSE 0 END reusable
         FROM found f LEFT JOIN retired_job r ON r.job_id=f.id JOIN job j ON j.id=coalesce(r.replacement,f.id)
-    """,(key,key,url,url,url))
-    return row['id'] if row and not row['reusable'] else None
+    """,(url,key,key,url,url))
+    return row['id'] if row and not row['reusable'] and not unrelated_ats_alias(row, key) else None
 
 
 async def import_posting(store,research,payload,*,reader=None,prefetched=None):

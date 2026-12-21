@@ -53,7 +53,9 @@ def claim_filter(c):
 
 def identities(job):
     from ..company_policy import role_keys
-    keys=role_keys({'url':job.get('url'),'apply_url':job.get('apply_url')})
+    from ..job_links import specific_form
+    application = job.get('apply_url')
+    keys=role_keys({'url':job.get('url'),'apply_url':application if specific_form(application) else None})
     if job.get('external_key'):
         keys.add(job['external_key'])
     return keys
@@ -90,13 +92,22 @@ def screening_priority(job):
 
 def collect(c, values, key, found, fields):
     """Re-observe overflow candidates, but never re-enter a previous pick."""
+    from ..job_links import unrelated_ats_alias
     batch=c.execute(OPEN).fetchone()
     if not batch or batch['state']!='searching':
         raise ValueError('Start a search before importing a posting')
     keys=identities(values)|{key}
-    prior=c.execute("SELECT j.* FROM posting_identity p JOIN job j ON p.job_id=j.id WHERE p.identity IN ("+
+    prior=c.execute("SELECT j.*,p.identity claimed_key FROM posting_identity p JOIN job j ON p.job_id=j.id WHERE p.identity IN ("+
                     ','.join('?' for _ in keys)+") ORDER BY j.archived LIMIT 1",tuple(keys)).fetchone()
     existing=prior or found
+    if prior and unrelated_ats_alias(prior, prior['claimed_key']) and not unrelated_ats_alias(fields, prior['claimed_key']):
+        protected = c.execute("""SELECT 1 FROM company_slot WHERE job_id=? UNION ALL
+            SELECT 1 FROM event WHERE job_id=? AND kind IN ('submitting','submission_observation','submitted','email_receipt')""",
+                              (prior['id'], prior['id'])).fetchone()
+        if not protected:
+            existing = found if found and found['id'] != prior['id'] else None
+            if prior['external_key'] == key and not existing:
+                fields['external_key'] = fields['url']
     if existing:
         jid=existing['id']
         retired=c.execute('SELECT * FROM retired_job WHERE job_id=?',(jid,)).fetchone()

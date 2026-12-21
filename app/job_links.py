@@ -5,6 +5,45 @@ from .net import canonical_url
 
 _HANDSHAKE=re.compile(r'(?:[a-z0-9-]+\.)?joinhandshake\.com')
 _JOB=re.compile(r'/(?:stu/)?jobs/([0-9]{1,20})')
+_ATS_DOMAINS = {'greenhouse': 'greenhouse.io', 'lever': 'lever.co', 'ashby': 'ashbyhq.com'}
+
+
+def unrelated_ats_alias(job, key):
+    """Old substring hostname checks could give an unrelated URL an ATS key."""
+    provider = key.partition(':')[0]
+    domain = _ATS_DOMAINS.get(provider)
+    if not domain or job['submission_state'] != 'none' or job['applied_at'] is not None:
+        return False
+    if (job['source'] or '').partition(':')[0].removesuffix('_eu') == provider:
+        return False  # Official feeds can publish custom employer URLs.
+    from .discovery import job_key
+    links = [value for value in (job['url'], job['apply_url']) if value]
+    try:
+        hosts = {urlsplit(value).hostname or '' for value in links}
+        if not any(domain in host and host != domain and not host.endswith('.' + domain) for host in hosts):
+            return False
+        return not any(specific_form(link) and job_key(link) == key for link in links)
+    except ValueError:
+        return False
+
+
+def specific_form(value):
+    """Shared landing pages never identify a vacancy during collection."""
+    if not value:
+        return False
+    try:
+        parts = urlsplit(canonical_url(value))
+    except ValueError:
+        return False
+    if any(re.fullmatch(r'(?:id|job(?:_?id)?|req(?:uisition)?(?:_?id)?|token|gh_jid)', key, re.I)
+           for key in parse_qs(parts.query)):
+        return True
+    if parts.hostname in ('jobs.ashbyhq.com', 'jobs.lever.co', 'jobs.eu.lever.co',
+                          'boards.greenhouse.io', 'job-boards.greenhouse.io'):
+        if re.fullmatch(r'/[^/]+', parts.path):
+            return False
+    return not re.fullmatch(r'/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:careers?|jobs?|opportunities|positions|openings)?'
+                            r'/?(?:apply(?:-now)?|application(?:-form)?)?', parts.path, re.I)
 
 
 def posting_url(value):

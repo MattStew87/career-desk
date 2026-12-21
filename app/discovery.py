@@ -155,10 +155,10 @@ def job_key(url):
     if board_key:return board_key
     p=urlsplit(canonical_url(url))
     match=re.search(r'/(?:jobs|info)/(\d+)',p.path)
-    if 'greenhouse.io' in (p.hostname or '') and match: return 'greenhouse:'+match[1]
-    if p.hostname and p.hostname.endswith('ashbyhq.com'):
+    if p.hostname in ('boards.greenhouse.io','job-boards.greenhouse.io') and match: return 'greenhouse:'+match[1]
+    if p.hostname == 'jobs.ashbyhq.com':
         return 'ashby:'+p.path.rstrip('/').removesuffix('/application').split('/')[-1]
-    if p.hostname and 'lever.co' in p.hostname:
+    if p.hostname in ('jobs.lever.co', 'jobs.eu.lever.co'):
         return 'lever:'+p.path.rstrip('/').removesuffix('/apply').split('/')[-1]
     return canonical_url(url)
 
