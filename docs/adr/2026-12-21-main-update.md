@@ -174,3 +174,16 @@ narrowly for a known office permission; alert-only/HQ evidence, residence, legal
 eligibility, commute-radius constraints and unexplained rejection cannot gain
 that permission. The failed measured report remains immutable; these post-run
 fixes are not presented as a new measured accuracy pass.
+
+### Completed native-feed follow-up
+
+The remaining 157 previously blocked companies were checked through the existing
+read-only official-board resolver, after eight targeted samples. One additional
+Ashby plan validated eight complete job records. Across the 169 distinct historical
+companies, three plans are now validated and inactive; 166 remain unverified or
+blocked. Public searches located official pages for the two cases lacking stored
+URLs, but neither yielded a validated employer-specific two-job reader. Shared
+recruiter/VC tenants were not relabeled as a single employer. The separate canonical
+Dreamshift program remains outside that historical-company success count.
+
+No live sources, application queues, receipts or pause settings were changed.
