@@ -8,7 +8,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 from email.message import EmailMessage
-from email.utils import parseaddr
+from email.utils import parseaddr, getaddresses
 from urllib.parse import urlencode
 from bs4 import BeautifulSoup
 
@@ -204,7 +204,7 @@ class Gmail:
             labels=data.get('labelIds',[])
             if any(label in labels for label in ('SENT','TRASH')) or 'SPAM' in labels and message_id not in receipt_ids: continue
             headers={x['name'].lower():x['value'] for x in data.get('payload',{}).get('headers',[])}
-            details={'message_id':headers.get('message-id',''),'reply_to':headers.get('reply-to',headers.get('from','')),'found_in_spam':'SPAM' in labels}
+            details={'message_id':headers.get('message-id',''),'to':headers.get('to',''),'reply_to':headers.get('reply-to',headers.get('from','')),'found_in_spam':'SPAM' in labels}
             stamp=int(data.get('internalDate',0))/1000
             body=body_text(data.get('payload',{}),include_html=bool(alert_import.provider(headers.get('from',''))))[:60000]
             with self.store.connect(True) as db:
@@ -227,15 +227,30 @@ class Gmail:
             greenhouse=(domain=='greenhouse.io' or domain.endswith('.greenhouse.io')) and (sender=='greenhouse-mail.io' or sender.endswith('.greenhouse-mail.io'))
             # Verified branded Eightfold portal: its login email comes from
             # Eightfold and identifies the employer in the sender display name.
-            eightfold=domain=='apply.aarp.org' and company=='AARP' and sender=='eightfold.ai'
+            branded_portals={'apply.aarp.org':'AARP','careers.lumen.com':'Lumen Technologies'}
+            eightfold=sender=='eightfold.ai' and bool(company) and branded_portals.get(domain,'').casefold()==company.casefold()
             if not related and not ((greenhouse or eightfold) and company): continue
             text=msg['subject']+' '+msg['body']
-            if eightfold:text=parseaddr(msg['sender'])[0]+' '+text
+            if eightfold:
+                display=parseaddr(msg['sender'])[0]
+                if company.casefold() not in display.casefold():continue
+                text=display+' '+text
             # Generic account sign-in messages may omit the employer. Shared ATS
             # application codes must name it to avoid using another job's code.
             shared_ats=any(domain==host or domain.endswith('.'+host) for host in ('greenhouse.io','ashbyhq.com','lever.co'))
             if company and (shared_ats or greenhouse or not related) and company.casefold() not in text.casefold(): continue
             if not re.search(r'verification|one.time|security code|sign.in code',text,re.I): continue
+            if eightfold and (recipient:=self.store.get('profile',{}).get('email','').strip().casefold()):
+                details=json.loads(msg['details'])
+                if not details.get('to') and not details.get('verification_recipient_checked'):
+                    metadata=await self.request('GET','/messages/'+msg['id'],params={'format':'metadata','metadataHeaders':'To'})
+                    metadata.raise_for_status()
+                    headers={item['name'].lower():item['value'] for item in metadata.json().get('payload',{}).get('headers',[])}
+                    details['to']=headers.get('to','')
+                    details['verification_recipient_checked']=True
+                    self.store.execute('UPDATE message SET details=? WHERE id=?',(dump(details),msg['id']))
+                recipients={address.casefold() for _,address in getaddresses([details.get('to','')])}
+                if recipient not in recipients:continue
             codes=re.findall(r'(?<!\w)\d{6,8}(?!\w)',text)
             if len(set(codes))==1: candidates.append((msg['received_at'],codes[0]))
         # A newer resend replaces an earlier code for this same employer/attempt.

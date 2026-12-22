@@ -282,7 +282,11 @@ async def test_account_consent_is_not_an_application_submission(store,applicatio
  ('AARP Careers <confirm@eightfold.ai>','apply.aarp.org','AARP','123456'),
  ('Other Careers <confirm@eightfold.ai>','apply.aarp.org','AARP',None),
  ('AARP Careers <confirm@eightfold.ai.attacker.test>','apply.aarp.org','AARP',None),
- ('AARP Careers <confirm@eightfold.ai>','other.example','AARP',None)])
+ ('AARP Careers <confirm@eightfold.ai>','other.example','AARP',None),
+ ('Lumen Technologies Careers <confirm@eightfold.ai>','careers.lumen.com','Lumen Technologies','123456'),
+ ('Other Careers <confirm@eightfold.ai>','careers.lumen.com','Lumen Technologies',None),
+ ('Lumen Technologies Careers <confirm@eightfold.ai.attacker.test>','careers.lumen.com','Lumen Technologies',None),
+ ('Lumen Technologies Careers <confirm@eightfold.ai>','other.example','Lumen Technologies',None)])
 async def test_branded_portal_verification_requires_exact_issuer_and_employer(store,sender,domain,company,expected):
  from app.store import now
  gmail=Gmail(store);gmail.sync=AsyncMock()
@@ -453,3 +457,29 @@ def test_review_dialog_cannot_release_an_actual_submission():
  assert not recovery.confirmation_step({**evidence,'write_requests':None})
  assert not recovery.confirmation_step({**evidence,'error':'TimeoutError'})
  assert not recovery.confirmation_step({**evidence,'url':'https://example.com/careers/engineer'})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('recipient,expected',[('candidate@example.test','123456'),('other@example.test',None)])
+async def test_branded_code_requires_the_application_recipient(store,recipient,expected):
+ import json
+ from app.store import now
+ store.set('profile',{'email':'candidate@example.test'})
+ gmail=Gmail(store);gmail.sync=AsyncMock();gmail.request=AsyncMock()
+ details=json.dumps({'to':recipient})
+ store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('code','thread','Lumen Technologies Careers <confirm@eightfold.ai>','Verify your email','Email Verification: 123456',now(),None,'verification',details,1))
+ assert await gmail.verification_code('careers.lumen.com',now()-60,'Lumen Technologies')==expected
+ gmail.request.assert_not_awaited()
+ assert await gmail.verification_code('careers.lumen.com',now()+1,'Lumen Technologies') is None
+
+
+@pytest.mark.asyncio
+async def test_branded_code_reads_recipient_header_when_old_mail_lacks_it(store):
+ from app.store import now
+ store.set('profile',{'email':'candidate@example.test'})
+ gmail=Gmail(store);gmail.sync=AsyncMock()
+ gmail.request=AsyncMock(return_value=httpx.Response(200,json={'payload':{'headers':[{'name':'To','value':'candidate@example.test'}]}},request=httpx.Request('GET','https://gmail.googleapis.com/messages/code')))
+ store.execute('INSERT INTO message VALUES(?,?,?,?,?,?,?,?,?,?)',('code','thread','Lumen Technologies Careers <confirm@eightfold.ai>','Verify your email','Email Verification: 123456',now(),None,'verification','{}',1))
+ assert await gmail.verification_code('careers.lumen.com',now()-60,'Lumen Technologies')=='123456'
+ assert await gmail.verification_code('careers.lumen.com',now()-60,'Lumen Technologies')=='123456'
+ gmail.request.assert_awaited_once()
