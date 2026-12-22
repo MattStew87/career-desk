@@ -532,3 +532,48 @@ async def test_paycom_visible_modal_ignores_only_contradictory_aria_hidden(store
   observation=await page.evaluate(OBSERVE_JS)
   assert {c['dom_id'] for c in observation['controls']}==expected
  finally:await runner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case',['confirmed','other_job','no','extra_terms','missing','uncited','stale'])
+async def test_duties_attestation_reuses_only_current_same_job_user_confirmation(store,case):
+ from app.browser import validate_reuse,DUTIES_ATTESTATION,QuestionReviewRequired,FactSourceRejected
+ from app.answers import save_clean
+ from types import SimpleNamespace
+ jid,_=store.upsert_job({'title':'Backend Engineer','company':'Example'})
+ question='Have you reviewed the job description for the Backend Engineer role and can you perform its essential duties with or without reasonable accommodation?'
+ answer='No' if case=='no' else 'Yes';aid=save_clean(store,question,answer)
+ resolution={'question':question,'answer':answer,'sources':['answer:'+aid]}
+ store.set('question_resolution:'+jid,{} if case=='missing' else resolution)
+ if case=='other_job':
+  jid,_=store.upsert_job({'title':'Other role','company':'Other'})
+  store.set('question_resolution:'+jid,resolution)
+ control={'tag':'button','type':'button','label':answer,'group_label':DUTIES_ATTESTATION,'conditions':['I authorize a background check.'] if case=='extra_terms' else []}
+ element=SimpleNamespace(evaluate=AsyncMock(return_value=control))
+ source='profile:name' if case=='uncited' else 'answer:not-current' if case=='stale' else 'answer:'+aid
+ action={'fact_sources':[source]}
+ if case=='confirmed':await validate_reuse(store,element,action,answer,job_id=jid)
+ else:
+  error=FactSourceRejected if case in ('uncited','stale') else QuestionReviewRequired
+  with pytest.raises(error) as caught:await validate_reuse(store,element,action,answer,job_id=jid)
+  if case=='extra_terms':assert 'background check' in caught.value.question
+
+
+@pytest.mark.asyncio
+async def test_question_review_is_exposed_as_an_answer_instead_of_agent_issue(tmp_path,monkeypatch):
+ from app.browser import QuestionReviewRequired
+ from test_quick_apply import fixture_browser,LINKEDIN
+ store,jid,runner,requests=await fixture_browser(tmp_path,monkeypatch,LINKEDIN)
+ original=runner.action
+ async def action(job_id,value,**kwargs):
+  if value['action']=='upload':raise QuestionReviewRequired('Confirm the exact personal statement for this role.')
+  return await original(job_id,value,**kwargs)
+ runner.action=action
+ try:
+  await runner.run(jid)
+  task=store.one("SELECT details FROM task WHERE kind='browser' AND state='open'")
+  import json
+  assert json.loads(task['details'])['question']=='Confirm the exact personal statement for this role.'
+  assert store.job(jid)['submission_state']=='none'
+  assert not any(method=='POST' for method,_,_ in requests)
+ finally:await runner.close()

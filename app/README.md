@@ -220,3 +220,8 @@ was handled; only verified receipt evidence means the application was submitted.
 RecruiterForge and Adzuna are listing intermediaries. Their page identifiers do
 not establish employer requisition identities; exact employer postings must
 provide the hiring organization and actual title before an identity correction.
+
+
+The standard job-description and essential-duties attestation can reuse the user's
+current confirmation for that exact role, with its current answer citation.
+Additional conditions remain blocked and appear as an explicit review question.

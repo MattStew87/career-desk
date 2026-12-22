@@ -38,6 +38,12 @@ class FactSourceRejected(ValueError):
     pass
 
 
+class QuestionReviewRequired(ValueError):
+    def __init__(self,question):
+        super().__init__('This application question needs your review.')
+        self.question=question
+
+
 class ApplicationStepLimit(RuntimeError):
     pass
 
@@ -98,13 +104,45 @@ def control_allowed(bank, control, value=None):
                 and (choice is None or choice.strip().casefold() == saved['answer'].strip().casefold()))
 
 
-async def validate_reuse(store, element, action, value):
+DUTIES_ATTESTATION='By selecting YES and submitting this application, I confirm that I have reviewed the job description for this position. I acknowledge that I can perform the essential duties with or without reasonable accommodation.'
+
+
+def confirmed_duties_sources(store,bank,job_id,control,value):
+    question=control.get('group_label') or control.get('label','')
+    key=form_answers.question_key(question)
+    if not job_id or key!=form_answers.question_key(DUTIES_ATTESTATION) or str(control_choice(control,value)).casefold()!='yes':return set()
+    if any(form_answers.question_key(text) not in ('',key,form_answers.question_key(control.get('label',''))) for text in control.get('conditions',())):return set()
+    resolved=store.get('question_resolution:'+job_id,{})
+    if str(resolved.get('answer','')).casefold()!='yes' or not bank.sources_current(resolved.get('sources'),value=resolved.get('answer'),at=resolved.get('at')):return set()
+    prompt=form_answers.question_key(resolved.get('question',''))
+    if not all(term in prompt for term in ('reviewed','job description','essential duties','reasonable accommodation')):return set()
+    if prompt!=key and form_answers.question_key(store.job(job_id)['title']) not in prompt:return set()
+    approved=set()
+    for source in resolved.get('sources',()):
+        parts=source.split(':');row=bank.by_id.get(parts[1]) if len(parts)>1 and parts[0]=='answer' else None
+        if row and row['source']=='user' and row['answer'].casefold()=='yes' and form_answers.question_key(row['question'])==prompt:approved.add(row['id'])
+    return approved
+
+
+async def validate_reuse(store, element, action, value, *, job_id=None):
     control = await element.evaluate(CONTROL_JS)
     bank = knowledge.AnswerBank(store)
     if not bank.sources_current(action.get('fact_sources'), value=control_choice(control, value)):
         raise FactSourceRejected('The cited answer or résumé is no longer current.')
     if not control_allowed(bank, control, value):
-        raise ValueError('This application question needs your review.')
+        approved=confirmed_duties_sources(store,bank,job_id,control,value)
+        if approved:
+            cited=set()
+            for source in action.get('fact_sources',()):
+                if source.startswith('answer:'):cited.add(source.split(':')[1])
+                elif source.startswith('answer_bank:'):
+                    row=bank.by_question.get(form_answers.question_key(source.partition(':')[2]))
+                    if row:cited.add(row['id'])
+            if approved & cited:return
+            raise FactSourceRejected('The current user confirmation must be cited before answering this attestation.')
+        question=control.get('group_label') or control.get('label','')
+        extra=[text for text in control.get('conditions',()) if form_answers.question_key(text) not in ('',form_answers.question_key(question),form_answers.question_key(control.get('label','')))]
+        raise QuestionReviewRequired('\n'.join([question]+extra))
 
 
 ACTION_SCHEMA=object_schema({
@@ -900,7 +938,7 @@ class BrowserRunner:
         profile=Profile(**self.store.get('profile',{}))
         control=s.get('controls',{}).get(target,{})
         if not human and kind in ('click','check','submit'):
-            await validate_reuse(self.store,element,action,value)
+            await validate_reuse(self.store,element,action,value,job_id=job_id)
         if kind in ('fill','select','check'):
             field=await element.evaluate('e => [e.name,e.id,e.getAttribute("aria-label"),...[...(e.labels||[])].map(l=>l.textContent)].filter(Boolean).join(" ")')
             if not human and not profile.cover_letters and re.search(r'cover[\s_-]*letter',field,re.I):
@@ -914,12 +952,12 @@ class BrowserRunner:
             if kind=='fill' and await element.evaluate("e=>e.tagName==='SELECT'||e.getAttribute('role')==='combobox'||e.getAttribute('aria-haspopup')==='listbox'||!!e.closest('[role=combobox]')"):
                 kind='select'
             if kind=='fill':
-                if not human:await validate_reuse(self.store,element,action,value)
+                if not human:await validate_reuse(self.store,element,action,value,job_id=job_id)
                 await element.fill(value)
             elif kind=='select':
                 if await element.evaluate('e=>e.tagName')=='SELECT':
                     value=actual_option(value,(await element.evaluate(CHOICES_JS))['options'])
-                    if not human:await validate_reuse(self.store,element,action,value)
+                    if not human:await validate_reuse(self.store,element,action,value,job_id=job_id)
                     await element.select_option(label=value)
                 elif await element.evaluate("e=>e.getAttribute('role')==='combobox'||e.getAttribute('aria-haspopup')==='listbox'||!!e.closest('[role=combobox]')"):
                     if await element.get_attribute('aria-expanded')!='true': await self.open_combobox(element)
@@ -935,7 +973,8 @@ class BrowserRunner:
                         # A-prefixed results. Existing options do not mean the
                         # desired answer is loaded: search, then wait for results.
                         if not human:
-                            try:await validate_reuse(self.store,element,action,value)
+                            try:await validate_reuse(self.store,element,action,value,job_id=job_id)
+                            except (QuestionReviewRequired,FactSourceRejected):raise
                             except ValueError:return 'options_needed'
                         await element.fill(value)
                         for _ in range(10):
@@ -950,7 +989,7 @@ class BrowserRunner:
                     owners=await element.evaluate("e=>((e.getAttribute('aria-controls')||'')+' '+(e.getAttribute('aria-owns')||'')).trim().split(/\\s+/).filter(Boolean)")
                     if not owners:raise ValueError('The dropdown has no uniquely associated options')
                     menus=frame.locator(','.join('[id='+json.dumps(owner)+']' for owner in owners))
-                    if not human:await validate_reuse(self.store,element,action,value)
+                    if not human:await validate_reuse(self.store,element,action,value,job_id=job_id)
                     await menus.get_by_role('option',name=value,exact=True).click()
                 else: raise ValueError('Use a select field, or open the dropdown and choose its option')
             else:
@@ -1070,7 +1109,7 @@ class BrowserRunner:
             if FINAL_BUTTON.search(hit['text']) or hit['type']=='submit': raise ValueError('Choose the page control and use the submit action for a final application button')
             if CREATE_ACCOUNT.search(hit['text']) and not profile.auto_create_accounts and not human: raise ValueError('Account creation needs your permission')
             if not human and hit_element:
-                await validate_reuse(self.store,hit_element,action,value)
+                await validate_reuse(self.store,hit_element,action,value,job_id=job_id)
             await page.mouse.click(x,y)
         elif kind=='submit':
             self.preflight(job_id,human=human)
@@ -1324,6 +1363,9 @@ class BrowserRunner:
                     if not source_replan_used:
                         try:
                             if await self.fill_known(job_id,observation,profile):observation=await self.observe(job_id)
+                        except QuestionReviewRequired as error:
+                            await self.wait_for_user(job_id,'Application answer needs review',str(error),error.question)
+                            return
                         except FactSourceRejected:
                             source_replan_used=True
                             history.append({'action':'refresh_evidence','result':'An unaccepted fact source prevented this field from being filled. Replan once using only current approved source IDs and supported answer values.'})
@@ -1363,6 +1405,9 @@ class BrowserRunner:
                             continue
                         self.store.event('application_step_failed','A page control changed while the agent was acting; refreshing its controls',job_id,{'action':action['action'],'control':s.get('controls',{}).get(action.get('target',''),{}).get('label',''),'error_type':type(exc).__name__})
                         history.append({'action':action['action'],'result':'The control changed or does not support this action. Observe its actual type and use click for Yes/No buttons; check is for native radio/checkbox controls.'});continue
+                    except QuestionReviewRequired as error:
+                        await self.wait_for_user(job_id,'Application answer needs review',str(error),error.question)
+                        return
                     except FactSourceRejected:
                         if source_replan_used:raise
                         source_replan_used=True
