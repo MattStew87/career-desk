@@ -708,6 +708,7 @@ function JobDetail({id,onClose,refresh,writes,openMessage}:any){
       </div>:
       <div className="detail-actions">{job.url&&(!finishing||job.apply_url&&job.apply_url!==job.url)&&<a href={job.url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Job posting</a>}
     {issue&&!finishing&&job.apply_url&&job.apply_url!==job.url&&<a href={job.apply_url} target="_blank" rel="noreferrer" className="button subtle"><ExternalLink size={15}/>Application form</a>}{!job.archived&&job.submission_state==='none'&&<>
+    {job.daily&&job.can_retry&&<button className="primary" onClick={()=>action('resume')}>{job.retry_waits_for_resume?'Queue retry for resume':'Retry application'}</button>}
     {job.daily&&job.can_continue&&job.previously_approved&&job.workflow_group!=='finding_contacts'&&['matched','queued','review'].includes(job.status)&&
       <button className="primary" onClick={async()=>{await act(()=>api('/batches/'+(job.status==='review'?'approve_review':'continue'),'POST',{id:job.last_batch,job_id:id}),'Application resumed')}}>
         {job.status==='review'?'Approve flagged role and resume':'Resume this application'}</button>}
@@ -989,10 +990,16 @@ function Sources({state,act}:any){
     finally{setPending(p=>{const next={...p};delete next[source.id];return next})}
   }
   const term=search.trim().toLowerCase();
-  const sources=state.sources.filter((s:Row)=>(s.name+' '+s.kind+' '+s.locator).toLowerCase().includes(term));
+  const matches=state.sources.filter((s:Row)=>(s.name+' '+s.kind+' '+s.locator).toLowerCase().includes(term));
+  const sources=matches.filter((s:Row)=>!s.saic);
   const enabled=sources.filter((s:Row)=>pending[s.id]??!!s.enabled).length;
   const countLabel=term?(sources.length===1?'match':'matches'):(sources.length===1?'source':'sources');
   return <div className="settings-stack">
+    {matches.filter((s:Row)=>s.saic).map((s:Row)=><section key={s.id} className="settings-card" aria-label="SAIC">
+      <Toggle checked={pending[s.id]??!!s.enabled} onChange={v=>{if(!(s.id in pending))void toggle(s,v)}} hint="9 a.m. Eastern · Scores of 75+ go to SAIC Review for manual application">SAIC</Toggle>
+      <p className="helper">{state.saic_last_success?'Last success · '+date(state.saic_last_success)+' · '+s.count+' postings':'No successful scan yet'}</p>
+      {s.last_error&&<p className="inline-error">{date(s.last_checked)} · {s.last_error.includes('posting count changed')?'The job count changed during the scan. Previous results kept.':s.last_error}</p>}
+    </section>)}
     <section className="settings-card">
       <div className="panel-heading source-toolbar">
         <div><h2>Job boards</h2><h3 aria-live="polite">{sources.length} {countLabel} · {enabled} enabled · {sources.length-enabled} disabled</h3></div>
@@ -1038,7 +1045,7 @@ function Sources({state,act}:any){
           </span>
         </label></div>
       })}</div>
-      {!sources.length&&<p className="helper">{term?'No sources match your search.':'Add a source to get started.'}</p>}
+      {!matches.length&&<p className="helper">{term?'No sources match your search.':'Add a source to get started.'}</p>}
       <p className="helper">Counts include all postings before filtering. <a href="#today">Start a search on Today</a>.</p>
     </section>
     <section className="settings-card">

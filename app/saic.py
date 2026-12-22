@@ -108,7 +108,11 @@ async def details(numbers, *, retry_missing=True):
     return jobs
 
 
-async def fetch_jobs():
+class ListingChanged(ValueError):
+    pass
+
+
+async def listing_numbers():
     numbers = []
     seen = set()
     offset = 0
@@ -125,8 +129,10 @@ async def fetch_jobs():
             raise ValueError('SAIC returned invalid pagination')
         if expected is None:
             expected = total
-        if total != expected or offset + len(rows) > expected:
-            raise ValueError('SAIC posting count changed during pagination')
+        if total != expected:
+            raise ListingChanged('SAIC posting count changed during pagination')
+        if offset + len(rows) > expected:
+            raise ValueError('SAIC returned more postings than its total')
         ids = [str(row.get('Id', '')) for row in rows]
         if any(not NUMBER.fullmatch(n) for n in ids) or len(set(ids)) != len(ids) or seen.intersection(ids):
             raise ValueError('SAIC pagination repeated or returned invalid jobs')
@@ -137,6 +143,16 @@ async def fetch_jobs():
             break
     else:
         raise ValueError('SAIC exceeded the bounded scan size')
+    return numbers
+
+
+async def fetch_jobs():
+    for attempt in range(2):
+        try:
+            numbers=await listing_numbers()
+            break
+        except ListingChanged:
+            if attempt:raise
     jobs = []
     chunks = [numbers[i:i+DETAIL_LIMIT] for i in range(0, len(numbers), DETAIL_LIMIT)]
     for start in range(0, len(chunks), 4):

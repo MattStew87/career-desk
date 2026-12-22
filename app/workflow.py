@@ -84,7 +84,21 @@ def evaluations(store):
     return result
 
 
-def queue_application(store,job_id,*,answered_task=None):
+def retry_allowed(c,job_id):
+    return bool(c.execute(f"""SELECT 1 FROM job j WHERE j.id=? AND ({GROUP_SQL})='agent_issue'
+        AND j.archived=0 AND j.submission_state='none' AND j.applied_at IS NULL AND NOT {SAIC}
+        AND (json_extract(j.fit,'$.manual_approved')=1 OR EXISTS(SELECT 1 FROM batch_item WHERE job_id=j.id AND approved=1))
+        AND EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.kind='browser' AND t.state='open'
+            AND coalesce(json_extract(t.details,'$.question'),'')='')
+        AND NOT EXISTS(SELECT 1 FROM task t WHERE t.job_id=j.id AND t.kind='browser' AND t.state='open'
+            AND (coalesce(json_extract(t.details,'$.question'),'')<>'' OR json_extract(t.details,'$.answer_submission.state') IN ('queued','preview','failed')))
+        AND NOT EXISTS(SELECT 1 FROM run WHERE job_id=j.id AND (state='running' OR (kind='apply' AND state='queued')))
+        AND NOT EXISTS(SELECT 1 FROM networking_job WHERE job_id=j.id AND state IN ('held','pending','searching','blocked','awaiting_score'))
+        AND NOT EXISTS(SELECT 1 FROM research_run WHERE job_id=j.id AND state IN ('queued','running','waiting'))
+        AND NOT EXISTS(SELECT 1 FROM posting_check WHERE job_id=j.id AND state IN ('pending','unknown','closed'))""",(job_id,)).fetchone())
+
+
+def queue_application(store,job_id,*,answered_task=None,continue_approved=False):
     job=store.job(job_id)
     if not job or is_saic(job) or job['archived'] or job['submission_state']!='none' or job['status'] in ('skipped','applied','interview','assessment','offer','rejected','withdrawn','uncertain','applying'):
         raise ValueError('This application cannot be resumed in its current state')
@@ -98,9 +112,21 @@ def queue_application(store,job_id,*,answered_task=None):
         raise ValueError('Review and approve the answer before continuing.')
     fit={**job['fit'],'manual_approved':True,'approved_at':now()}
     with store.connect(True) as c:
+        if continue_approved:
+            if not retry_allowed(c,job_id):raise ValueError('This issue changed or has unresolved blockers. Refresh before retrying')
+            current=c.execute('SELECT fit FROM job WHERE id=?',(job_id,)).fetchone()
+            fit={**json.loads(current['fit']),'manual_approved':True,'approved_at':now()}
+            if store.get('daily_sessions') and c.execute("SELECT 1 FROM daily_batch WHERE state IN ('searching','review')").fetchone():
+                raise ValueError('Finish the current search or review batch before retrying')
         c.execute("UPDATE job SET status='matched',fit=?,updated_at=? WHERE id=?",(dump(fit),now(),job_id))
         c.execute("UPDATE run SET state='cancelled' WHERE job_id=? AND kind='evaluate' AND state='queued'",(job_id,))
         c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND kind IN ('review','browser') AND state='open'",(now(),now(),job_id))
+        if continue_approved and store.get('daily_sessions'):
+            from .sessions import MEMBERS,resume_approved
+            if not c.execute(f'SELECT 1 WHERE ? IN ({MEMBERS})',(job_id,)).fetchone():
+                result=resume_approved(c,job_id)
+                if result not in ('queued','paused'):
+                    raise ValueError('Finish the current batch or resolve this application’s blockers before retrying')
     if store.get('daily_sessions'):
         from .sessions import MEMBERS
         if not store.one(f'SELECT 1 WHERE ? IN ({MEMBERS})',(job_id,)):

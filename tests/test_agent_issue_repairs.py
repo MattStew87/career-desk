@@ -535,7 +535,7 @@ async def test_paycom_visible_modal_ignores_only_contradictory_aria_hidden(store
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case',['confirmed','other_job','no','extra_terms','missing','uncited','stale'])
+@pytest.mark.parametrize('case',['confirmed','condition_label','other_job','no','extra_terms','missing','uncited','stale'])
 async def test_duties_attestation_reuses_only_current_same_job_user_confirmation(store,case):
  from app.browser import validate_reuse,DUTIES_ATTESTATION,QuestionReviewRequired,FactSourceRejected
  from app.answers import save_clean
@@ -549,10 +549,11 @@ async def test_duties_attestation_reuses_only_current_same_job_user_confirmation
   jid,_=store.upsert_job({'title':'Other role','company':'Other'})
   store.set('question_resolution:'+jid,resolution)
  control={'tag':'button','type':'button','label':answer,'group_label':DUTIES_ATTESTATION,'conditions':['I authorize a background check.'] if case=='extra_terms' else []}
+ if case=='condition_label':control.update(group_label='',conditions=[DUTIES_ATTESTATION])
  element=SimpleNamespace(evaluate=AsyncMock(return_value=control))
  source='profile:name' if case=='uncited' else 'answer:not-current' if case=='stale' else 'answer:'+aid
  action={'fact_sources':[source]}
- if case=='confirmed':await validate_reuse(store,element,action,answer,job_id=jid)
+ if case in ('confirmed','condition_label'):await validate_reuse(store,element,action,answer,job_id=jid)
  else:
   error=FactSourceRejected if case in ('uncited','stale') else QuestionReviewRequired
   with pytest.raises(error) as caught:await validate_reuse(store,element,action,answer,job_id=jid)
@@ -577,3 +578,20 @@ async def test_question_review_is_exposed_as_an_answer_instead_of_agent_issue(tm
   assert store.job(jid)['submission_state']=='none'
   assert not any(method=='POST' for method,_,_ in requests)
  finally:await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_ashby_yes_description_uses_exact_saved_resolution_once(store):
+ from app.browser import BrowserRunner,DUTIES_ATTESTATION
+ from app.answers import save_clean
+ from app.profile import Profile
+ jid,_=store.upsert_job({'title':'Backend Engineer','company':'Example'})
+ aid=save_clean(store,DUTIES_ATTESTATION,'Yes')
+ store.set('question_resolution:'+jid,{'question':'Yes\n'+DUTIES_ATTESTATION,'answer':'Yes','sources':['answer:'+aid]})
+ runner=BrowserRunner(store,None,None)
+ runner.sessions[jid]={'busy':True}
+ runner.action=AsyncMock(return_value='continue')
+ control={'tag':'button','type':'button','label':'Yes','group_label':'','conditions':[DUTIES_ATTESTATION],'id':'0:c1','value':'','disabled':False}
+ for _ in range(2):
+  await runner.fill_known(jid,{'controls':[control]},Profile())
+ runner.action.assert_awaited_once_with(jid,{'action':'click','target':'0:c1','value':'Yes','fact_sources':['answer:'+aid]})

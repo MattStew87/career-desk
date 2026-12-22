@@ -179,13 +179,14 @@ checks, security prompts and rate limits stay separate in Settings.
 ## SAIC Review
 
 The worker starts [a separate clock](saic_review.py) under its existing process
-lock. The existing enabled careers source controls the scan. On installation it
+lock. Settings → Discovery → SAIC controls the scan. On installation it
 schedules the next 09:00 in America/New_York. After downtime one overdue scan can
 run on startup. Each attempt advances the saved clock before network access.
 A failure retains the previous successful timestamp, listings and count. Look at
 the source error and the private failure event before the next morning.
 
 [The Oracle reader](saic.py) verifies complete pagination and requisition details.
+If the count changes between pages, it discards the partial list and starts over once.
 Public job slugs and Oracle requisitions use different numbers. The scan checks
 history across all stages, filters locally, then uses the existing grader without
 a networking assessment. A required current clearance blocks eligibility.

@@ -687,3 +687,26 @@ def test_manual_degree_question_uses_posting_and_real_dropdown_choices(client,mo
     assert list(s.job(jid)['answers'])==[question]
     assert not s.one("SELECT 1 FROM run WHERE kind='apply'")
     assert s.get('preferences')['paused']
+
+
+def test_retry_finished_agent_issue_is_scoped_and_rejects_repeat(client):
+    s=client.app.state.store
+    setup(s)
+    start(s)
+    jid=candidate(s,1)
+    other=candidate(s,2)
+    tick(s)
+    approve(s,[jid,other])
+    sessions.action(s,'finish',{'id':dashboard(s)['id']})
+    s.update_job(jid,status='needs_you')
+    s.task('browser','Issue','',jid,details={'question':'','intervention':'retry'})
+    route='/api/jobs/'+jid
+    assert client.get(route).json()['can_retry']
+    s.update_job(jid,submission_state='pending')
+    assert not client.get(route).json()['can_retry']
+    assert client.post(route+'/resume',json={}).status_code==400
+    s.update_job(jid,submission_state='none')
+    assert client.post(route+'/resume',json={}).status_code==200
+    assert client.post(route+'/resume',json={}).status_code==400
+    assert s.rows(sessions.MEMBERS)==[{'job_id':jid}]
+    assert not s.get('preferences')['paused']

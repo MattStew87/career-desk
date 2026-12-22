@@ -140,3 +140,33 @@ async def test_viewed_pages_survive_eviction_and_capacity_is_bounded(store,appli
         await browser.session(jobs[4])
         assert jobs[0] not in browser.sessions and len(browser.sessions)==3
     finally: await browser.close()
+
+
+@pytest.mark.asyncio
+async def test_sms_only_on_retained_lumen_verification_page(store,application_site):
+    url,handler=application_site
+    jid,_=store.upsert_job({'title':'Engineer','company':'Lumen Technologies','url':url,'status':'needs_you'})
+    store.set('profile',{'phone':'2025550101'})
+    runner=BrowserRunner(store,None,Gmail(store),allow_local=True)
+    view=BrowserView(runner)
+    try:
+        page=(await runner.session(jid))['page']
+        markup='<div role="dialog"><h2>Check your SMS</h2>We just sent an SMS to +* ***-***-0101. Enter one-time code'+6*'<input maxlength="1">'+'<button type="button" onclick="this.parentElement.remove()">Verify</button></div>'
+        await page.set_content(markup)
+        assert not (await view.handle(jid,'open',{})).get('sms')
+        await page.route('https://careers.lumen.com/**',lambda route:route.fulfill(content_type='text/html',body=markup))
+        await page.goto('https://careers.lumen.com/careers/apply')
+        lease=runner.sessions[jid]['viewer']['token']
+        screen=await view.handle(jid,'refresh',{'lease':lease})
+        assert screen['sms']
+        with pytest.raises(ValueError):
+            await view.handle(jid,'sms',{**screen,'revision':'old','code':'123456'})
+        with pytest.raises(ValueError):
+            await view.handle(jid,'sms',{**screen,'code':'12345'})
+        assert await page.locator('input').first.input_value()==''
+        result=await view.handle(jid,'sms',{**screen,'code':'123456'})
+        assert result['released'] and not view.status(jid)['held'] and not await page.locator('input').count()
+        assert not handler.submissions
+        assert store.job(jid)['submission_state']=='none'
+    finally:
+        await runner.close()

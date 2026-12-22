@@ -152,3 +152,24 @@ async def test_saic_accepts_published_talent_requisition_numbers(monkeypatch):
     job=(await saic.details(['T2507716']))[0]
     assert saic.job_number(job['url'])=='T2507716'
     assert discovery.job_key(job['url'])==saic.key('T2507716')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stable',[True,False])
+async def test_changed_count_restarts_once_without_mixing_pages(monkeypatch,stable):
+    offsets=[]
+    async def request(resource,**kwargs):
+        offset=int(kwargs['finder'].split('offset=')[1].split(',')[0])
+        offsets.append(offset)
+        total=2 if not offset or stable and len(offsets)==4 else 3
+        return {'items':[{'Offset':offset,'TotalJobsCount':total,'requisitionList':[{'Id':str(len(offsets))}]}]}
+    async def details(numbers):
+        return numbers
+    monkeypatch.setattr(saic,'request',request)
+    monkeypatch.setattr(saic,'details',details)
+    if stable:
+        assert await saic.fetch_jobs()==['3','4']
+    else:
+        with pytest.raises(ValueError,match='count changed'):
+            await saic.fetch_jobs()
+    assert offsets==[0,1,0,1]

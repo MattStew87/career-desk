@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import math
+import re
 from urllib.parse import urlsplit
 
 from .store import now, uid
@@ -27,6 +28,47 @@ async def challenge_point(page,x,y):
     return challenge_url(frame.url) and await frame.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return !!e&&!e.closest('a,audio,input[type=file]')}",[local_x,local_y])
 
 
+async def lumen_sms(page,store,jid):
+    url=urlsplit(page.url)
+    if url.scheme!='https' or url.netloc!='careers.lumen.com' or url.path.rstrip('/')!='/careers/apply':
+        return None
+    job=store.job(jid)
+    if job['company']!='Lumen Technologies' or job['status']!='needs_you' or job['archived'] or job['submission_state']!='none':
+        return None
+    phone=re.sub(r'[^0-9]','',store.get('profile',{}).get('phone',''))
+    heading=page.get_by_text('Check your SMS',exact=True)
+    if len(phone)<10 or await heading.count()!=1 or not await heading.is_visible():
+        return None
+    panel=heading.locator('xpath=ancestor::*[count(.//input)=6 and .//button[normalize-space(.)="Verify"]][1]')
+    if await panel.count()!=1:
+        return None
+    text=await panel.inner_text(timeout=1500)
+    if 'Enter one-time code' not in text or not re.search(r'sent an SMS to [*+() -]+'+phone[-4:]+r'\b',text):
+        return None
+    fields=panel.locator('input:visible:is([maxlength="1"],[autocomplete="one-time-code"],[inputmode="numeric"])')
+    verify=panel.get_by_role('button',name='Verify',exact=True)
+    if await fields.count()==6 and await verify.count()==1 and await verify.is_visible():
+        return fields,verify
+
+
+async def enter_sms(page,store,jid,code):
+    target=await lumen_sms(page,store,jid)
+    if not target or not isinstance(code,str) or not re.fullmatch('[0-9]{6}',code):
+        raise ValueError('Check the six digits and refresh the Lumen verification screen.')
+    fields,verify=target
+    try:
+        for index,digit in enumerate(code):
+            await fields.nth(index).fill(digit,timeout=1500)
+        await verify.click(timeout=2000)
+        await verify.wait_for(state='hidden',timeout=5000)
+    except Exception:
+        raise ValueError('Could not confirm SMS verification. Refresh the screen to check Lumen.') from None
+    finally:
+        for field in await fields.all():
+            try:await field.fill('',timeout=500)
+            except Exception:pass
+
+
 class BrowserView:
     def __init__(self,browser):
         self.browser=browser
@@ -39,7 +81,7 @@ class BrowserView:
 
     async def handle(self,jid,action,body):
         async with self.lock:
-            if action not in ('open','refresh','click','scroll','release','finish'): raise ValueError('Unknown browser view action')
+            if action not in ('open','refresh','click','scroll','sms','release','finish'): raise ValueError('Unknown browser view action')
             async with self.browser.session_lock:
                 s=self.browser.sessions.get(jid)
                 if not s or s['page'].is_closed():
@@ -63,9 +105,14 @@ class BrowserView:
                     await self.browser.save(jid)
                 finally: s.pop('viewer',None)
                 return {'released':True,'confirmed':confirmed}
-            if action in ('click','scroll'):
+            if action in ('click','scroll','sms'):
                 if not body.get('revision') or body.get('revision')!=lease.get('revision'): raise ValueError('The image is out of date. Refresh the screen before interacting.')
-                if action=='click':
+                if action=='sms':
+                    await enter_sms(page,self.browser.store,jid,body.get('code'))
+                    await self.browser.save(jid)
+                    s.pop('viewer',None)
+                    return {'released':True,'message':'SMS screen closed. Select Retry application to continue.'}
+                elif action=='click':
                     job=self.browser.store.job(jid)
                     if job['archived'] or job['submission_state']=='confirmed' or job['status'] in ('skipped','withdrawn','rejected','applied','interview','assessment','offer'):
                         raise ValueError('This application screen is available for inspection only.')
@@ -88,5 +135,5 @@ class BrowserView:
                 raise ValueError('The live page is no longer available. Open the screen again.') from None
             lease['revision']=uid()
             viewport=page.viewport_size or {'width':1280,'height':900}
-            return {'available':True,'image':'data:image/jpeg;base64,'+base64.b64encode(data).decode(),
+            return {'available':True,'sms':bool(await lumen_sms(page,self.browser.store,jid)),'image':'data:image/jpeg;base64,'+base64.b64encode(data).decode(),
                     **viewport,'host':urlsplit(page.url).hostname,'lease':lease['token'],'revision':lease['revision'],'expires':lease['until']}

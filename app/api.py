@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import contact_email, sessions
+from . import contact_email, sessions, saic_review
 from .sessions.engine import dashboard
 from . import networking, discovery, documents, workflow, intake, models, knowledge, clarification, usage, recovery, matching, company_policy
 from .browser import BrowserRunner
@@ -221,7 +221,7 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
                 ) SELECT name,archived,count(*) count FROM stages GROUP BY archived,name"""),
                 'capacity':workflow.capacity(store),
                 'documents':store.rows("SELECT id,name,kind,created_at,email,approved,parent_id FROM document WHERE purpose='resume' AND deleted_at IS NULL ORDER BY created_at DESC"),
-                'sources':store.rows('SELECT * FROM source ORDER BY name') if sources else [],'answers':[{**a,'category':knowledge.answer_category(a['question'])} for a in store.rows("SELECT a.*,coalesce(r.state,'ready') review_state,coalesce(r.note,'') review_note FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')<>'superseded' ORDER BY a.question")] if answers else [],
+                'sources':[{**source,'saic':saic_review.dedicated(source)} for source in store.rows('SELECT * FROM source ORDER BY name')] if sources else [],'answers':[{**a,'category':knowledge.answer_category(a['question'])} for a in store.rows("SELECT a.*,coalesce(r.state,'ready') review_state,coalesce(r.note,'') review_note FROM answer a LEFT JOIN answer_review r ON r.answer_id=a.id WHERE coalesce(r.state,'ready')<>'superseded' ORDER BY a.question")] if answers else [],
                 'evidence':store.rows('SELECT * FROM evidence ORDER BY category,id') if answers else [],
                 'base_resume_review_pending':store.get('base_resume_review_pending',False),
                 'resume_pair':store.get('resume_pair'),
@@ -472,6 +472,10 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             if task['kind']=='browser' and task['details'].get('question'):
                 task['related']=peers(store,task['id'])
         job['workflow_group']=store.one(f'SELECT {workflow.GROUP_SQL} name FROM job j WHERE j.id=?',(jid,))['name']
+        with store.snapshot_connection() as db:
+            job['can_retry']=workflow.retry_allowed(db,jid) and not browser.manual_active(jid)
+            if job['daily'] and db.execute("SELECT 1 FROM daily_batch WHERE state IN ('searching','review')").fetchone():job['can_retry']=False
+        job['retry_waits_for_resume']=bool(store.get('preferences',{}).get('paused',True) and (not job['daily'] or batch and batch['state']!='finished'))
         attempt=store.one("SELECT max(created_at) stamp FROM event WHERE job_id=? AND kind='submitting'",(jid,))
         job['receipt_watch_until']=(attempt['stamp'] or 0)+300 if job['submission_state']=='pending' else 0
         job['resume_variant']=store.one('SELECT * FROM job_document WHERE job_id=?',(jid,))
@@ -537,7 +541,8 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             if action=='reported':
                 return sessions.report(store,jid,body)
             if action in ('approve','resume','evaluate') and not store.one(f"SELECT 1 WHERE ? IN ({sessions.MEMBERS})",(jid,)):
-                raise ValueError('This job is outside the active approved batch')
+                if action!='resume' or not store.one('SELECT 1 FROM batch_item WHERE job_id=? AND approved=1',(jid,)):
+                    raise ValueError('This job is outside the active approved batch')
         if action=='evaluate':
             if job['archived'] or job['submission_state']!='none' or job['status'] not in ('saved','discovered','review','matched','needs_you'):
                 raise ValueError('Only an unsubmitted, active job can be evaluated')
@@ -551,7 +556,12 @@ def create_app(data_dir:Path|None=None,*,run_worker=True,bootstrap=True):
             store.event('evaluation_requested','Fit evaluation queued',jid)
             return {'ok':True,**workflow.queue_feedback(store,'evaluate')}
         elif action in ('approve','resume'):
-            feedback=workflow.queue_application(store,jid)
+            if action=='resume':
+                if browser.manual_active(jid) or store.one("SELECT 1 FROM run WHERE job_id=? AND kind='apply' AND state='running'",(jid,)):
+                    raise ValueError('Close the manual application or wait for its current attempt before retrying')
+                if store.one("SELECT 1 FROM task WHERE job_id=? AND kind='browser' AND state='open' AND coalesce(json_extract(details,'$.question'),'')<>''",(jid,)):
+                    raise ValueError('Answer the current question before retrying')
+            feedback=workflow.queue_application(store,jid,continue_approved=action=='resume')
             store.event('approved','Application queued by you',jid)
             return {'ok':True,**feedback}
         elif action in ('skip','stop'):

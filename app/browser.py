@@ -109,18 +109,22 @@ DUTIES_ATTESTATION='By selecting YES and submitting this application, I confirm 
 
 def confirmed_duties_sources(store,bank,job_id,control,value):
     question=control.get('group_label') or control.get('label','')
+    if not control.get('group_label') and question.strip().casefold()=='yes' and len(control.get('conditions',()))==1:
+        question=control['conditions'][0]
     key=form_answers.question_key(question)
     if not job_id or key!=form_answers.question_key(DUTIES_ATTESTATION) or str(control_choice(control,value)).casefold()!='yes':return set()
     if any(form_answers.question_key(text) not in ('',key,form_answers.question_key(control.get('label',''))) for text in control.get('conditions',())):return set()
     resolved=store.get('question_resolution:'+job_id,{})
     if str(resolved.get('answer','')).casefold()!='yes' or not bank.sources_current(resolved.get('sources'),value=resolved.get('answer'),at=resolved.get('at')):return set()
-    prompt=form_answers.question_key(resolved.get('question',''))
+    def prompt_key(text):
+        return key if text=='Yes\n'+DUTIES_ATTESTATION else form_answers.question_key(text)
+    prompt=prompt_key(resolved.get('question',''))
     if not all(term in prompt for term in ('reviewed','job description','essential duties','reasonable accommodation')):return set()
     if prompt!=key and form_answers.question_key(store.job(job_id)['title']) not in prompt:return set()
     approved=set()
     for source in resolved.get('sources',()):
         parts=source.split(':');row=bank.by_id.get(parts[1]) if len(parts)>1 and parts[0]=='answer' else None
-        if row and row['source']=='user' and row['answer'].casefold()=='yes' and form_answers.question_key(row['question'])==prompt:approved.add(row['id'])
+        if row and row['source']=='user' and row['answer'].casefold()=='yes' and prompt_key(row['question'])==prompt:approved.add(row['id'])
     return approved
 
 
@@ -580,6 +584,10 @@ class BrowserRunner:
 
     async def wait_for_user(self,job_id,title,body,question='',choices=None,*,already_blocked=False):
         if not already_blocked:self.store.update_job(job_id,status='needs_you')
+        if not question and job_id in self.sessions and urlsplit(self.sessions[job_id]['page'].url).hostname=='careers.lumen.com':
+            if await self.sessions[job_id]['page'].get_by_text('Check your SMS',exact=True).first.is_visible():
+                title='SMS verification required'
+                body='Open View application screen and enter the code from Lumen. Close the screen after verification and select Retry application.'
         if not question and title in ('Application needs your input','Application route needs attention'):
             if re.search(r'off[- ]platform|off LinkedIn|external.*route|employer.*URL.*unavailable',body,re.I):
                 title='Employer application link needs review';choices={**(choices or {}),'blocker':'external_route'}
@@ -1348,6 +1356,9 @@ class BrowserRunner:
                         raise ApplicationStepLimit('The application reached its per-attempt time limit')
                     observation=await self.observe(job_id)
                     if await self.posting_outcome(job_id,observation):return
+                    if 'Check your SMS' in observation['text'] and urlsplit(s['page'].url).hostname=='careers.lumen.com':
+                        await self.wait_for_user(job_id,'SMS verification required','Phone verification is waiting on the Lumen application screen.')
+                        return
                     verification=await self.fill_emailed_code(job_id,now()-300,observation)
                     if verification=='missing':
                         await self.wait_for_user(job_id,'Waiting for the emailed security code','Gmail was checked immediately and retried for 30 seconds, but no matching code arrived. Retry with the agent to check Gmail again.')
@@ -1480,6 +1491,12 @@ class BrowserRunner:
         changed=False
         for control in observation['controls']:
             question=control.get('group_label') or control['label']
+            if control['tag']=='button' and control.get('type')=='button' and control['label']=='Yes' and not control.get('disabled') and not control.get('checked') and not session.get('duties_confirmed'):
+                approved=confirmed_duties_sources(self.store,bank,job_id,control,'Yes')
+                if approved:
+                    await self.action(job_id,{'action':'click','target':control['id'],'value':'Yes','fact_sources':['answer:'+aid for aid in approved]})
+                    session['duties_confirmed']=True
+                    return True
             if not control_allowed(bank, control):continue
             if referral and knowledge.is_source_question(question,company) and not control['value'] and not control['disabled']:
                 value=referral['answer'].strip()
