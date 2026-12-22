@@ -337,23 +337,6 @@ async def test_gmail_reclassification_restores_actionable_mail_to_inbox(store):
     assert calls==[{'ids':['msg'],'addLabelIds':[MAIL_LABELS['interview'],'INBOX'],'removeLabelIds':[MAIL_LABELS['receipt']]}]
 
 
-@pytest.mark.asyncio
-async def test_source_growth_validates_boards_and_preserves_disabled_sources(store,monkeypatch):
-    from app import discovery
-    monkeypatch.setattr(discovery,'watchlist_candidates',AsyncMock(return_value=[]))
-    store.execute('INSERT INTO source(id,kind,name,locator,enabled) VALUES(?,?,?,?,0)',('old','ashby','Existing','existing'))
-    async def fetch(url,**kwargs):
-        if '/search_' in url:return httpx.Response(200,json={'hits':[{'title':'Ask HN: Who is hiring?','objectID':'1'}]})
-        return httpx.Response(200,json={'text':'https://jobs.ashbyhq.com/existing https:&#x2F;&#x2F;jobs.ashbyhq.com&#x2F;realnew https://jobs.ashbyhq.com/nojobs','children':[]})
-    async def board(source):return [{'title':'Software Engineer'}] if source['locator']=='realnew' else []
-    monkeypatch.setattr(discovery,'fetch',fetch);monkeypatch.setattr(discovery,'fetch_source',board)
-    assert await discovery.expand_sources(store)==1
-    assert store.one("SELECT enabled FROM source WHERE id='old'")['enabled']==0
-    assert store.one("SELECT enabled FROM source WHERE locator='realnew'")['enabled']==1
-    assert not store.one("SELECT id FROM source WHERE locator='nojobs'")
-    assert await discovery.expand_sources(store)==0
-
-
 def test_all_selectable_reasoning_models_have_explicit_prices():
     for model in ('gpt-6.2-astra','gpt-6.2-sol','gpt-6-astra','gpt-6.1-sol','gpt-6.1-terra','gpt-6-sol','gpt-6-luna'):
         assert prices(model) and estimate(model,1000,100)>0

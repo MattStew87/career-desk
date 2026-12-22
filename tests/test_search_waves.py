@@ -101,19 +101,3 @@ async def test_third_import_failure_stays_stopped(store,expired):
     finally:
         loop.cancel()
         await asyncio.gather(loop,return_exceptions=True)
-
-
-def test_company_schedule_reads_one_snapshot(store,monkeypatch):
-    from app import company_boards
-    setup(store)
-    start(store)
-    for i in range(5):stage(store,i)
-    store.set('company_board_checks',{f'example {i}':{'state':'not_found','hiring_links':[]} for i in range(5)})
-    calls=[]
-    original=store.connect
-    def count(*args,**kwargs):
-        calls.append(1)
-        return original(*args,**kwargs)
-    monkeypatch.setattr(store,'connect',count)
-    company_boards.schedule(store)
-    assert len(calls)==1

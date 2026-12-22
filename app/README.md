@@ -6,8 +6,8 @@ persistent lanes and respects pause, provider and application batch controls.
 
 ## Follow a role
 
-1. [discovery.py](discovery.py) reads job sources. [company_boards.py](company_boards.py)
-   validates employer feeds. [posting_health.py](posting_health.py) checks individual roles.
+1. [discovery.py](discovery.py) reads registered job sources. [posting_health.py](posting_health.py)
+   checks individual roles. New employer boards are not searched or registered automatically.
 2. [matching.py](matching.py) evaluates eligibility and fit. [location_policy.py](location_policy.py)
    treats the selected office cities as local areas. Neighbor names require a state
    qualifier. Check the explicit list there before expanding regional coverage.
@@ -129,7 +129,7 @@ with an exact role and timing match. Verification codes never confirm a job.
 
 [The parser](wellfound.py) reads email content, including HTML links missing
 from the text alternative. [Routing](alert_import.py) records employer names
-for the ordinary company board checks. Clear alerts with usable evidence need
+in message history. Direct posting links enter the ordinary import pipeline. Clear alerts with usable evidence need
 no model call. For unusual wording the mail classifier can identify employer
 names that appear verbatim in visible text.
 

@@ -5,7 +5,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from . import company_boards, discovery, saic_review, wellfound
+from . import source_policy, discovery, saic_review, wellfound
 from .job_links import board_job_key, posting_url
 from .store import dump, now
 
@@ -154,8 +154,8 @@ def stage_links(store,msg,links,*,history=None,apply=True):
 def record(store,msg,alert,platform='Wellfound'):
     leads={}
     for raw in alert.companies:
-        name=company_boards.company_name(raw)
-        key=company_boards.normalized(name)
+        name=source_policy.company_name(raw)
+        key=source_policy.normalized(name)
         if key and key not in ('wellfound','angellist','handshake','linkedin') and not saic_review.identity(name):
             leads.setdefault(key,name)
     seen=stage_links(store,msg,alert.postings)
@@ -166,11 +166,6 @@ def record(store,msg,alert,platform='Wellfound'):
                  f'{platform} alert saved. No verified employer name or supported posting link found.')
     details.update(category='job_alert',summary=summary,companies=list(leads.values()),posting_keys=sorted(seen))
     with store.connect(True) as db:
-        for key,name in leads.items():
-            origin='https://joinhandshake.com/' if platform=='Handshake' else 'https://wellfound.com/jobs'
-            db.execute("""INSERT OR IGNORE INTO company_lead(id,name,source,url,details,state,created_at)
-                          VALUES(?,?,?,?,?,'new',?)""",
-                       (platform.lower()+':'+key,name,platform,origin,dump({'message_id':msg['id']}),msg['received_at']))
         db.execute("UPDATE message SET processed=1,category='job_alert',details=? WHERE id=?",
                    (dump(details),msg['id']))
         db.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE dedup_key=? AND state='open'",

@@ -147,7 +147,7 @@ function GroupBadge({group,previousScore,status,evaluation,interviewStage}:any){
 
 const activityLabels:Record<string,string>={
   apply:'Applying',evaluate:'Grading',scan:'Finding jobs',import:'Importing jobs',
-  posting_check:'Checking postings',company_board:'Checking job boards',mail:'Checking email',
+  posting_check:'Checking postings',mail:'Checking email',
   contact_email:'Finding contact emails',network_score:'Reviewing contacts',
   questions:'Reviewing questions',answer:'Processing answers',portal:'Checking portals'
 };
@@ -160,7 +160,7 @@ function RunningNow({worker,online}:{worker:Row,online:boolean}){
     group.push(lane);
     groups.set(lane.kind,group);
   }
-  const icons:Record<string,typeof Activity>={apply:BriefcaseBusiness,evaluate:SlidersHorizontal,scan:Search,import:Download,mail:Inbox,posting_check:CheckCircle2,company_board:Search,answer:FileText};
+  const icons:Record<string,typeof Activity>={apply:BriefcaseBusiness,evaluate:SlidersHorizontal,scan:Search,import:Download,mail:Inbox,posting_check:CheckCircle2,answer:FileText};
   return <section className="panel overview-panel running-now">
     <div className="run-heading"><h3>Running now</h3>
       <span className={online?'run-live':''}><Activity size={15} aria-hidden/>{!online?'Unavailable':lanes.length?lanes.length+' active':'Worker online'}</span>
@@ -983,11 +983,6 @@ function Connections({state,act,busy}:any){
 function Sources({state,act}:any){
   const [search,setSearch]=useState(''),[pending,setPending]=useState<Record<string,boolean>>({});
   const [adding,setAdding]=useState(false),[saving,setSaving]=useState(false);
-  const [readerSearch,setReaderSearch]=useState('');
-  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
-  function toggleGroup(key:string,open:boolean){
-    setExpanded(groups=>({...groups,[key]:open}));
-  }
   async function toggle(source:Row,enabled:boolean){
     setPending(p=>({...p,[source.id]:enabled}));
     try{await act(()=>api('/sources/'+source.id,'PUT',{enabled}),'Source updated')}
@@ -1047,34 +1042,10 @@ function Sources({state,act}:any){
       <p className="helper">Counts include all postings before filtering. <a href="#today">Start a search on Today</a>.</p>
     </section>
     <section className="settings-card">
-      <h2>Early leads</h2>
-      <p className="helper">Discovery looks for official job boards for new companies. Verified boards join the sources above.</p>
+      <h2>Hiring discussions</h2>
+      <p className="helper">Import individual job postings linked in Hacker News hiring discussions.</p>
       <Toggle checked={state.preferences.hn_enabled} onChange={v=>act(()=>api('/preferences','PUT',{hn_enabled:v}),'Hiring feed updated')} hint="Hacker News · Who is hiring?">Hiring discussions</Toggle>
       {state.discovery_health?.hn_error&&<p className="inline-error">{state.discovery_health.hn_error}</p>}
-      <Toggle checked={state.preferences.sec_enabled} onChange={v=>act(()=>api('/preferences','PUT',{sec_enabled:v}),'Funding signals updated')} hint="SEC Form D filings identify technology companies to research.">Funding notices</Toggle>
-      {state.discovery_health?.sec_error&&<p className="inline-error">{state.discovery_health.sec_error}</p>}
-      {state.discovery_leads?.length>0&&<details className="panel-fold" onToggle={e=>toggleGroup('discovery_leads',e.currentTarget.open)}>
-        <summary>Early company leads · {state.discovery_leads.length}</summary>
-        <p className="helper">Verified job links enter scoring. Company leads alone never trigger outreach.</p>
-        {expanded.discovery_leads&&state.discovery_leads.map((lead:Row)=>{
-          let info=lead.details;
-          if(typeof info==='string'){
-            try{info=JSON.parse(info)}catch{info=null}
-          }
-          return <div className="answer-item" key={lead.id}><a href={lead.url} target="_blank" rel="noreferrer">{lead.name}</a><small>{lead.source}</small><p>{info?.note||info?.text?.slice(0,500)}</p></div>
-        })}
-      </details>}
-      {state.company_watchlist?.length>0&&<details className="panel-fold" onToggle={e=>toggleGroup('company_watchlist',e.currentTarget.open)}>
-        <summary>AI company watchlist · {state.company_watchlist.length}</summary>
-        <p className="helper">Checked weekly for working feeds with relevant technical openings.</p>
-        {expanded.company_watchlist&&state.company_watchlist.map((company:Row)=><div className="answer-item" key={company.name}><a href={company.url} target="_blank" rel="noreferrer">{company.name}</a><small>{company.state}</small></div>)}
-      </details>}
-      {state.reader_checks?.length>0&&<details className="panel-fold" onToggle={e=>toggleGroup('reader_checks',e.currentTarget.open)}>
-        <summary>Job board reader tests · {state.reader_checks.length}</summary>
-        <p className="helper">These are saved results. Career Desk tests whether it can extract openings and application links before adding a board. Only temporary failures retry, up to three attempts total.</p>
-        <input type="search" aria-label="Search reader tests" value={readerSearch} onChange={e=>setReaderSearch(e.target.value)} placeholder="Search companies or results"/>
-        {expanded.reader_checks&&state.reader_checks.filter((r:Row)=>(r.company+' '+r.state+' '+(r.reason||'')+(['exhausted','unavailable'].includes(r.state)?' stopped':'')).toLowerCase().includes(readerSearch.trim().toLowerCase())).map((r:Row)=><div className="answer-item" key={r.board}><a href={r.board} target="_blank" rel="noreferrer">{r.company}</a><small>{['exhausted','unavailable'].includes(r.state)?'Stopped':pretty(r.state)} · {r.attempts||0} {r.attempts===1?'attempt':'attempts'}</small>{r.reason&&<p>{r.reason}</p>}</div>)}
-      </details>}
     </section>
   </div>
 }

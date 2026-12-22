@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from .company_boards import aggregate
+from .source_policy import aggregate
 from .company_policy import company_key
 from .net import fetch, free_contact_source
 

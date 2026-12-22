@@ -127,7 +127,7 @@ async def test_no_partial_publication_on_grading_failure(store,monkeypatch):
 async def test_normal_discovery_skips_official_and_syndicated_jobs(store,monkeypatch):
     board(store)
     sessions.action(store,'start',{'id':None})
-    store.set('source_expansion_at',now())
+
     store.execute("INSERT INTO source(id,kind,name,locator,enabled) VALUES('other','careers','Other','https://example.org',1)")
     read=AsyncMock(return_value=[post(33,company='Unknown'),post(34,company='Science Applications International Corporation',
                         url='https://example.org/34',apply_url='',external_key='other:34',source='external')])

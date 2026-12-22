@@ -237,3 +237,38 @@ interview browser flow passed. Interview badges now show their actual scheduling
 stage, with related subtle colors; application status filters have visible
 backgrounds/borders and a clear selected state. The stage selector remains on
 Details only. Private evidence is under `.test-output/production-scope-v3/`.
+
+
+### Employer-board discovery retired
+
+At the user's request, automatic company-board finding and source expansion are
+removed. This supersedes earlier reader-inventory/expansion plans in this ADR.
+Company-lead collection, SEC funding signals, static company watchlist search,
+missing-feed replacement search, expansion diagnostics and their UI are retired.
+Historical company leads, attempt records, source rows, evidence and backups are
+preserved; no historical data migration or deletion is required.
+
+Registered native/generated feeds, AI job feeds, individual Hacker News job
+imports and source editing remain. Repairs validate the extraction template of
+an existing registered generated source; they cannot discover or register boards.
+Grading batching and compact matching remain enabled, automation remains paused.
+
+
+Removal validation covers retention of failed registered feeds, no automatic board
+registration from saved applied-job URLs, inert historical company leads, and
+company-only HN comments. Direct alert posting imports and existing generated
+reader repairs remain covered. The Sources browser flow verifies registered
+source controls and HN imports without retired discovery panels on desktop and
+mobile. A bounded import/reference audit removed orphan imports and expansion
+fixtures; maintained grading/evidence tools and historical ADRs remain.
+
+
+The broad isolated regression completed with 1,534 passing and three skipped
+checks. Its one failure used an already-collected obsolete performance fixture
+that expected retired board-check history in the full API response. The fixture
+now uses maintained saved-answer data, preserves the lightweight-state contract,
+and passes all ten performance checks. Focused removal, source, reader repair,
+alert import, HN, session and networking checks also pass. The frontend build and
+desktop/mobile Sources browser checks pass. This was one broad run, followed by
+the corrected affected test; it is not reported as an entirely green broad run
+at one identical collection snapshot.

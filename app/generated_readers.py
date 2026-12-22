@@ -12,7 +12,7 @@ import re
 from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 from .public_reader import read
-from .store import now, dump
+from .store import now
 
 VERSION=1
 PARSER_REVISION=3
@@ -193,51 +193,3 @@ def stopped(store,source):
     program=validate(json.loads(source['locator']))
     status=store.get(attempt_key(source['name'],program['board']),{})
     return status.get('state')=='unavailable' or status.get('attempts',0)>=3
-
-
-async def maintain(store,company,url,*,controls,maintenance=False,source_id=None):
-    """Persist candidate evidence, promote atomically, retain the previous version."""
-    from .company_boards import paused
-    key=attempt_key(company,url)
-    previous=store.get(key,{})
-    if previous.get('state')=='unavailable' or previous.get('attempts',0)>=3 or previous.get('next_attempt',0)>now():return None
-    attempts=previous.get('attempts',0)+1
-    if not maintenance and paused(store):return None
-    stamp=now();folder=store.root/'evidence'/'generated-readers';folder.mkdir(exist_ok=True,mode=0o700)
-    artifact=folder/(key.split(':')[1]+'-'+str(int(stamp*1000))+'.json')
-    diagnostics={}
-    # Reserve an attempt before I/O so interruption or a process restart cannot
-    # reset the budget. A concurrent check sees the persisted cooldown.
-    reserved={'company':company,'board':url,'state':'checking','attempts':attempts,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))}
-    with store.connect(True) as con:
-        row=con.execute('SELECT value FROM setting WHERE key=?',(key,)).fetchone()
-        if (json.loads(row[0]) if row else {})!=previous:return None
-        con.execute('INSERT INTO setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,dump(reserved)))
-    artifact.write_text(dump({'company':company,'board':url,'state':'checking','started_at':stamp}))
-    try:
-        program=await asyncio.wait_for(build(company,url,diagnostics),65)
-        artifact.write_text(dump({'company':company,'candidate':program,'state':'validated'}))
-        with store.connect(True) as con:
-            current={k:json.loads(r[0]) if (r:=con.execute('SELECT value FROM setting WHERE key=?',(k,)).fetchone()) else None for k in controls}
-            if current!=controls or (not maintenance and paused(store)):raise ValueError('Run controls changed')
-            if source_id:
-                source=con.execute('SELECT * FROM source WHERE id=?',(source_id,)).fetchone()
-                if not source or not source['enabled'] or source['kind']!='generated':raise ValueError('Source changed or disabled')
-                con.execute('UPDATE source SET locator=?,last_error=NULL WHERE id=?',(dump(program),source_id))
-            else:
-                existing=con.execute('SELECT id FROM source WHERE lower(name)=lower(?)',(company,)).fetchone()
-                if existing:return existing['id']
-                from .store import uid
-                source_id=uid()
-                con.execute('INSERT INTO source(id,kind,name,locator,enabled) VALUES(?,?,?,?,1)',(source_id,'generated',company,dump(program)))
-        store.set(key,{'company':company,'board':url,'state':'validated','attempts':0,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))})
-        store.event('reader','Generated reader passed tests',details={'source_id':source_id,'artifact':str(artifact.relative_to(store.root))})
-        return source_id
-    except asyncio.CancelledError:
-        artifact.write_text(dump({'company':company,'board':url,'state':'interrupted','diagnostics':diagnostics}))
-        store.set(key,{**reserved,'state':'exhausted' if attempts>=3 else 'interrupted','reason':'Check interrupted; attempt retained and cooldown applied'})
-        raise
-    except Exception as e:
-        artifact.write_text(dump({'company':company,'board':url,'state':'failed','diagnostics':diagnostics,'error':str(e)[:500] if isinstance(e,ValueError) else type(e).__name__+': reader validation incomplete'}))
-        store.set(key,{'company':company,'board':url,'reason':str(e)[:500] if isinstance(e,ValueError) else type(e).__name__+': reader validation incomplete','state':'unavailable' if isinstance(e,ValueError) else ('exhausted' if attempts>=3 else 'failed'),'attempts':attempts,'next_attempt':stamp+86400,'artifact':str(artifact.relative_to(store.root))})
-        return None

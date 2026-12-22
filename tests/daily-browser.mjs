@@ -9,21 +9,19 @@ await mkdir(directory,{recursive:true});
 const server=spawn(path.join(root,'.venv/bin/python'),['-c',`
 from pathlib import Path
 import sys,uvicorn,asyncio
-from app import api, discovery, worker, company_boards
+from app import api, discovery, worker
 from app.sessions import schema, engine
 from app.store import now
 app=api.create_app(Path(sys.argv[1]),bootstrap=False)
 s=app.state.store
 s.set('preferences',{'paused':True,'daily_volume_uncapped':True,'hn_enabled':False,'telegram_enabled':False})
 s.set('profile',{'name':'Example Candidate','salary_default':115000,'country':'United States','auto_submit':True,'apply_with_missing_terms':True})
-s.set('source_expansion_at',now())
 from app.answers import save_clean
 save_clean(s,'Have you ever worked for or been employed by any company other than Sample Co?','No')
 s.execute("INSERT INTO source(id,kind,name,locator) VALUES('x','ashby','Example','x')")
 schema.activate(s)
 api.readiness=worker.readiness=engine.readiness=lambda _: []
 app.state.worker.ai_ready=lambda:True
-company_boards.schedule=lambda _:None
 async def board(source):
     return [dict(title='Data Engineer',company='Example '+str(i),description='Build production data pipelines.',source='ashby:x',
            url='https://example.org/jobs/'+str(i),external_key=str(i),location='Remote US') for i in range(5)]

@@ -4,7 +4,6 @@ import pytest
 
 from app import discovery, matching, roles
 from app.profile import Profile
-from app.store import now
 from test_core import store
 
 
@@ -75,7 +74,6 @@ def test_ordered_search_defaults():
 async def test_discovery_queues_ai_and_crypto_alongside_backend(store, monkeypatch):
     store.set('preferences', {'paused': False})
     store.set('profile', Profile().model_dump())
-    store.set('source_expansion_at', now())
     store.execute('INSERT INTO source(id,kind,name,locator) VALUES(?,?,?,?)', ('roles', 'ashby', 'Example', 'example'))
     titles = ['Backend Engineer', 'AI Technical Consultant', 'Blockchain Indexing Engineer', 'Data Engineer',
               'AI Sales Engineer', 'Senior AI Architect']

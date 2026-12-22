@@ -58,7 +58,7 @@ class Worker:
         await self.research.start()
         self.proactive.start()
         self.runner=asyncio.create_task(self.loop(('apply',)))
-        self.background=asyncio.create_task(self.loop(('scan','posting_check','company_board','contact_email')))
+        self.background=asyncio.create_task(self.loop(('scan','posting_check','contact_email')))
         self.extra_workers=[asyncio.create_task(self.loop(kinds)) for kinds in [('apply',),('import',),('mail',),('answer','questions'),('reader_repair',),*[('evaluate','network_score')]*3]]
         from .saic_review import clock
         self.extra_workers.append(asyncio.create_task(clock(self.store,self.ai)))
@@ -71,9 +71,8 @@ class Worker:
                 p=Preferences(**self.store.get('preferences',{})); stamp=now()
                 daily=self.store.get('daily_sessions')
                 if (not daily or not p.paused) and stamp-self.store.get('posting_checks_scheduled',0)>=300:
-                    from . import posting_health, company_boards
+                    from . import posting_health
                     posting_health.schedule(self.store)
-                    await asyncio.to_thread(company_boards.schedule,self.store)
                     from .contact_email import schedule as schedule_emails
                     schedule_emails(self.store)
                     self.store.set('posting_checks_scheduled',stamp)
@@ -155,9 +154,6 @@ class Worker:
         elif kind=='reader_repair':
             from .reader_repairs import repair
             await repair(self.store,payload['source_id'])
-        elif kind=='company_board':
-            from .company_boards import discover
-            await discover(self.store,payload['company'])
         elif kind=='import':
             from .job_import import import_posting
             async with asyncio.timeout(45):
@@ -356,7 +352,7 @@ class Worker:
                     excluded_job=self.store.job(run['job_id'])
                     if excluded_job and company_policy.excluded(self.store.get('profile',{}),excluded_job):
                         self.store.finish(run['id'],'cancelled','Employer excluded from job bot');continue
-                delayed=(p.paused and run['kind'] in ('scan','company_board','contact_email','reader_repair','evaluate','network_score','apply','questions')) or (run['kind'] in ('evaluate','network_score','answer','questions') and not self.ai_ready())
+                delayed=(p.paused and run['kind'] in ('scan','contact_email','reader_repair','evaluate','network_score','apply','questions')) or (run['kind'] in ('evaluate','network_score','answer','questions') and not self.ai_ready())
                 if run['kind']=='apply':
                     job=self.store.job(run['job_id'])
                     from .experience_policy import exclusion,skip

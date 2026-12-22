@@ -41,7 +41,7 @@ async def test_handshake_alert_only_enters_next_session_once(store,monkeypatch):
     ai=SimpleNamespace(decide=AsyncMock())
     await mail.classify_pending(store,ai)
     ai.decide.assert_not_called()
-    assert store.rows("SELECT name,source FROM company_lead")==[dict(name='Sample Labs',source='Handshake')]
+    assert store.rows("SELECT name,source FROM company_lead")==[]
     assert store.one("SELECT count(*) n FROM message WHERE category='job_alert' AND processed=1")['n']==2
     assert store.one("SELECT count(*) n FROM run WHERE kind='import'")['n']==1
     assert not store.claim(('import',))
@@ -77,7 +77,7 @@ async def test_handshake_opaque_links_can_only_stage_verbatim_employers(store):
     result=dict(category='job_alert',alert_employers=['Sample Labs','Invented','Handshake'],
                 job_links=[JOB,JOB+'/apply'],job_id=None)
     await mail.classify_pending(store,SimpleNamespace(decide=AsyncMock(return_value=result)))
-    assert store.rows('SELECT name FROM company_lead')==[{'name':'Sample Labs'}]
+    assert store.rows('SELECT name FROM company_lead')==[]
     assert not store.one('SELECT 1 FROM run')
 
 

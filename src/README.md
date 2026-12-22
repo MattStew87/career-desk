@@ -58,8 +58,7 @@ context. Suggested text stays private and requires the user to send it. Check bo
 Today owns session controls. The former Automation bookmark opens Job preferences.
 Profile keeps the submission, employer account and cover letter permissions. Saving a form preserves the other
 settings. [People.tsx](People.tsx) shares sign-in controls between Connections
-and Networking, and shows access problems on People. Discovery keeps leads,
-watchlist history and reader tests collapsed below the board list. Long answer
+and Networking, and shows access problems on People. Discovery shows registered boards and the individual Hacker News job feed. Long answer
 previews are cropped with CSS. Edit opens the full text.
 
 Review keeps flag details out of the list response. Opening a job reads current

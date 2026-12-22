@@ -1,4 +1,3 @@
-import asyncio
 import copy
 import json
 from unittest.mock import AsyncMock
@@ -15,20 +14,6 @@ def posting(title='Software Engineer',location='Boston, MA'):
 async def reader(url,**kw):
  return url,LISTING if url==BOARD else posting('Data Engineer' if url.endswith('two') else 'Software Engineer')
 
-@pytest.mark.asyncio
-async def test_generate_validate_persist_and_execute_without_queueing(store,monkeypatch):
- monkeypatch.setattr(gr,'read',reader)
- store.set('preferences',{'paused':True})
- controls={k:store.get(k) for k in ('preferences','application_drain')}
- sid=await gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True)
- source=store.one('SELECT * FROM source WHERE id=?',(sid,))
- assert source['kind']=='generated'
- program=json.loads(source['locator']);assert 'def read_page' in program['code'] and len(program['tests']['sample_urls'])==2
- assert len(await gr.fetch_jobs(source))==2
- assert not store.rows('SELECT * FROM job') and not store.rows('SELECT * FROM run')
- assert list((store.root/'evidence'/'generated-readers').glob('*.json'))
- assert store.get('preferences')['paused']
-
 
 def test_generated_code_cannot_be_modified_or_follow_external_links():
  program=gr.propose(BOARD,LISTING)
@@ -38,44 +23,6 @@ def test_generated_code_cannot_be_modified_or_follow_external_links():
   changed=copy.deepcopy(program);changed['code']=code
   with pytest.raises(ValueError):gr.execute(changed,LISTING,BOARD)
 
-@pytest.mark.asyncio
-async def test_bad_location_stops_after_first_attempt(store,monkeypatch):
- async def missing(url,**kw):return url,LISTING if url==BOARD else posting(location='')
- monkeypatch.setattr(gr,'read',missing)
- controls={k:store.get(k) for k in ('preferences','application_drain')}
- for attempt in range(1):
-  assert await gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True) is None
-  row=store.one("SELECT key,value FROM setting WHERE key LIKE 'reader_attempt:%'")
-  status=json.loads(row['value']);assert status['attempts']==attempt+1
-  if attempt<2:status['next_attempt']=0;store.set(row['key'],status)
- assert status['state']=='unavailable'
- evidence=json.loads((store.root/status['artifact']).read_text());assert 'location' in evidence['error']
- probe=AsyncMock();monkeypatch.setattr(gr,'build',probe)
- assert await gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True) is None
- probe.assert_not_called();assert not store.rows('SELECT * FROM source')
-
-@pytest.mark.asyncio
-async def test_paused_or_disabled_source_is_not_repaired(store,monkeypatch):
- build=AsyncMock();monkeypatch.setattr(gr,'build',build)
- store.set('preferences',{'paused':True})
- controls={k:store.get(k) for k in ('preferences','application_drain')}
- await gr.maintain(store,'Example',BOARD,controls=controls)
- build.assert_not_called()
- monkeypatch.setattr(gr,'read',reader);monkeypatch.setattr(gr,'build',build)
- build.return_value=gr.propose(BOARD,LISTING)
- store.execute("INSERT INTO source(id,name,kind,locator,enabled) VALUES('disabled','Example','generated','{}',0)")
- assert await gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True,source_id='disabled') is None
- assert store.one('SELECT locator FROM source')['locator']=='{}'
-
-@pytest.mark.asyncio
-async def test_timeout_records_failure_and_preserves_previous_version(store,monkeypatch):
- monkeypatch.setattr(gr,'build',AsyncMock(side_effect=TimeoutError()))
- store.execute("INSERT INTO source(id,name,kind,locator,enabled) VALUES('old','Example','generated','{}',1)")
- controls={k:store.get(k) for k in ('preferences','application_drain')}
- assert await gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True,source_id='old') is None
- assert store.one('SELECT locator FROM source')['locator']=='{}'
- assert 'TimeoutError' in next((store.root/'evidence'/'generated-readers').glob('*.json')).read_text()
-
 
 def test_all_offices_and_remote_restrictions_are_preserved():
  from app.discovery import parse_job_page
@@ -84,34 +31,11 @@ def test_all_offices_and_remote_restrictions_are_preserved():
  assert job['location']=='Remote · Boston, MA · Washington, DC · Applicants: United States · Applicants: Canada'
 
 
-def test_company_checks_stop_after_first_unresolved_attempt(store):
- from app import company_boards as cb
- store.set('preferences',{'paused':False});store.upsert_job({'company':'Example'})
- for i in range(1):cb.record(store,'Example','needs_adapter',reason='No complete public board')
- prior=store.get('company_board_checks');prior['example']['next_check']=0;store.set('company_board_checks',prior)
- cb.schedule(store)
- assert not store.rows("SELECT * FROM run WHERE kind='company_board'")
-
-
-@pytest.mark.asyncio
-async def test_cancellation_keeps_attempt_and_evidence(store,monkeypatch):
- started=asyncio.Event()
- async def slow(*args):started.set();await asyncio.Event().wait()
- monkeypatch.setattr(gr,'build',slow)
- controls={k:store.get(k) for k in ('preferences','application_drain')}
- task=asyncio.create_task(gr.maintain(store,'Example',BOARD,controls=controls,maintenance=True))
- await started.wait();task.cancel()
- with pytest.raises(asyncio.CancelledError):await task
- record=json.loads(store.one("SELECT value FROM setting WHERE key LIKE 'reader_attempt:%'")['value'])
- assert record['attempts']==1 and record['state']=='interrupted'
- assert 'interrupted' in (store.root/record['artifact']).read_text()
-
-
 @pytest.mark.asyncio
 async def test_exhausted_reader_is_not_scraped_again(store,monkeypatch):
  from app import discovery
  from app.store import dump,now
- store.set('preferences',{'paused':False});store.set('source_expansion_at',now())
+ store.set('preferences',{'paused':False});
  program=gr.propose(BOARD,LISTING)
  store.execute("INSERT INTO source(id,name,kind,locator,enabled) VALUES('old','Example','generated',?,1)",(dump(program),))
  store.set(gr.attempt_key('Example',BOARD),{'attempts':3,'state':'exhausted'})
@@ -119,17 +43,6 @@ async def test_exhausted_reader_is_not_scraped_again(store,monkeypatch):
  assert await discovery.scan(store)==0
  probe.assert_not_called()
  assert store.one('SELECT enabled FROM source')['enabled']==1
-
-
-@pytest.mark.asyncio
-async def test_old_missing_result_blocks_already_queued_checks(store,monkeypatch):
- from app import company_boards as cb
- store.set('preferences',{'paused':False})
- store.set('company_board_checks',{'example':{'state':'not_found','auto_stopped':False,'attempts':1}})
- probe=AsyncMock();monkeypatch.setattr(cb,'_discover',probe)
- result=await cb.discover(store,'Example')
- assert result['state']=='not_found'
- probe.assert_not_called()
 
 
 def test_reader_supports_accessible_labels_and_unambiguous_cards():

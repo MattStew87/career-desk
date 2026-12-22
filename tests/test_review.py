@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -48,7 +47,6 @@ def test_free_filters_preserve_plausible_roles(title,location):
 
 @pytest.mark.asyncio
 async def test_scan_filters_deduplicates_and_prioritizes_without_models(store,monkeypatch):
-    store.set('source_expansion_at',now())
     store.set('preferences',{'paused':False});store.set('profile',Profile().model_dump())
     for i in range(6): store.execute('INSERT INTO source(id,kind,name,locator) VALUES(?,?,?,?)',(str(i),'ashby','Example '+str(i),'example'+str(i)))
     active=0;maximum=0

@@ -73,16 +73,15 @@ def test_server_pages_cover_all_rows_in_stable_order_and_keep_filters(client):
 
 def test_state_scopes_omit_heavy_data_but_keep_settings_and_messages(client):
     s=client.app.state.store
-    s.set('company_board_checks',{'Example':{'reason':'Evidence '*10000}})
+    for i in range(20):
+        s.execute('INSERT INTO answer VALUES(?,?,?,?,?)',(str(i),'Saved answer '+str(i),'Approved evidence '*500,'user',1))
     s.task('interview','Call','Full call detail',details={'message_id':'receipt'})
     full=client.get('/api/state').json()
     today=client.get('/api/state?scope=today').json()
-    assert not today['company_board_checks'] and today['groups']==full['groups']
+    assert today['groups']==full['groups']
+    assert 'company_board_checks' not in full and 'discovery_leads' not in full
     assert 'body' not in today['tasks'][0]
     assert len(json.dumps(full))>5*len(json.dumps(today))
-    assert not client.get('/api/state?scope=settings/sources').json()['company_board_checks']
-    assert not client.get('/api/state?scope=settings/preferences').json()['company_board_checks']
-    assert full['company_board_checks']==s.get('company_board_checks')
     assert client.get('/api/state?scope=messages').json()['tasks'][0]['details']['message_id']=='receipt'
 
 

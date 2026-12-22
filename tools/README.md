@@ -64,12 +64,6 @@ Incomplete usage cannot pass. Each output directory must be new; fixtures and
 reports remain private. This consumes signed-in quota, changes no live settings,
 and never activates batching.
 
-Run `.venv/bin/python -m tools.reader_evaluation data/career.sqlite3 --output
-.test-output/new-reader-run --limit 3` for three public checks from failed
-reader history. Explicit limits from 1 to 250 allow bounded larger checks. The database is opened read-only, no sources are changed, and
-private artifacts retain exact blockers. Passing fixture tests alone does not
-establish that an employer website is supported.
-
 See `docs/adr/2026-12-21-main-update.md` for the current scorecard.
 
 For a source-reconciled benchmark, add `--profile /private/policy.json` and
@@ -80,14 +74,6 @@ remain in the population. Unknown qualifications must stay in review and cannot
 count as certified qualified. Retention is reported separately. `--decision-only`
 opts the temporary store into compact base instructions for the approved match
 model; it never changes live settings.
-
-For a deduplicated reader inventory, add `--include-company-checks --limit 169
---concurrency 2`. The evaluator uses previously checked public URLs, reads no
-credentials, limits each employer to 65 seconds and serializes shared hosts.
-`--company NAME` selects stored companies; `--resolve-official-feeds` can validate
-existing native ATS adapters discovered through official pages. Verification
-blockers stop alternative access attempts. Plans remain private and inactive.
-
 
 `python -m tools.grading_replay --recorded /private/report.json --corpus
 /private/roles.jsonl --profile /private/policy.json --source-snapshot

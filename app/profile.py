@@ -98,8 +98,6 @@ class Preferences(BaseModel):
     followup_days: int = Field(10, ge=1, le=60)
     company_daily_limit: int = Field(10, ge=1, le=10)
     hn_enabled: bool = True
-    sec_enabled: bool = False
-    sec_contact: str = ''
 
     @field_validator('telegram_mode')
     @classmethod

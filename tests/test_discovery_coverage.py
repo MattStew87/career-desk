@@ -62,7 +62,6 @@ def test_regional_matching_links_survive_until_rotation():
 
 @pytest.mark.asyncio
 async def test_scan_reports_funnel_and_skips_in_flight_disabled_source(store, monkeypatch):
-    store.set('source_expansion_at', now())
     store.set('preferences', {'paused': False})
     for name in ('first', 'disabled', 'failed'):
         store.execute("INSERT INTO source(id,name,kind,locator) VALUES(?,?,'careers',?)",
@@ -137,7 +136,6 @@ async def test_builtin_redirect_must_resolve_to_external_job(target, store, monk
 async def test_board_detail_budget_ignores_known_urls_and_persists_cursor(store, monkeypatch):
     url = 'https://example.org/jobs'
     html = ''.join(f'<a href="/jobs/{i}">Data Engineer</a>' for i in range(50))
-    store.set('source_expansion_at', now())
     store.set('preferences', {'paused': False})
     store.execute("INSERT INTO source(id,name,kind,locator) VALUES('one','Example','generated',?)",
                   (json.dumps(generated_readers.propose(url, html)),))
@@ -193,7 +191,6 @@ async def test_browser_enforces_pause_and_stops_detail_reads_mid_batch(store, mo
 
 @pytest.mark.asyncio
 async def test_plain_feed_respects_bad_generated_reader_isolation(store,monkeypatch):
-    store.set('source_expansion_at',now())
     store.set('preferences',{'paused':False})
     store.execute("INSERT INTO source(id,name,kind,locator) VALUES ('bad','Invalid','generated','{broken')")
     store.execute("INSERT INTO source(id,name,kind,locator) VALUES ('good','Good','careers','https://example.org')")
@@ -256,7 +253,7 @@ def test_daily_screen_defers_unresolved_builtin():
 async def test_daily_pause_keeps_completed_boards_and_restores_unfinished(store,monkeypatch):
     from app import sessions
     store.set('preferences',{'paused':True})
-    store.set('source_expansion_at',now())
+
     store.set('daily_sessions', True)
     sessions.action(store,'start',{'id':None})
     bid=store.one('SELECT id FROM daily_batch')['id']

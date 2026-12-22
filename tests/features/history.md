@@ -13,13 +13,13 @@ job and its linked records. Repeat activation to check idempotence.
 Verify all Settings tabs at desktop and phone widths. The former Automation
 link should open Job preferences. Saving preferences must retain the background
 limits. Check that Edit reveals a long answer beyond the preview ellipsis.
-Expand the Discovery sections to check the company watchlist, early leads and
-reader results. Run the source checks with `.venv/bin/python -m pytest tests/test_generated_readers.py tests/test_regional_company_sources.py tests/test_source_repairs.py`.
+Check Discovery contains registered boards and the Hacker News hiring toggle,
+without company leads, watchlists or reader-discovery results. Source failures
+must retain the registered source without searching for a replacement.
 
 Check Add source and Edit answer for balanced padding, compact action buttons
 and no horizontal overflow. Check that Application permissions contains three
-switches, with session approval still required. A stopped reader result should
-show its reason and attempt count independently of active processing.
+switches, with session approval still required.
 
 Open Employer portals with `node tests/portals-browser.mjs`. Check a due
 reminder, add and remove a synthetic portal, and check both viewport widths.

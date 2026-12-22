@@ -248,7 +248,7 @@ class Store:
                 scope+=" AND (kind IN ('mail','posting_check','answer') OR (kind='apply' AND job_id IN (SELECT value FROM json_each(?))))"
                 drain_args=(dump(mode.get('job_ids',[])) if not mode.get('completed_at') else '[]',)
             prefs=c.execute("SELECT value FROM setting WHERE key='preferences'").fetchone()
-            if not prefs or json.loads(prefs['value']).get('paused',True):scope+=" AND kind NOT IN ('company_board','contact_email','reader_repair')"
+            if not prefs or json.loads(prefs['value']).get('paused',True):scope+=" AND kind NOT IN ('contact_email','reader_repair')"
             scope+=" AND (r.kind<>'apply' OR NOT EXISTS(SELECT 1 FROM posting_check p WHERE p.job_id=r.job_id AND p.state IN ('pending','unknown','closed')))"
             employer=" AND (r.kind<>'apply' OR NOT EXISTS(SELECT 1 FROM run other JOIN job active ON active.id=other.job_id JOIN job candidate ON candidate.id=r.job_id WHERE other.kind='apply' AND other.state='running' AND career_company_key(active.company)=career_company_key(candidate.company)))"
             r = c.execute("SELECT * FROM run r WHERE state='queued' AND available_at<=? AND (job_id IS NULL OR NOT EXISTS(SELECT 1 FROM run other WHERE other.job_id=r.job_id AND other.state='running'))"+scope+employer+" ORDER BY CASE kind WHEN 'answer' THEN -1 WHEN 'mail' THEN 0 WHEN 'apply' THEN 1 WHEN 'questions' THEN 2 WHEN 'import' THEN 3 WHEN 'evaluate' THEN 4 ELSE 5 END,priority,created_at LIMIT 1", (now(),*(kinds or ()),*drain_args)).fetchone()

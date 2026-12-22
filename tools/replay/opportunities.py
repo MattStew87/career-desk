@@ -40,9 +40,8 @@ def configure(path):
     store.set('preferences', Preferences(
         min_score=60, daily_volume_uncapped=True, provider='codex_only',
         model_codex='gpt-6.2-sol', daily_match_limit=150, daily_model_call_limit=0,
-        hn_enabled=False, sec_enabled=False, telegram_enabled=False,
+        hn_enabled=False, telegram_enabled=False,
     ).model_dump())
-    store.set('source_expansion_at', now())
     activate(store)
     return store
 

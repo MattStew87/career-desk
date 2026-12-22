@@ -1,6 +1,3 @@
-import json
-from pathlib import Path
-
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -10,9 +7,9 @@ from app.discovery import job_key
 from app.mail import Gmail, make_reply
 from app.matching import evaluate
 from app.net import public_url
-from app.profile import Preferences, Profile, readiness
+from app.profile import Preferences, Profile
 from app.providers import AI, ProviderUnavailable, TemporaryProviderError, object_schema, STR
-from app.store import Store, dump, now, uid
+from app.store import Store, dump, now
 
 
 @pytest.fixture
@@ -271,7 +268,7 @@ async def test_missing_posting_stops_queued_application_without_changing_submitt
     store.enqueue('apply',pending)
     async def empty(source):return []
     monkeypatch.setattr(discovery,'fetch_source',empty)
-    store.set('source_expansion_at',now())
+
     await discovery.scan(store)
     assert store.job(pending)['status']=='matched'
     assert store.one('SELECT state FROM posting_check WHERE job_id=?',(pending,))['state']=='pending'

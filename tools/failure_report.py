@@ -40,18 +40,6 @@ def report(connection):
             continue
         if value.get('state') in ('unavailable', 'interrupted', 'exhausted'):
             groups['reader', category(value.get('error', 'reader'))] += 1
-    checks = connection.execute(
-        "SELECT value FROM setting WHERE key='company_board_checks'").fetchone()
-    if checks:
-        try:
-            checks_value = json.loads(checks[0])
-        except (ValueError, TypeError):
-            checks_value = {}
-        for value in (checks_value.values() if isinstance(checks_value, dict) else []):
-            if not isinstance(value, dict):
-                continue
-            if value.get('state') == 'needs_adapter' or value.get('status') == 'needs_adapter':
-                groups['company_board', 'reader_structure'] += 1
     return {'schema_version': 1, 'historical_counts_not_open_tasks': True,
             'limitations': ['Stage counts can overlap and must not be summed as unique employers.',
                             'Raw evidence is intentionally excluded. Repair fixtures require local review.'],

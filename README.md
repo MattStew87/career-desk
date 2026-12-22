@@ -18,7 +18,7 @@ The optional research browser is started with `tools/research_browser.py serve` 
 - **Interviews** has its own navigation item. Use **Needs scheduling**, **Scheduled** and **Awaiting outcome** to track invitations. Update the stage in the role details after booking or finishing an interview. Stages do not infer dates or confirm an application receipt. Applied retains submitted roles, assessments and offers.
 - Open an application’s **Messages** tab for its linked email. People → Job contacts contains referral conversations and copy-only drafts. Settings and Sign out are at the bottom of the sidebar.
 - Posting checks retain exact source URLs, skip confirmed closed roles and retry uncertain results with backoff. An unavailable generic page alone is not proof of closure.
-- Company-board discovery validates linked ATS feeds, deduplicates sources and preserves disabled entries. Board discovery and contact email research respect pauses and application-only batches.
+- Discovery scans registered job sources and individual Hacker News hiring links. It does not search for new company boards or automatically register replacements. Contact email research respects pauses and application-only batches.
 - Professional email lookup checks public sources and the employer website via OpenEnrich. Optional Hunter Free runs last. The [lookup rules](app/README.md) distinguish published addresses from verified inferences. Career Desk never sends outreach.
 - CAPTCHA interactions are bounded. Unreadable widgets never count as completion; explicit verification restrictions remain marked stuck with retained evidence, without requesting manual CAPTCHA completion or repeatedly restarting.
 - Private employer referral policies can put roles directly on hold without contact searches. Only an explicit release allows the normal application checks to continue. [SAIC Review](app/README.md#saic-review) runs independently at 9 AM Eastern and keeps qualifying postings out of automated applications.
@@ -38,28 +38,15 @@ Start with the [feature map](tests/features/README.md). Run backend checks throu
 uses temporary stores, synthetic records and restricted networking. Use
 `npm run build` for the production bundle. Never point tests at production data.
 
-### Generated public-board readers
+### Registered public-board readers
 
-When ordinary feed validation fails on a verified employer careers page, the
-company-board worker can synthesize a board-specific Python extraction function
-from role-link URL families. It accepts only an exact, validated template; generated
-code has no imports, shell, credentials, or independent network access. Public HTTP
-and browser reads use the existing restricted reader. This supports link-based
-boards with readable job details, not arbitrary site APIs or authenticated portals.
-
-Promotion requires two distinct complete job pages, matching employers, published
-locations, a repeat listing check, and cross-host isolation. Temporary failures
-can retry under the same checks. Definitive unsupported results stop further
-automatic attempts. Old versions and test evidence
-remain in the private `data/evidence/generated-readers/` directory.
-
-Generation has a 65-second deadline. A completed check that finds no usable board
-or cannot validate job details stops immediately. Only temporary failures get up
-to three attempts, at least a day apart. Attempt reservations survive interruption. Company
-board discovery stops after the first definitive missing or unsupported result.
-The worker retains company check history privately. Sources shows registered
-boards and separate automatic reader test results.
-Pauses, application-only batches, and disabled sources remain authoritative.
+Registered generated sources use fixed, validated extraction templates. The code
+cannot import, perform independent I/O, or execute arbitrary website text. Existing
+registered sources retain bounded public reads and tested template repairs.
+Career Desk no longer searches for company boards, collects company leads, expands
+sources from job/email employers, or automatically replaces missing feeds.
+Add a new source explicitly in Settings. Existing disabled sources remain disabled;
+historical discovery records and evidence are preserved privately.
 
 ### Grading and improvement limits
 
@@ -102,20 +89,9 @@ Cribl and Prime Intellect use Ashby. Ramp also uses Ashby while its legacy
 Greenhouse entry stays disabled. Prime Intellect posting IDs are matched against
 legacy career URLs to preserve application history.
 
-During enabled discovery, a board-level HTTP 404 or 410 on a supported employer
-feed triggers one replacement search (90 seconds, at most three candidates).
-A timeout, rate limit, server error or empty jobs list alone never retires a board.
-A replacement needs matching employer identity, readable listings, locations,
-descriptions and HTTPS job and application links. Disabled registrations are
-preserved. A verified replacement uses the same registration and enters the
-normal job scan on its next pass.
-
-Without a replacement, the old registration moves to private source_repair event
-history. The event includes the previous row, failure status and search evidence.
-The company becomes not_found if it has no remaining registration. A distinct
-employer board link in a saved job or lead can reopen the check. Repeated roles
-on the same board do not. Weekly expansion skips retired addresses. A site that
-silently returns a successful but stale page may still require manual review.
+A failed registered source retains its registration and records its scan error.
+It does not trigger a replacement-board search. Existing generated-source template
+repair can update extraction on the same registered board after validation.
 
 ## Project map
 

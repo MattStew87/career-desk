@@ -144,8 +144,7 @@ class Pipeline:
         profile = store.get('profile',{})
         jobs = store.rows("""SELECT company FROM job WHERE archived=0 AND status NOT IN ('skipped','rejected','withdrawn')
               AND json_extract(fit,'$.decision')='match' ORDER BY updated_at DESC LIMIT 80""")
-        self.companies = list(dict.fromkeys(r['name'] for r in store.get('company_watchlist',[]) if r.get('name')))
-        self.companies.extend(j['company'] for j in jobs if j['company'] not in self.companies)
+        self.companies = list(dict.fromkeys(j['company'] for j in jobs))
         self.targets = Targets(networking.settings(store).alumni_school,store.get('proactive_preferences',{}),
                                profile,tuple(company_key(c) for c in self.companies))
         self.rotation = max(0,store.one('SELECT count(*) n FROM network_session')['n']-1)

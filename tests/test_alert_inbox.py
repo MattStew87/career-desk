@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from app import company_boards, discovery, mail, sessions
+from app import discovery, mail, sessions
 from app.job_import import import_posting
 from app.store import now
 from test_core import store
@@ -47,12 +47,10 @@ async def test_wellfound_multipart_to_next_session(store,monkeypatch):
     await mail.classify_pending(store,ai)
     ai.decide.assert_not_called()
     assert store.one("SELECT count(*) n FROM message WHERE category='job_alert' AND processed=1")['n']==2
-    assert store.one("SELECT count(*) n FROM company_lead WHERE lower(name)='sample' AND source='Wellfound'")['n']==1
+    assert not store.rows('SELECT * FROM company_lead')
     assert store.one("SELECT count(*) n FROM run WHERE kind='import'")['n']==1
     assert not store.claim(('import',)) and not store.one('SELECT 1 FROM job')
     sessions.action(store,'start',{'id':None})
-    company_boards.schedule(store)
-    assert store.one("SELECT 1 FROM run WHERE kind='company_board' AND lower(json_extract(payload,'$.company'))='sample'")
     run=store.claim(('import',))
     posting=dict(title='Data Engineer',company='Example',url=JOB,apply_url=JOB,location='Remote US',
                  description='Build production data pipelines.',external_key=discovery.job_key(JOB))
@@ -72,7 +70,7 @@ async def test_opaque_wellfound_alert_extracts_only_visible_employers(store):
     result=dict(category='job_alert',alert_employers=['Sample Labs','Invented','Hidden','Wellfound'],
                 job_links=[JOB,'https://links.wellfound.com/s/c/Hidden'],job_id=None)
     await mail.classify_pending(store,SimpleNamespace(decide=AsyncMock(return_value=result)))
-    assert store.rows('SELECT name FROM company_lead')==[{'name':'Sample Labs'}]
+    assert store.rows('SELECT name FROM company_lead')==[]
     assert not store.one('SELECT 1 FROM run')
 
 

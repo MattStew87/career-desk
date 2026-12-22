@@ -7,7 +7,6 @@ import httpx
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from html import unescape
 from pathlib import Path
 from urllib.parse import urlsplit, urljoin
 from xml.etree import ElementTree as ET
@@ -442,7 +441,7 @@ def _screen(jobs,profile,daily):
 
 
 async def scan(store):
-    from .company_boards import paused
+    from .source_policy import paused
     from .saic_review import dedicated
     daily=store.get('daily_sessions')
     batch=store.one("SELECT id FROM daily_batch WHERE state='searching'") if daily else None
@@ -450,8 +449,6 @@ async def scan(store):
     if paused(store):
         if batch:raise ScanPaused
         return 0
-    if now()-store.get('source_expansion_at',0)>=7*86400:
-        await expand_sources(store)
     profile=store.get('profile',{})
     sources=[s for s in store.rows('SELECT * FROM source WHERE enabled=1 ORDER BY last_checked ASC') if not dedicated(s)]
     totals=dict(batch=batch and batch['id'],sources=len(sources),checked=0,partial=0,errors=0,
@@ -492,22 +489,7 @@ async def scan(store):
                     cursor='discovery_cursor:'+source['id']
                     previous=store.get(cursor,0)
                     request.update(_cursor=previous,_store=store)
-                try:
-                    jobs=await asyncio.wait_for(fetch_source(request),90)
-                except httpx.HTTPStatusError as error:
-                    from . import company_boards,regional_boards,venturefizz,saic
-                    status=error.response.status_code
-                    locator=source['locator']
-                    employer=source['kind'] in ('ashby','greenhouse','lever','lever_eu')
-                    if source['kind']=='careers':
-                        employer=not (regional_boards.board(locator) or venturefizz.is_board(locator)
-                                      or saic.is_board(locator) or company_boards.aggregate(locator))
-                    if source['kind']=='generated':
-                        employer=str(error.request.url)==json.loads(locator)['board']
-                    if employer and status in (404,410) and await company_boards.replace_missing(store,source,status):
-                        completed.add(source['id'])
-                        continue
-                    raise
+                jobs=await asyncio.wait_for(fetch_source(request),90)
                 async with cpu:
                     candidates,counts=await asyncio.to_thread(_screen,jobs,profile,daily)
                     if not active(source):continue
@@ -560,10 +542,12 @@ async def scan(store):
     await asyncio.gather(*(scan_next() for _ in range(4)))
     from . import early_discovery
     prefs=store.get('preferences',{})
-    for enabled,name,action in [(prefs.get('hn_enabled',False),'hn',early_discovery.hiring_comments),(prefs.get('sec_enabled',False),'sec',early_discovery.funding_leads)]:
-        if enabled and not interrupted and not paused(store):
-            try: await action(store);store.set(name+'_discovery_error',None)
-            except Exception as e:store.set(name+'_discovery_error',type(e).__name__+': early discovery unavailable; will retry next scan.')
+    if prefs.get('hn_enabled',False) and not interrupted and not paused(store):
+        try:
+            await early_discovery.hiring_comments(store)
+            store.set('hn_discovery_error',None)
+        except Exception as e:
+            store.set('hn_discovery_error',type(e).__name__+': hiring discussions unavailable; will retry next scan.')
     if batch and (interrupted or paused(store)):
         store.set('scan_progress',dict(totals=totals,completed=sorted(completed)))
         raise ScanPaused
@@ -571,104 +555,6 @@ async def scan(store):
     count=totals['candidates']
     store.event('scan',f'Discovery added {count} new roles',details=totals)
     return count
-
-
-async def watchlist_candidates(store):
-    entries=json.loads((Path(__file__).parent/'company_watchlist.json').read_text())
-    candidates=[];statuses=[];semaphore=asyncio.Semaphore(4)
-    async def inspect(item):
-        async with semaphore:
-            name,url=item['name'],item['url'];found=[]
-            try:
-                kind,locator=source_from_url(url)
-                if kind!='careers':found=[{'kind':kind,'locator':locator,'name':name}]
-                else:
-                    response=await asyncio.wait_for(fetch(url,accept='text/html'),20)
-                    for target in re.findall(r'https://(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.(?:eu\.)?lever\.co|jobs\.ashbyhq\.com)/[A-Za-z0-9_-]+',response.text):
-                        k,l=source_from_url(target)
-                        if l!='embed':found.append({'kind':k,'locator':l,'name':name})
-                    if not found:found=[{'kind':'careers','locator':url,'name':name}]
-                candidates.extend(found)
-                statuses.append({**item,'state':'No validated engineering feed yet','candidates':found,'checked_at':now()})
-            except Exception:statuses.append({**item,'state':'Website unavailable; retry next week','checked_at':now()})
-    await asyncio.gather(*(inspect(item) for item in entries))
-    store.set('company_watchlist',statuses)
-    return candidates
-
-
-async def expand_sources(store):
-    """Weekly, bounded discovery of public ATS boards; no model or paid search.
-
-    Links are candidates only. Every new board must respond with real engineering
-    postings before it is enabled. Existing disabled sources remain disabled.
-    """
-    candidates={}
-    for item in await watchlist_candidates(store):
-        candidates.setdefault((item['kind'],item['locator'].lower()),item)
-    def collect(text,company=''):
-        text=unescape(text or '')
-        for url in re.findall(r'https://(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.(?:eu\.)?lever\.co|jobs\.ashbyhq\.com)/[A-Za-z0-9_-]+(?:/[^\s<>"\)]*)?',text or ''):
-            kind,locator=source_from_url(url)
-            if locator.lower()=='embed':continue
-            if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',locator):continue
-            candidates.setdefault((kind,locator.lower()),{'kind':kind,'locator':locator,'name':company or locator.replace('-',' ').title()})
-    for row in store.rows('SELECT company,url,apply_url FROM job ORDER BY created_at DESC LIMIT 1500'):
-        collect(row['url'],row['company']);collect(row['apply_url'],row['company'])
-    for i,row in enumerate(store.rows('SELECT body FROM message ORDER BY received_at DESC LIMIT 100')):
-        collect(row['body'])
-        if i%5==0:await asyncio.sleep(0)
-    # Hiring threads provide fresh employer links without guessing board names.
-    try:
-        result=(await fetch('https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&query=Who%20is%20hiring&hitsPerPage=3')).json()
-        hit=next((h for h in result.get('hits',[]) if re.match(r'^Ask HN: Who is hiring\?',h.get('title',''),re.I)),None)
-        if hit:
-            thread=(await fetch('https://hn.algolia.com/api/v1/items/'+str(int(hit['objectID'])),max_bytes=16_000_000)).json()
-            stack=[thread];visited=0
-            while stack and visited<2000:
-                node=stack.pop();visited+=1
-                if visited%25==0:await asyncio.sleep(0)
-                collect(node.get('text',''));stack.extend(node.get('children') or [])
-        store.set('source_expansion_error',None)
-    except Exception:
-        store.set('source_expansion_error','The public hiring index was unavailable; saved job and email links were still checked.')
-    existing={(s['kind'],s['locator'].lower()) for s in store.rows('SELECT kind,locator FROM source')}
-    retired=store.get('retired_boards',{})
-    checked_at=store.get('source_candidates_checked',{})
-    checked_at={key:stamp for key,stamp in checked_at.items() if now()-stamp<7*86400}
-    added=0;checked=0;pending=[];validation_limit=asyncio.Semaphore(4);cpu=asyncio.Lock()
-    for key,source in candidates.items():
-        if key in existing:continue
-        checked_key=':'.join(key)
-        if checked_key in retired or checked_key in checked_at:continue
-        if checked>=25:break
-        checked+=1
-        checked_at[checked_key]=now()
-        pending.append((key,source))
-    async def validate(key,source):
-        nonlocal added
-        try:
-            async with validation_limit:
-                jobs=await asyncio.wait_for(fetch_source(dict(source,_cpu=cpu,_scan=True,validation_limit=8)),35)
-            if not any(title_candidate(j['title']) for j in jobs):return
-            with store.connect(True) as con:
-                if con.execute('SELECT 1 FROM source WHERE kind=? AND lower(locator)=lower(?)',(source['kind'],source['locator'])).fetchone():return
-                con.execute('INSERT INTO source(id,kind,name,locator,enabled,last_checked,count) VALUES(?,?,?,?,1,?,?)',(uid(),source['kind'],source['name'],source['locator'],now(),len(jobs)))
-            added+=1;existing.add(key)
-        except Exception:return
-    await asyncio.gather(*(validate(*item) for item in pending))
-    store.set('source_expansion_at',now())
-    store.set('source_candidates_checked',checked_at)
-    statuses=store.get('company_watchlist',[])
-    sources={(s['kind'],s['locator'].lower()):s for s in store.rows('SELECT kind,locator,enabled FROM source')}
-    for item in statuses:
-        matched=[sources.get((c['kind'],c['locator'].lower())) for c in item.pop('candidates',[])]
-        if not any(matched):
-            matched=store.rows('SELECT enabled FROM source WHERE lower(name)=lower(?)',(item['name'],))
-        if any(s and s['enabled'] for s in matched):item['state']='Validated source enabled'
-        elif any(matched):item['state']='Source exists; disabled by your settings'
-    store.set('company_watchlist',sorted(statuses,key=lambda x:x['name'].casefold()))
-    store.event('source_expansion',f'Weekly discovery validated {checked} new boards and enabled {added}.')
-    return added
 
 
 SEED_SOURCES=[(s['kind'],s['name'],s['locator']) for s in json.loads(

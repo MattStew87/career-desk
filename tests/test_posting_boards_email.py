@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from test_core import store,client
-from app import posting_health as ph,company_boards as cb,contact_email as ce,company_policy
-from app.store import now,dump
+from app import posting_health as ph,contact_email as ce,company_policy
+from app.store import now
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('status,submission',[('applying','none'),('uncertain','pending'),('applied','confirmed'),('rejected','manual')])
@@ -67,31 +67,15 @@ async def test_generic_missing_page_is_not_confirmed_closed(monkeypatch):
  result=await ph.probe({'url':str(request.url),'company':'Example','source':'manual','external_key':'abc'})
  assert result[0]=='unknown'
 
-@pytest.mark.asyncio
-async def test_board_traversal_visits_new_careers_link_and_deduplicates(store,monkeypatch):
- from app import discovery
- store.set('preferences',{'paused':False})
- store.upsert_job({'company':'Example','url':'https://example.org/team'})
- pages={'https://example.org/team':'<a href="/careers">Careers</a>', 'https://example.org/careers':'<a href="https://jobs.ashbyhq.com/example">Open positions</a>'}
- async def fetch(url,**kw):
-  if 'bing.com' in url:return httpx.Response(200,content=b'<rss/>',request=httpx.Request('GET',url))
-  return httpx.Response(200,text=pages[url],request=httpx.Request('GET',url))
- monkeypatch.setattr(cb,'fetch',fetch);monkeypatch.setattr(discovery,'fetch_source',AsyncMock(return_value=[{'title':'Engineer'}]))
- await cb.discover(store,'Example')
- assert store.one('SELECT kind,locator FROM source')=={'kind':'ashby','locator':'example'}
- store.execute('UPDATE source SET enabled=0')
- await cb.discover(store,'Example')
- assert len(store.rows('SELECT * FROM source'))==1 and not store.one('SELECT enabled FROM source')['enabled']
 
 @pytest.mark.parametrize('paused,drain',[(True,{}),(False,{'enabled':True,'completed_at':1})])
-def test_company_discovery_and_email_respect_pauses_and_completed_batch(store,paused,drain):
+def test_email_respects_pauses_and_completed_batch(store,paused,drain):
  store.set('preferences',{'paused':paused});store.set('application_drain',drain)
  store.upsert_job({'company':'Example'})
- cb.schedule(store);ce.schedule(store)
+ ce.schedule(store)
  assert not store.rows('SELECT * FROM run')
- store.enqueue('company_board',payload={'company':'Example'})
  store.enqueue('contact_email',payload={'person_id':'x'})
- assert store.claim(('company_board','contact_email')) is None
+ assert store.claim(('contact_email',)) is None
 
 @pytest.mark.parametrize('text,valid',[
  ('Ada Example works at Example. Email Ada Example: ada@example.org',True),

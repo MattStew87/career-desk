@@ -9,7 +9,7 @@ job processing.
 
 - Up to 32 pages rotate through the existing [role catalog](../roles.py),
   connected LinkedIn people searches, public speakers, author pages, teams,
-  alumni, the company watchlist and employers with qualifying job matches.
+  alumni and employers with qualifying job matches.
   The session number rotates titles, companies and search offsets.
 - Anchor boundaries separate search results. Each page has one indexed lookup
   for people and previous outcomes. Technical roles get priority before one

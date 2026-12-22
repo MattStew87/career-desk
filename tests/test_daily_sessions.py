@@ -235,7 +235,7 @@ def candidate_id(store):
 def test_mail_stays_available_while_imports_and_legacy_tasks_wait(store):
     setup(store)
     jid=candidate_id(store)
-    for kind in ('import','posting_check','company_board','network_score','evaluate','scan','mail'):
+    for kind in ('import','posting_check','network_score','evaluate','scan','mail'):
         store.enqueue(kind,jid if kind!='mail' else None)
     assert store.claim()['kind']=='mail'
     assert not store.claim()

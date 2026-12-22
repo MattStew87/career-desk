@@ -1,10 +1,9 @@
-import json
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import pytest
 from app import company_policy,knowledge,matching,early_discovery,answers
-from app.store import Store,now,dump
+from app.store import now,dump
 from app.profile import Preferences,Profile
 from app.workspace_gmail import WorkspaceGmail
 from test_core import store,client
@@ -126,15 +125,10 @@ def test_one_employment_answer_supports_different_question_wordings(store):
     assert store.one('SELECT count(*) n FROM answer')['n']==1
 
 
-def test_hn_comments_preserve_full_post_and_only_import_individual_ats_roles():
-    urls,leads=early_discovery.comment_jobs({'id':123,'text':'Example | Remote | Backend Engineer<p>Build APIs. <a href="https://jobs.ashbyhq.com/example">Careers</a> <a href="https://jobs.ashbyhq.com/example/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa">Apply</a>'})
-    assert len(urls)==1 and 'Build APIs' in leads[0]['text']
-    assert early_discovery.comment_jobs({'id':123,'deleted':True})==([],[])
-
-
-def test_form_d_excludes_amendments_and_funds():
-    text='1|Example Tech|D|2026-12-01|edgar/data/1/001-22.txt\n2|Example Fund|D|2026-12-01|edgar/data/2/002-22.txt\n3|Another|D/A|2026-12-01|edgar/data/3/003-22.txt'
-    rows=list(early_discovery.form_d_candidates(text));assert len(rows)==1 and rows[0]['name']=='Example Tech'
+def test_hn_comments_only_import_individual_ats_roles():
+    urls=early_discovery.comment_jobs({'id':123,'text':'Example | Remote | Backend Engineer<p>Build APIs. <a href="https://jobs.ashbyhq.com/example">Careers</a> <a href="https://jobs.ashbyhq.com/example/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa">Apply</a>'})
+    assert len(urls)==1
+    assert early_discovery.comment_jobs({'id':123,'deleted':True})==[]
 
 
 def test_workspace_message_mapping_preserves_email_body():

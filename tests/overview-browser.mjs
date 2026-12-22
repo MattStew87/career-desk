@@ -436,10 +436,9 @@ async function auditNavigation(page){
    }
    if(route==='settings/sources'||route==='settings/answers'){
     if(route==='settings/sources'){
-     const tests=page.locator('details').filter({hasText:'Job board reader tests'});
-     await tests.locator('summary').click();
-     await expect(tests.getByText('Stopped · 1 attempt',{exact:true})).toBeVisible();
-     await tests.locator('summary').click();
+     await expect(page.getByText('Early company leads',{exact:false})).toHaveCount(0);
+     await expect(page.getByText('Job board reader tests',{exact:false})).toHaveCount(0);
+     await expect(page.getByRole('switch',{name:'Hiring discussions'})).toBeVisible();
      await page.getByRole('button',{name:'Add source'}).click();
     }else await page.locator('.saved-preview').first().getByRole('button',{name:'Edit'}).click();
     const modal=page.getByRole('dialog');

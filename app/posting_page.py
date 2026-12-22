@@ -3,14 +3,14 @@ import json
 import re
 from urllib.parse import urljoin, urlsplit
 
-from . import company_boards, wellfound
+from . import source_policy, wellfound
 from .job_links import board_job_key
 from .net import canonical_url
 from .research_access import board_host
 
 
 def employer_page(url):
-    return not (board_host(url) or board_job_key(url) or wellfound.host(url) or company_boards.aggregate(url))
+    return not (board_host(url) or board_job_key(url) or wellfound.host(url) or source_policy.aggregate(url))
 
 
 def job_postings(soup):
@@ -58,7 +58,6 @@ def _visible_text(tag):
     return ' '.join(text.split()).casefold()
 
 
-
 def visible_job_location(soup):
     main=soup.select_one('[itemtype$="/JobPosting"]') or soup.find('main') or soup.find('article')
     if not main:return ''
@@ -87,7 +86,7 @@ def primary_posting(soup, url, visible_company=''):
         if not isinstance(organization, dict):
             continue
         company = organization.get('name')
-        if visible_company and company and company_boards.normalized(str(company)) != company_boards.normalized(visible_company):
+        if visible_company and company and source_policy.normalized(str(company)) != source_policy.normalized(visible_company):
             continue
         link = node.get('url')
         if not link:
