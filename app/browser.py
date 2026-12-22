@@ -417,7 +417,8 @@ class BrowserRunner:
                     errors+=await frame.evaluate(r"()=>[...document.querySelectorAll('input:invalid,select:invalid,textarea:invalid,[aria-invalid=true]')].filter(e=>e.getClientRects().length).map(e=>({label:e.labels?.[0]?.textContent?.trim()||e.getAttribute('aria-label')||(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.name||e.id,message:e.validationMessage||(e.getAttribute('aria-errormessage')||e.getAttribute('aria-describedby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||'Invalid field'})).slice(0,20)")
             except Exception: pass
         text='\n'.join(texts)
-        return {'url':page.url,'text':text[:12000]+'\n'+text[-13000:] if len(text)>25000 else text,'controls':controls,'validation_errors':errors}
+        posting=await s['scope'].posting_snapshot(page,self.store.job(job_id)) if s.get('scope') else None
+        return {'posting':posting,'url':page.url,'text':text[:12000]+'\n'+text[-13000:] if len(text)>25000 else text,'controls':controls,'validation_errors':errors}
 
     def decision_context(self,observation,profile):
         controls=observation['controls']
@@ -510,8 +511,30 @@ class BrowserRunner:
             finally: await element.press('Escape')
         return choices if choices['options'] else {}
 
+    async def posting_outcome(self,job_id,observation):
+        posting=observation.get('posting')
+        if not posting:return False
+        job=self.store.job(job_id)
+        norm=lambda value:re.sub(r'\W+',' ',value.casefold()).strip()
+        if not posting.get('company') or norm(posting['company'])!=norm(job['company']) or norm(posting.get('title',''))!=norm(job['title']):return False
+        from .location_policy import blocker
+        location=' · '.join(v for v in (posting.get('location'),posting.get('arrangement')) if v)
+        reason='The selected posting is no longer accepting applications.' if posting.get('closed') else blocker(dict(job,location=location),self.store.get('profile',{})) if location else ''
+        if not reason:return False
+        from .posting_health import observed_block
+        changed=observed_block(self.store,job_id,'closed' if posting.get('closed') else 'location',reason,posting,location)
+        if changed:
+            await self.record_screen(job_id)
+            await self.save(job_id,'skipped',reason)
+        return changed
+
     async def wait_for_user(self,job_id,title,body,question='',choices=None,*,already_blocked=False):
         if not already_blocked:self.store.update_job(job_id,status='needs_you')
+        if not question and title in ('Application needs your input','Application route needs attention'):
+            if re.search(r'off[- ]platform|off LinkedIn|external.*route|employer.*URL.*unavailable',body,re.I):
+                title='Employer application link needs review';choices={**(choices or {}),'blocker':'external_route'}
+            elif re.search(r'blocked access|blocked.*before.*form|access.*blocked',body,re.I):
+                title='Application blocked by site access';choices={**(choices or {}),'blocker':'site_access'}
         intervention='question' if question else 'verification' if re.search(r'verification|captcha|sign.in|login',title+' '+body,re.I) else 'retry'
         details={'question':question,'intervention':intervention,**(choices or {})}
         tid=self.store.task('browser',title,body,job_id,details=details,priority=2)
@@ -836,6 +859,7 @@ class BrowserRunner:
                 body=(await s['page'].locator('body').inner_text()).casefold();job=self.store.job(job_id)
                 if job['title'].casefold() not in body or job['company'].casefold() not in body:raise ValueError('The posting no longer matches the selected job')
                 scope.active=True
+                if control.get('tag')=='A':await element.evaluate("e=>e.target='_self'")
             else:
                 if not scope.active:raise ValueError('Open this job’s application first')
                 if kind=='submit' and not await self.final_control(element,control['label']):raise ValueError('Use the final application submission control')
@@ -1196,7 +1220,7 @@ class BrowserRunner:
             question=action.get('question','')
             try: choices=await self.question_choices(job_id,question,target) if question else {}
             except (PlaywrightError,ValueError): choices={}
-            await self.wait_for_user(job_id,'Application needs your input',action.get('reason') or question,question,choices)
+            await self.wait_for_user(job_id,'Application needs your input' if question else 'Application route needs attention',action.get('reason') or question,question,choices)
             return 'waiting'
         elif kind=='done':
             if await self.confirmed(job_id): return 'confirmed'
@@ -1214,6 +1238,12 @@ class BrowserRunner:
         if not job:raise ValueError('Job not found')
         async with self.job_locks.setdefault(job_id,asyncio.Lock()),self.employer_locks.setdefault(company_key(job['company']),asyncio.Lock()),self.application_slots:
             if self.manual_active(job_id): raise TemporaryProviderError('This page is open for manual verification. Close the browser view to let the agent continue.')
+            from .location_policy import blocker
+            reason=blocker(job,self.store.get('profile',{}))
+            if reason:
+                from .posting_health import observed_block
+                observed_block(self.store,job_id,'location',reason,{'url':job['url'],'source':'saved_posting','location':job['location']})
+                return
             self.preflight(job_id)
             from .discovery import refresh_application_route
             previous_url=self.store.job(job_id)['apply_url']
@@ -1266,6 +1296,7 @@ class BrowserRunner:
                     if asyncio.get_running_loop().time()>=deadline:
                         raise ApplicationStepLimit('The application reached its per-attempt time limit')
                     observation=await self.observe(job_id)
+                    if await self.posting_outcome(job_id,observation):return
                     verification=await self.fill_emailed_code(job_id,now()-300,observation)
                     if verification=='missing':
                         await self.wait_for_user(job_id,'Waiting for the emailed security code','Gmail was checked immediately and retried for 30 seconds, but no matching code arrived. Retry with the agent to check Gmail again.')

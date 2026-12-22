@@ -166,6 +166,15 @@ class GuardedBrowser:
                         'button[aria-label*="account menu" i]:visible, button[aria-label*="profile menu" i]:visible, '
                         '#gnav-main-container [data-gnav-element-name="AccountMenu"]:visible'
                     ).count()>0
+                if board=='linkedin':
+                    from .job_dom import SNAPSHOT_JS
+                    card=await page.evaluate(SNAPSHOT_JS,{})
+                    if card:
+                        for key in ('title','company','location'):
+                            if not job_data.get(key):job_data[key]=card[key]
+                        if not job_data.get('buttons'):job_data['buttons']=card['buttons']
+                        job_data['arrangement']=card['arrangement']
+                        job_data['closed']=card['closed']
                 return {'url':page.url,'title':await page.title(),'text':text,'links':links,'status':status,'job_data':job_data}
             except Exception:
                 if page in self.auth_blocked:raise ResearchUnavailable(self.auth_blocked[page]) from None

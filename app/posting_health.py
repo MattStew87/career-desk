@@ -103,3 +103,24 @@ async def check(store,job_id):
     attempts=store.one('SELECT attempts FROM posting_check WHERE job_id=?',(job_id,))['attempts']
     if state=='unknown' and attempts>=3:
         store.task('posting','Posting availability unclear','Three checks could not confirm whether this opening remains available. Automatic checks will continue.',job_id,key='posting:'+job_id)
+
+
+def observed_block(store,job_id,kind,reason,evidence,location=''):
+    if kind not in ('closed','location'):raise ValueError('Unsupported posting outcome')
+    stamp=now()
+    with store.connect(True) as c:
+        row=c.execute('SELECT * FROM job WHERE id=?',(job_id,)).fetchone()
+        if not row or row['submission_state']!='none' or row['archived'] or row['status'] not in ACTIVE+('applying',):return False
+        fit=json.loads(row['fit']);fit.update(decision='skip',summary=reason)
+        if kind=='closed':fit['posting_available']=False
+        else:fit['eligible_location']='no'
+        requirements=json.loads(row['requirements']);requirements['observed_posting']={'kind':kind,'checked_at':stamp,'evidence':evidence}
+        c.execute("UPDATE job SET status='skipped',fit=?,requirements=?,location=?,updated_at=? WHERE id=?",(json.dumps(fit),json.dumps(requirements),location or row['location'],stamp,job_id))
+        c.execute("UPDATE run SET state='cancelled',updated_at=? WHERE job_id=? AND state IN ('queued','waiting','staged') AND kind IN ('apply','evaluate','network_score')",(stamp,job_id))
+        c.execute("UPDATE research_run SET state='cancelled',updated_at=? WHERE job_id=? AND state IN ('queued','waiting')",(stamp,job_id))
+        c.execute("UPDATE networking_job SET state='not_eligible',reason=?,updated_at=? WHERE job_id=?",(reason,stamp,job_id))
+        c.execute("UPDATE task SET state='done',resolved_at=?,updated_at=? WHERE job_id=? AND state='open' AND kind IN ('review','browser','networking','posting')",(stamp,stamp,job_id))
+        if kind=='closed':
+            c.execute("INSERT INTO posting_check(job_id,state,checked_at,next_check,reason,evidence) VALUES(?,'closed',?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET state='closed',checked_at=excluded.checked_at,next_check=excluded.next_check,reason=excluded.reason,evidence=excluded.evidence",(job_id,stamp,stamp+86400,reason,json.dumps(evidence)))
+    store.event('posting_observed',reason,job_id,{'kind':kind,'evidence':evidence})
+    return True

@@ -6,6 +6,7 @@ page/model asks for them. Browser action gates and request gates are independent
 import re
 from urllib.parse import urlsplit, parse_qs, unquote
 from .job_links import board_job_key, posting_url
+from .job_dom import CARD_JS,SNAPSHOT_JS
 from .research_access import allowed_request, board_host
 
 SIDE_EFFECT = re.compile(r'messag|invit|connect|follow|reaction|comment|share|publish|savejob|savedjob|unsave|notification|preference|settings|logout|signout|delete|withdraw|profile(?:edit|update)', re.I)
@@ -65,8 +66,9 @@ class QuickApplyScope:
             if SUBMIT.search(operation) or re.search(r'/(submit|send|withdraw)(?:/|$)',path,re.I):return False
             if method == 'OPTIONS': return self.active and resource in ('fetch', 'xhr', 'other')
             if resource == 'document':
-                if self.active and host=='www.linkedin.com' and path=='/redir/redirect' and query.get('url'):
-                    return not board_host(query['url'][0]) and urlsplit(query['url'][0]).scheme=='https'
+                if self.active and host=='www.linkedin.com' and path in ('/redir/redirect','/safety/go') and query.get('url'):
+                    target=urlsplit(query['url'][0])
+                    return len(query['url'])==1 and not board_host(query['url'][0]) and target.scheme=='https' and not target.username and not target.password
                 return self.native_url(url)
             if self.site == 'linkedin' and host == 'www.linkedin.com' and path.startswith('/voyager/api/'):
                 # GET is limited to existing research reads and application data.
@@ -105,10 +107,11 @@ class QuickApplyScope:
         """Recheck the live DOM, never rely solely on model-supplied labels/IDs."""
         if not self.native_url(page_url): raise ValueError('The browser left this job’s application')
         data = await element.evaluate('''(e, selector) => {
+          const card=('''+CARD_JS+''')();
           const label=(e.getAttribute('aria-label')||e.innerText||e.value||'')+' '+[...(e.labels||[])].map(n=>n.innerText).join(' ');
           const root=e.closest(selector);
           return {label, inside:!!root && !!root.getClientRects().length, type:e.type||e.getAttribute('role')||'', tag:e.tagName,
-            launcher:!!e.closest('.jobs-apply-button, .indeed-apply-button, #indeedApplyButton, [data-indeed-apply-jobid]'),
+            launcher:!!e.closest('.jobs-apply-button, .indeed-apply-button, #indeedApplyButton, [data-indeed-apply-jobid]') || !!card?.root.contains(e) && ['A','BUTTON'].includes(e.tagName) && /^(apply|easy apply|apply now|apply on company website)$/i.test(label.trim()),
             form:!!e.closest('form,main,[role=main]'), href:e.tagName==='A'?e.href:''};
         }''', FORM_ROOT)
         if SIDE_CONTROL.search(data['label']):
@@ -122,6 +125,11 @@ class QuickApplyScope:
             if not data['launcher'] or not re.search(r'\b(?:easy apply|apply now|apply on indeed|apply)\b', label, re.I):
                 raise ValueError('Only this job’s Apply button or application form can be used')
         return data
+
+    async def posting_snapshot(self,page,job=None):
+        if self.external or not self.native_url(page.url) or self.site!='linkedin':return None
+        value=await page.evaluate(SNAPSHOT_JS,{key:job[key] for key in ('title','company')} if job else {})
+        return dict(value,url=page.url) if value else None
 
     async def sanitize(self, page):
         """Uncheck optional social/profile additions before any advancing action."""

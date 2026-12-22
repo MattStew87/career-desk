@@ -53,6 +53,8 @@ def browser_posting(page,*,message=None,source=None):
     job['company']=job['company'] or company
     location = data.get('location','').strip()
     job['location']=job.get('location') or (_linkedin_location(location) if key.startswith('linkedin:') else location)
+    if key.startswith('linkedin:') and data.get('arrangement') and not re.search(r'\b(?:remote|hybrid|on[- ]site)\b',job['location'],re.I):
+        job['location']=' · '.join(v for v in (job['location'],data['arrangement']) if v)
     if message and source and key.startswith('linkedin:') and board_job_key(source) == key:
         from .alert_import import linkedin_fields
         fields = linkedin_fields(message, source, job['title'], job['company'])

@@ -169,3 +169,9 @@ received or send messages. The detail selector preserves all other requirements.
 Run tests/test_interviews.py for group counts, filtering, persistence and receipt
 state preservation. Run the interviews browser suite for desktop/mobile navigation,
 a failed save followed by retry, durable stage changes and Applied visibility.
+
+
+`tests/test_application_outcomes.py` covers selected-job closure/location state,
+receipt and referral-history preservation, recommendation isolation, technical
+blocker labels, plain-text headers, and same-tab external handoff with a rejected
+employer mismatch. Browser fixtures are isolated and never submit real applications.

@@ -199,3 +199,19 @@ jobs, research contacts or reserve submissions. Skip retains the job. I applied
 records a manual report, watches for mail and waits in Unconfirmed for evidence.
 If receipt is explicitly disproved, the job goes to Skipped to prevent a retry.
 See [verification](../tests/features/applications.md#saic-review).
+
+
+### Application route and posting outcomes
+
+Selected-job headers are read by visible role/employer identity, including
+LinkedIn's plain-text headers with changing CSS classes. Published work location
+and arrangement enter the import record. Before filling, explicit closure and
+mandatory attendance outside saved permissions stop the unsent role; recommendation
+cards and model explanations alone cannot change its status. Receipts and
+referral history remain protected.
+
+External Apply controls open in the same tab through existing employer/title
+verification. Read-only LinkedIn redirect wrappers permit only HTTPS employer
+destinations. Site access failures and unresolved employer links remain technical
+blockers, not missing personal answers. A completed worker run means the attempt
+was handled; only verified receipt evidence means the application was submitted.
