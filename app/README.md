@@ -215,3 +215,8 @@ verification. Read-only LinkedIn redirect wrappers permit only HTTPS employer
 destinations. Site access failures and unresolved employer links remain technical
 blockers, not missing personal answers. A completed worker run means the attempt
 was handled; only verified receipt evidence means the application was submitted.
+
+
+RecruiterForge and Adzuna are listing intermediaries. Their page identifiers do
+not establish employer requisition identities; exact employer postings must
+provide the hiring organization and actual title before an identity correction.

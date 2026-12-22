@@ -43,3 +43,14 @@ async def test_hn_company_only_comment_cannot_register_board_or_lead(store,monke
     importer.assert_not_awaited()
     assert not store.rows('SELECT * FROM source')
     assert not store.rows('SELECT * FROM company_lead')
+
+
+def test_recruiter_and_redirect_listings_do_not_become_employer_requisitions():
+    import json
+    from app.posting_page import employer_page
+    for host in ('recruiterforge.com','www.adzuna.com'):
+        url='https://'+host+'/job/352'
+        node={'@type':'JobPosting','title':'Applied AI Engineer','hiringOrganization':{'name':'Example'},'description':'Build services. '*30,'identifier':{'value':'352'}}
+        job=discovery.parse_job_page(url,'<script type="application/ld+json">'+json.dumps(node)+'</script>')
+        assert not employer_page(url)
+        assert job['external_key']==url

@@ -2,7 +2,7 @@
 import re
 from urllib.parse import urlsplit
 
-AGGREGATORS={'linkedin.com','indeed.com','builtin.com','venturefizz.com','myhatchpad.com','news.ycombinator.com','wellfound.com','glassdoor.com','remotive.com','tally.so','typeform.com','forms.gle','docs.google.com','youtube.com','github.com'}
+AGGREGATORS={'linkedin.com','indeed.com','builtin.com','venturefizz.com','myhatchpad.com','news.ycombinator.com','wellfound.com','glassdoor.com','remotive.com','tally.so','typeform.com','forms.gle','docs.google.com','youtube.com','github.com','recruiterforge.com','adzuna.com'}
 
 def normalized(value):return re.sub(r'[^a-z0-9]','',value.casefold())
 
