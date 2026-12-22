@@ -483,3 +483,52 @@ async def test_branded_code_reads_recipient_header_when_old_mail_lacks_it(store)
  assert await gmail.verification_code('careers.lumen.com',now()-60,'Lumen Technologies')=='123456'
  assert await gmail.verification_code('careers.lumen.com',now()-60,'Lumen Technologies')=='123456'
  gmail.request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('repeated',[False,True])
+async def test_invalid_fact_source_gets_one_replan_without_invalid_field_write(tmp_path,monkeypatch,repeated):
+ from app.browser import FactSourceRejected
+ from test_quick_apply import fixture_browser,NativePlanner,LINKEDIN
+ class SourcePlanner(NativePlanner):
+  def __init__(self):super().__init__();self.rejected=0;self.saw_refresh=False
+  async def decide(self,purpose,instructions,payload,schema,*args,**kwargs):
+   controls=payload['page']['controls']
+   self.saw_refresh|=any(v['action']=='refresh_evidence' for v in payload['recent_actions'])
+   if not any(c['label']=='Easy Apply' for c in controls):
+    field=next((c for c in controls if c['tag']=='input' and c['type'] not in ('file','checkbox') and not c['value']),None)
+    if field:
+     values={'first':('Example','profile:name'),'last':('Candidate','profile:name'),'email':('candidate@example.com','profile:email')}
+     value,source=values[field['name']]
+     if self.rejected<(2 if repeated else 1):source='answer:not-current';self.rejected+=1
+     return {'action':'fill','target':field['id'],'value':value,'question':field['label'],'reason':'Use supported identity','fact_sources':[source],'x':0,'y':0}
+   return await super().decide(purpose,instructions,payload,schema,*args,**kwargs)
+ store,jid,runner,requests=await fixture_browser(tmp_path,monkeypatch,LINKEDIN)
+ planner=SourcePlanner();runner.ai=planner;runner.fill_known=AsyncMock(return_value=False)
+ try:
+  if repeated:
+   with pytest.raises(FactSourceRejected):await runner.run(jid)
+   assert store.job(jid)['submission_state']=='none'
+   assert not any(method=='POST' for method,_,_ in requests)
+   assert await runner.sessions[jid]['page'].locator('input[name=first]').input_value()==''
+  else:
+   await runner.run(jid)
+   assert store.job(jid)['submission_state']=='confirmed'
+   assert sum(method=='POST' for method,_,_ in requests)==1
+  assert planner.saw_refresh and planner.rejected==(2 if repeated else 1)
+ finally:await runner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('host,expected',[('www.paycomonline.net',{'legal','email','continue'}),('other.example',set())])
+async def test_paycom_visible_modal_ignores_only_contradictory_aria_hidden(store,host,expected):
+ from app.browser import OBSERVE_JS
+ runner=BrowserRunner(store,None,Gmail(store));await runner.start()
+ try:
+  context=await runner.browser.new_context();page=await context.new_page()
+  html='''<input id="background" aria-hidden="true"><div role="dialog" aria-modal="true" style="position:fixed;top:80px;left:100px;width:500px;padding:20px;background:white"><div aria-hidden="true"><label>Legal First Name<input id="legal"></label><label>Email<input id="email"></label><button id="continue">Continue</button><input id="disabled" disabled><div inert><input id="inert"></div><input id="offscreen" style="position:absolute;left:-4000px"><input id="hidden" style="display:none"><div style="position:relative;width:240px;height:40px"><input id="covered" style="width:220px;height:35px"><div style="position:absolute;inset:0;z-index:10">Overlay</div></div></div></div><div role="dialog" aria-modal="true" aria-hidden="true" style="position:fixed;left:800px"><input id="inactive"></div>'''
+  await page.route('**/*',lambda route:route.fulfill(content_type='text/html',body=html))
+  await page.goto('https://'+host+'/form')
+  observation=await page.evaluate(OBSERVE_JS)
+  assert {c['dom_id'] for c in observation['controls']}==expected
+ finally:await runner.close()

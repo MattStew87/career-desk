@@ -34,6 +34,10 @@ def _check_form_host(url):
         raise PostingReviewRequired('Built In returned a listing. A verified employer application link is required.')
 
 
+class FactSourceRejected(ValueError):
+    pass
+
+
 class ApplicationStepLimit(RuntimeError):
     pass
 
@@ -98,7 +102,7 @@ async def validate_reuse(store, element, action, value):
     control = await element.evaluate(CONTROL_JS)
     bank = knowledge.AnswerBank(store)
     if not bank.sources_current(action.get('fact_sources'), value=control_choice(control, value)):
-        raise ValueError('The cited answer or résumé is no longer current.')
+        raise FactSourceRejected('The cited answer or résumé is no longer current.')
     if not control_allowed(bank, control, value):
         raise ValueError('This application question needs your review.')
 
@@ -162,7 +166,15 @@ const label=(e.labels&&[...e.labels].map(x=>{const n=x.cloneNode(true);n.querySe
 
 OBSERVE_JS=r'''() => {
  const control='''+CONTROL_JS+r''';
- const visible=e=>!!(e.getClientRects().length)&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[aria-hidden=true]');
+ const visible=e=>{
+   if(!e.getClientRects().length||getComputedStyle(e).visibility==='hidden')return false;
+   if(!e.closest('[aria-hidden=true]'))return true;
+   if(!['www.paycomonline.net','paycomonline.net'].includes(location.hostname)||!e.matches('input:not([type=hidden]),textarea,select,button')||e.disabled||e.closest('[inert]'))return false;
+   const modal=e.closest('[role=dialog][aria-modal=true]');
+   if(!modal||!modal.getClientRects().length||modal.closest('[aria-hidden=true]'))return false;
+   const box=e.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+   return !!hit&&(e.contains(hit)||hit.closest('label')?.contains(e));
+ };
  const controls=[];
  const error=e=>e.getAttribute('aria-invalid')==='true'?((e.getAttribute('aria-errormessage')||e.getAttribute('aria-describedby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').trim()||e.validationMessage||'Invalid field'):'';
  const selected=e=>{const box=e.closest('[class*=value-container]')||e.parentElement?.parentElement;return [...(box?.querySelectorAll('[class*=single-value],[class*=singleValue],[class*=multi-value__label]')||[])].filter(visible).map(n=>n.textContent.trim()).join(', ')};
@@ -1285,7 +1297,7 @@ class BrowserRunner:
                 if self.manual_active(job_id): raise TemporaryProviderError('This page is open for manual verification. Close the browser view to let the agent continue.')
                 s['busy']=True
             deadline=asyncio.get_running_loop().time()+600
-            history=[];action=None;observation={};fingerprints={};visual_repairs=set()
+            history=[];action=None;observation={};fingerprints={};visual_repairs=set();source_replan_used=False
             try:
                 for _ in range(p.browser_steps):
                     current=self.store.job(job_id)
@@ -1309,8 +1321,13 @@ class BrowserRunner:
                             await self.wait_for_user(job_id,'Stuck at CAPTCHA','The site has temporarily restricted verification. The application is stuck at CAPTCHA; automatic retries are held and diagnostic evidence is retained. No manual CAPTCHA completion is requested.');return
                         await self.wait_for_user(job_id,'Stuck at CAPTCHA','The agent could not complete site verification within its bounded attempts. This application is stuck at CAPTCHA; the form and diagnostic evidence are retained. No answer or manual CAPTCHA completion is requested.'); return
                     # Simple, known fields use no model calls. Unknown controls go to the planner.
-                    if await self.fill_known(job_id,observation,profile):
-                        observation=await self.observe(job_id)
+                    if not source_replan_used:
+                        try:
+                            if await self.fill_known(job_id,observation,profile):observation=await self.observe(job_id)
+                        except FactSourceRejected:
+                            source_replan_used=True
+                            history.append({'action':'refresh_evidence','result':'An unaccepted fact source prevented this field from being filled. Replan once using only current approved source IDs and supported answer values.'})
+                            continue
                     fingerprint=hashlib.sha256(dump({'controls':[{k:v for k,v in c.items() if k not in ('id','dom_id')} for c in observation['controls']],'errors':observation.get('validation_errors',[])}).encode()).hexdigest()
                     fingerprints[fingerprint]=fingerprints.get(fingerprint,0)+1
                     if fingerprints[fingerprint]==3:
@@ -1346,6 +1363,11 @@ class BrowserRunner:
                             continue
                         self.store.event('application_step_failed','A page control changed while the agent was acting; refreshing its controls',job_id,{'action':action['action'],'control':s.get('controls',{}).get(action.get('target',''),{}).get('label',''),'error_type':type(exc).__name__})
                         history.append({'action':action['action'],'result':'The control changed or does not support this action. Observe its actual type and use click for Yes/No buttons; check is for native radio/checkbox controls.'});continue
+                    except FactSourceRejected:
+                        if source_replan_used:raise
+                        source_replan_used=True
+                        history.append({'action':'refresh_evidence','result':'An unaccepted fact source prevented this field from being filled. Replan once using only current approved source IDs and supported answer values.'})
+                        continue
                     except ValueError as exc:
                         if not re.search(r'page changed|frame is no longer|control cannot be filled|select field|page control|option',str(exc),re.I): raise
                         history.append({'action':action['action'],'result':'Refresh and choose a valid control: '+str(exc)[:150]});continue
